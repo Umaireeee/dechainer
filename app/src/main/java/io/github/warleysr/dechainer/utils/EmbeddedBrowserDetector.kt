@@ -1,8 +1,10 @@
 package io.github.warleysr.dechainer.utils
 
+import android.content.Context
 import android.graphics.Rect
 import android.text.InputType
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.edit
 import java.util.Locale
 
 /**
@@ -17,6 +19,9 @@ import java.util.Locale
  *    semantics (`TYPE_TEXT_VARIATION_URI` or address-bar hint/view ID).
  */
 object EmbeddedBrowserDetector {
+
+    const val PREFS_NAME = "embedded_browser_prefs"
+    const val KEY_OPT_IN_PACKAGES = "opt_in_packages"
 
     private const val MAX_TRAVERSAL_NODES = 300
     private const val MIN_WEBVIEW_WIDTH_RATIO = 0.50f
@@ -121,7 +126,33 @@ object EmbeddedBrowserDetector {
     private val DOMAIN_LABEL_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
     private val IPV4_REGEX = Regex("^(?:\\d{1,3}\\.){3}\\d{1,3}$")
 
+    fun getOptInPackages(context: Context): Set<String> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getStringSet(KEY_OPT_IN_PACKAGES, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun setOptInPackages(context: Context, packages: Set<String>) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit { putStringSet(KEY_OPT_IN_PACKAGES, packages.toSet()) }
+    }
+
+    fun isOptedIn(packageName: String, optInPackages: Set<String>): Boolean =
+        packageName in optInPackages
+
     fun isExemptPackage(packageName: String): Boolean = packageName in EXEMPT_PACKAGES
+
+    /**
+     * Runs embedded-browser detection only when [packageName] is in [optInPackages]; otherwise
+     * returns `null` immediately without reading [root] or traversing the node tree.
+     */
+    fun detectIfOptedIn(
+        packageName: String,
+        root: AccessibilityNodeInfo,
+        optInPackages: Set<String>
+    ): DetectionResult? {
+        if (!isOptedIn(packageName, optInPackages)) return null
+        return detect(packageName, root)
+    }
 
     fun detect(packageName: String, root: AccessibilityNodeInfo): DetectionResult? {
         if (isExemptPackage(packageName)) return null

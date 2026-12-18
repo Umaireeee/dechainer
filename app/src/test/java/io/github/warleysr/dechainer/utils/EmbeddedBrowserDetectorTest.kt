@@ -1,10 +1,17 @@
 package io.github.warleysr.dechainer.utils
 
+import android.content.Context
 import android.graphics.Rect
 import android.text.InputType
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.edit
+import androidx.test.core.app.ApplicationProvider
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -249,5 +256,27 @@ class EmbeddedBrowserDetectorTest {
 
         assertNull(EmbeddedBrowserDetector.detect("com.google.android.gms", screenBounds, nodes))
         assertNull(EmbeddedBrowserDetector.detect("com.android.settings", screenBounds, nodes))
+    }
+
+    @Test
+    fun `opt-in gate defaults to empty and never walks node tree for non-opted apps`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences(EmbeddedBrowserDetector.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit(commit = true) { clear() }
+
+        assertEquals(emptySet<String>(), EmbeddedBrowserDetector.getOptInPackages(context))
+        assertFalse(EmbeddedBrowserDetector.isOptedIn("com.ton_keeper", emptySet()))
+
+        // Strict unrelaxed mock: any method call on root would throw MockKException.
+        val unwalkedRoot = mockk<AccessibilityNodeInfo>(relaxed = false)
+        assertNull(
+            EmbeddedBrowserDetector.detectIfOptedIn("com.ton_keeper", unwalkedRoot, emptySet())
+        )
+
+        EmbeddedBrowserDetector.setOptInPackages(context, setOf("com.ton_keeper"))
+        val saved = EmbeddedBrowserDetector.getOptInPackages(context)
+        assertEquals(setOf("com.ton_keeper"), saved)
+        assertTrue(EmbeddedBrowserDetector.isOptedIn("com.ton_keeper", saved))
+        assertFalse(EmbeddedBrowserDetector.isOptedIn("com.other.app", saved))
     }
 }

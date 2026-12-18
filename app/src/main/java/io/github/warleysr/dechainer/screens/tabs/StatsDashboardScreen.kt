@@ -39,18 +39,13 @@ import io.github.warleysr.dechainer.models.AppBlockSummary
 import io.github.warleysr.dechainer.models.AppUsageSummary
 import io.github.warleysr.dechainer.models.BlockEventType
 import io.github.warleysr.dechainer.models.DailyStats
-import io.github.warleysr.dechainer.models.RelapseEntry
-import io.github.warleysr.dechainer.models.StreakBreakReason
-import io.github.warleysr.dechainer.models.StreakSummary
 import io.github.warleysr.dechainer.models.WeeklyUsageSummary
 import io.github.warleysr.dechainer.screens.common.DurationStyle
 import io.github.warleysr.dechainer.screens.common.durationText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.format.TextStyle
-import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -61,14 +56,10 @@ private enum class StatsPeriod(val days: Int, val labelRes: Int) {
 }
 
 private data class DashboardState(
-    val streak: StreakSummary,
     val weeklyUsage: WeeklyUsageSummary,
     val last7Days: List<DailyStats>,
-    val visualCount: Int,
-    val wordCount: Int,
     val activityCount: Int,
-    val topApps: List<AppBlockSummary>,
-    val relapses: List<RelapseEntry>
+    val topApps: List<AppBlockSummary>
 )
 
 @Composable
@@ -77,7 +68,6 @@ fun StatsDashboardScreen() {
     var selectedPeriod by remember { mutableStateOf(StatsPeriod.WEEK) }
     var weekOffset by remember { mutableIntStateOf(0) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
-    var showRelapseDialog by remember { mutableStateOf(false) }
 
     LifecycleResumeEffect(Unit) {
         DechainerAccessibilityService.syncBackgroundMedia()
@@ -103,13 +93,6 @@ fun StatsDashboardScreen() {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                StreakCard(
-                    streak = data.streak,
-                    onLogRelapse = { showRelapseDialog = true }
-                )
-            }
-
-            item {
                 AppUsageWeeklyCard(
                     summary = data.weeklyUsage,
                     weekOffset = weekOffset,
@@ -122,8 +105,6 @@ fun StatsDashboardScreen() {
                 BlockTriggersCard(
                     selectedPeriod = selectedPeriod,
                     onSelectPeriod = { selectedPeriod = it },
-                    visualCount = data.visualCount,
-                    wordCount = data.wordCount,
                     activityCount = data.activityCount,
                     weeklyDays = data.last7Days
                 )
@@ -159,32 +140,7 @@ fun StatsDashboardScreen() {
                     AppBlockSummaryRow(app)
                 }
             }
-
-            if (data.relapses.isNotEmpty()) {
-                item {
-                    Text(
-                        text = stringResource(R.string.stats_relapse_history_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-                items(data.relapses.take(10), key = { it.id }) { relapse ->
-                    RelapseHistoryItem(relapse)
-                }
-            }
         }
-    }
-
-    if (showRelapseDialog) {
-        LogRelapseDialog(
-            onDismiss = { showRelapseDialog = false },
-            onConfirm = { note ->
-                StatsRepository.recordManualRelapse(context, note)
-                showRelapseDialog = false
-                refreshTrigger++
-            }
-        )
     }
 }
 
@@ -193,145 +149,17 @@ private fun loadDashboardState(
     periodDays: Int,
     weekOffset: Int
 ): DashboardState {
-    val streak = StatsRepository.getStreakSummary(context)
     val weeklyUsage = StatsRepository.getWeeklyUsageSummary(context, weekOffset = weekOffset)
     val last7Days = StatsRepository.getDailyStatsRange(context, days = 7)
     val events = StatsRepository.getBlockEvents(context, days = periodDays)
     val topApps = StatsRepository.getAppBlockSummaries(context, days = periodDays)
-    val relapses = StatsRepository.getRelapses(context)
 
     return DashboardState(
-        streak = streak,
         weeklyUsage = weeklyUsage,
         last7Days = last7Days,
-        visualCount = events.count { it.type == BlockEventType.VISUAL },
-        wordCount = events.count { it.type == BlockEventType.WORD },
         activityCount = events.count { it.type == BlockEventType.ACTIVITY },
-        topApps = topApps,
-        relapses = relapses
+        topApps = topApps
     )
-}
-
-@Composable
-private fun StreakCard(
-    streak: StreakSummary,
-    onLogRelapse: () -> Unit
-) {
-    val statusColor = if (streak.isTodayClean) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.error
-    }
-
-    DechainerCard(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(statusColor.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (streak.isTodayClean) {
-                            Icons.Outlined.VerifiedUser
-                        } else {
-                            Icons.Outlined.WarningAmber
-                        },
-                        contentDescription = null,
-                        tint = statusColor,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-
-                Spacer(Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.stats_clean_days_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = if (streak.currentStreakDays == 1) {
-                            stringResource(R.string.stats_clean_day_single)
-                        } else {
-                            stringResource(R.string.stats_clean_days_count, streak.currentStreakDays)
-                        },
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Surface(
-                    color = statusColor.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Text(
-                        text = if (streak.isTodayClean) {
-                            stringResource(R.string.stats_today_clean)
-                        } else {
-                            stringResource(R.string.stats_today_broken)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = statusColor,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.stats_best_streak, streak.bestStreakDays),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                OutlinedButton(
-                    onClick = onLogRelapse,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(
-                        Icons.Outlined.Flag,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.stats_log_relapse),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
-
-            if (streak.lastBreakDate != null && streak.lastBreakReason != null) {
-                val reasonLabel = when (streak.lastBreakReason) {
-                    StreakBreakReason.CRITICAL_BLOCK -> stringResource(R.string.stats_break_reason_critical)
-                    StreakBreakReason.RECOVERY_SESSION -> stringResource(R.string.stats_break_reason_recovery)
-                    StreakBreakReason.MANUAL_RELAPSE -> stringResource(R.string.stats_break_reason_relapse)
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.stats_last_break, formatIsoDateShort(streak.lastBreakDate), reasonLabel),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
 }
 
 @Composable
@@ -625,8 +453,6 @@ private fun AppWeeklyUsageRow(app: AppUsageSummary) {
 private fun BlockTriggersCard(
     selectedPeriod: StatsPeriod,
     onSelectPeriod: (StatsPeriod) -> Unit,
-    visualCount: Int,
-    wordCount: Int,
     activityCount: Int,
     weeklyDays: List<DailyStats>
 ) {
@@ -659,20 +485,6 @@ private fun BlockTriggersCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                MetricBox(
-                    label = stringResource(R.string.stats_block_visual),
-                    value = visualCount.toString(),
-                    icon = Icons.Outlined.ImageSearch,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f)
-                )
-                MetricBox(
-                    label = stringResource(R.string.stats_block_word),
-                    value = wordCount.toString(),
-                    icon = Icons.Outlined.Password,
-                    tint = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.weight(1f)
-                )
                 MetricBox(
                     label = stringResource(R.string.stats_block_activity),
                     value = activityCount.toString(),
@@ -841,8 +653,6 @@ private fun AppBlockSummaryRow(summary: AppBlockSummary) {
                 Text(
                     text = stringResource(
                         R.string.stats_app_block_breakdown,
-                        summary.visualCount,
-                        summary.wordCount,
                         summary.activityCount
                     ),
                     style = MaterialTheme.typography.bodySmall,
@@ -862,85 +672,6 @@ private fun AppBlockSummaryRow(summary: AppBlockSummary) {
             }
         }
     }
-}
-
-@Composable
-private fun RelapseHistoryItem(entry: RelapseEntry) {
-    val dateFormat = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                Icons.Outlined.Flag,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.note ?: stringResource(R.string.stats_relapse_no_note),
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = dateFormat.format(Date(entry.timestamp)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LogRelapseDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (String?) -> Unit
-) {
-    var note by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.stats_log_relapse_title)) },
-        text = {
-            Column {
-                Text(
-                    text = stringResource(R.string.stats_log_relapse_desc),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    placeholder = { Text(stringResource(R.string.stats_log_relapse_note_hint)) },
-                    singleLine = false,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(note) }) {
-                Text(
-                    text = stringResource(R.string.stats_log_relapse_confirm),
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
 }
 
 @Composable

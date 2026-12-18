@@ -1,33 +1,6 @@
 <resources>
-    <string name="app_name" translatable="false">Déchaîner</string>
+    <string name="app_name" translatable="false">FocusGuard</string>
     <string name="attention">Attention!</string>
-    <string name="recovery_wizard_step">Step %1$d of %2$d</string>
-    <string name="recovery_wizard_next">Next</string>
-    <string name="recovery_wizard_back">Back</string>
-    <string name="recovery_wizard_finish">Finish</string>
-    <string name="recovery_wizard_intro_title">Your recovery code</string>
-    <string name="recovery_wizard_intro_text">The code will be asked for whenever you change Déchaîner\'s settings. Without it, you could be locked out of the blocked features.</string>
-    <string name="recovery_wizard_intro_how">How it works</string>
-    <string name="recovery_wizard_intro_step_generate">Déchaîner generates a 16-letter code</string>
-    <string name="recovery_wizard_intro_step_write">Write the code down on a piece of paper</string>
-    <string name="recovery_wizard_intro_step_confirm">Type it back to make sure it\'s correct</string>
-    <string name="recovery_wizard_intro_step_store">Store the paper in a safe place</string>
-    <string name="recovery_wizard_intro_hint">Grab a pen and paper before continuing.</string>
-    <string name="recovery_wizard_write_title">Write it on paper</string>
-    <string name="recovery_wizard_write_text">Copy the 16 letters exactly as shown. Don\'t take a screenshot or save it on your phone — a copy within reach is easy to use in a moment of impulse.</string>
-    <string name="recovery_wizard_reveal">Show code</string>
-    <string name="recovery_wizard_written">I wrote the code on paper</string>
-    <string name="recovery_wizard_confirm_title">Check what you wrote</string>
-    <string name="recovery_wizard_confirm_text">The code is hidden now. Type it from your paper to make sure every letter is right.</string>
-    <string name="recovery_wizard_confirm_match">The code is correct</string>
-    <string name="recovery_wizard_confirm_mismatch">It doesn\'t match. Go back and compare it with your paper.</string>
-    <string name="recovery_wizard_store_title">Store it in a safe place</string>
-    <string name="recovery_wizard_store_text">The paper is now the only copy of your code. Choose carefully where to keep it.</string>
-    <string name="recovery_wizard_store_tip_away">Away from your phone, somewhere you won\'t reach on impulse</string>
-    <string name="recovery_wizard_store_tip_findable">Easy to find when you really need it — a drawer, a folder or with someone you trust</string>
-    <string name="recovery_wizard_store_tip_digital">No photos or digital copies</string>
-    <string name="recovery_wizard_store_tip_old">Throw away the paper with the old code</string>
-    <string name="recovery_wizard_stored">I stored the paper in a safe place</string>
     <string name="restrictions">Restrictions</string>
     <string name="apps">Apps</string>
     <string name="config">Config</string>
@@ -45,7 +18,6 @@
     <string name="vpn_settings">Allowed VPN</string>
     <string name="vpn_description">Select a VPN app that will be allowed to bypass the restriction</string>
     <string name="language_settings">Language</string>
-    <string name="language_description">Select the preferred language for the app</string>
     <string name="shizuku_not_installed">Shizuku is not installed. It is required to obtain owner privileges.</string>
     <string name="install_shizuku">Install Shizuku</string>
     <string name="shizuku_not_running">Shizuku is not running</string>
@@ -153,9 +125,6 @@
     <string name="disallow_oem_unlock">Prohibit OEM unlock (bootloader)</string>
     <string name="disallow_run_in_background">Prohibit running in background</string>
 
-    <string name="enter_recovery_code">Enter recovery code</string>
-    <string name="recovery_code_hint">16-letter code</string>
-    <string name="invalid_recovery_code">Invalid recovery code</string>
     <string name="confirm">Confirm</string>
     <string name="cancel">Cancel</string>
     <string name="apply">Apply</string>
@@ -168,8 +137,6 @@
 
     <string name="browser_restrictions">Browser restrictions</string>
     <string name="browser_restrictions_desc">Manage browser permissions and blocked sites</string>
-    <string name="block_torrents">Block Torrent apps</string>
-    <string name="block_torrents_desc">Automatically blocks newly installed Torrent apps</string>
     <string name="apk_update_button">Update apps</string>
     <string name="apk_update_intro_title">Update apps via APK</string>
     <string name="apk_update_intro_text">Pick the APK file of an app that is already installed on this phone to update it.\n\nOnly updates are allowed: APKs of new apps stay blocked.</string>
@@ -210,10 +177,6 @@
     <string name="block_mode_total">Total block</string>
     <string name="block_mode_total_short">Total</string>
     <string name="block_mode_total_desc">Automatically presses Back as soon as this window appears.</string>
-    <string name="block_mode_passive">Passive word blocking</string>
-    <string name="block_mode_passive_short">%1$d words</string>
-    <string name="block_mode_passive_count">Passive words (%1$d)</string>
-    <string name="block_mode_passive_desc">Blocks automatically when any of the words below appear in this window.</string>
     <string name="remove_rule">Remove rule</string>
     <string name="legacy_screen_rule">Legacy class rule</string>
     <string name="clear_screen_history_title">Clear unused history?</string>
@@ -233,7 +196,6 @@
     <string name="close">Close</string>
     <string name="limit">Limit: %1$s</string>
     <string name="used">Used: %1$s</string>
-    <string name="reopen_time">Time between app openings</string>
     <string name="seconds">Seconds</string>
     <string name="time_windows">Time windows</string>
     <string name="time_windows_dialog_title">Time windows for %1$s</string>
@@ -279,20 +241,9 @@
     <string name="group_used">Group usage: %1$s</string>
     <string name="select_group_dialog_title">Group for %1$s</string>
     <string name="no_group">None</string>
-    <string name="app_reopening">Wait!</string>
-    <string name="app_reopening_description">You opened {appName} too quickly since you closed it. Wait {seconds} seconds to open it again.</string>
-    <string name="blocked_word">Forbidden word!</string>
-    <string name="blocked_word_description">A forbidden word was detected. Close the app and go do something else!</string>
-    <string name="blocked_words_feat">Forbidden words</string>
-    <string name="blocked_words_feat_description">Blocks words that may lead to unwanted content in apps</string>
-    <string name="add_word">Add word</string>
-    <string name="word_hint">e.g., pussy</string>
-    <string name="apply_to_apps">Apply to apps</string>
     <string name="select_apps">Select apps</string>
     <string name="no_words">No blocked words</string>
     <string name="no_apps">No apps selected</string>
-    <string name="blocked_words_list">Blocked words list</string>
-    <string name="one_word_per_line">One word per line</string>
     <string name="manage_app_restrictions">App restrictions</string>
     <string name="no_restrictions_available">No restrictions available for %1$s.</string>
     <string name="show_system_apps">Show system apps</string>
@@ -311,21 +262,9 @@
     <string name="see_more">See more</string>
     <string name="see_less">See less</string>
 
-    <string name="keyboard_type">Keyboard type</string>
-    <string name="keyboard_normal">Normal Keyboard</string>
-    <string name="keyboard_normal_desc">Standard text field for entering the recovery code</string>
-    <string name="keyboard_shuffle">Shuffle Keyboard</string>
-    <string name="keyboard_shuffle_desc">4×4 grid that reshuffles after every tap to prevent position memorisation</string>
-    <string name="change_recovery_code">Change recovery code</string>
-    <string name="change_recovery_code_desc">Generate a new recovery code to replace the current one</string>
-    <string name="shuffle_keyboard_backspace">⌫ Delete last</string>
     <string name="search_restrictions">Search restrictions…</string>
     <string name="list_title">List title</string>
     <string name="sites_lines">Sites (one per line)</string>
-    <string name="active_blocking">Active blocking</string>
-    <string name="passive_blocking">Passive blocking</string>
-    <string name="active_blocking_tooltip">Blocks words while you type them in selected apps.</string>
-    <string name="passive_blocking_tooltip">Blocks the app as soon as a forbidden word appears on the screen.</string>
     <string name="add_app">Add app</string>
 
     <string name="accessibility_request_message">The accessibility service was disabled. The apps with restrictions will remain blocked and new apps can\'t be installed until it\'s enabled again.</string>
@@ -347,7 +286,6 @@
     <string name="time_minutes_short">%1$dm</string>
     <string name="time_hours_minutes_short">%1$dh %2$dm</string>
     <string name="time_hours_minutes_compact">%1$dh%2$02d</string>
-    <string name="explicit_content">Explicit content</string>
     <string name="suspended">Suspended</string>
     <string name="suspend">Suspend</string>
     <string name="unsuspend">Unsuspend</string>
@@ -376,8 +314,6 @@
     <string name="usage_limits_reached">Limit reached</string>
     <string name="impulse_timer_active">Impulse block active</string>
     <string name="impulse_lock_explanation">The panic button locks Dechainer itself for the time set here, and there is no way to undo it before the timer runs out. You can also have it suspend a list of apps for the same period — they come back automatically at the end.</string>
-    <string name="impulse_lock_challenge_section">Challenges to loosen restrictions</string>
-    <string name="impulse_lock_challenge_desc">Required after entering the recovery code whenever you want to loosen restrictions. Select as many as you want — they run one after the other. With none selected, entering the code unlocks right away</string>
     <string name="impulse_action_section">What the panic button does</string>
     <string name="impulse_action_desc">Both options start the timer that locks Dechainer</string>
     <string name="impulse_action_timer_only">Timer only</string>
@@ -388,136 +324,12 @@
     <string name="impulse_duration_desc">How long the block lasts, from 15 minutes to 6 hours</string>
     <string name="impulse_apps_section">Apps to suspend</string>
     <string name="impulse_apps_requires_accessibility">Requires advanced blocking (accessibility service) to be enabled — while it is off, suspended apps will not come back on their own</string>
-    <string name="math_challenge_title">Solve the problems</string>
-    <string name="word_challenge_title">Type the words</string>
-    <string name="challenge_error">Incorrect, starting over…</string>
-    <string name="challenge_option_math">Math problems</string>
-    <string name="challenge_option_math_desc">Solve 5 addition problems with 2-digit numbers</string>
-    <string name="challenge_option_words">Type words</string>
-    <string name="challenge_option_words_desc">Type 32 words correctly, one at a time</string>
-    <string name="challenge_option_tetris">Tetris</string>
-    <string name="challenge_option_tetris_desc">Play for a set time. Visual puzzles compete with the mental images that feed an urge, making it fade faster</string>
-    <string name="tetris_duration">Time to play</string>
-    <string name="challenge_step">Challenge %1$d of %2$d</string>
-    <string name="challenge_give_up">Give up</string>
-    <string name="challenge_gave_up_message">Good call. The urge fades in a few minutes — go do something else.</string>
-    <string name="tetris_lines">Lines: %1$d</string>
-    <string name="tetris_paused">Paused — touch the board or a button to play. Time only counts while you play.</string>
-    <string name="tetris_level">Level %1$d</string>
-    <string name="tetris_sound_on">Turn sound off</string>
-    <string name="tetris_sound_off">Turn sound on</string>
-    <string name="tetris_continue">Continue</string>
-    <string name="tetris_next">Next</string>
-    <string name="tetris_move_left">Move left</string>
-    <string name="tetris_move_right">Move right</string>
-    <string name="tetris_rotate">Rotate</string>
-    <string name="tetris_soft_drop">Move down</string>
-    <string name="tetris_hard_drop">Drop</string>
-    <string name="challenge_option_reading">Reflective reading</string>
-    <string name="challenge_option_reading_desc">Read Bible verses, Quran verses or quotes about lust and self-control, at a slow pace. Each text only lets you move on after the time it takes to read it</string>
-    <string name="reading_challenge_title">Read slowly</string>
-    <string name="reading_next">Next</string>
-    <string name="reading_finish">Done</string>
-    <string name="reading_language_section">Language</string>
-    <string name="reading_language_english" translatable="false">English</string>
-    <string name="reading_language_portuguese" translatable="false">Português</string>
-    <string name="reading_language_spanish" translatable="false">Español</string>
-    <string name="reading_language_french" translatable="false">Français</string>
-    <string name="reading_language_german" translatable="false">Deutsch</string>
-    <string name="reading_language_arabic" translatable="false">العربية</string>
-    <string name="reading_source_section">Texts</string>
-    <string name="reading_source_bible">Bible</string>
-    <string name="reading_source_bible_desc">Verses about lust and adultery — King James Version</string>
-    <string name="reading_source_quran">Quran</string>
-    <string name="reading_source_quran_desc">Verses about lust and chastity — Saheeh International translation</string>
-    <string name="reading_source_quotes">Quotes</string>
-    <string name="reading_source_quotes_desc">Philosophers and great writers on desire and self-mastery</string>
-    <string name="reading_source_custom">My phrases</string>
-    <string name="reading_source_custom_desc">Texts you write yourself</string>
-    <string name="reading_custom_add">Add phrase</string>
-    <string name="reading_custom_text">Phrase</string>
-    <string name="reading_custom_source">Author or reference (optional)</string>
-    <string name="reading_custom_delete">Remove phrase</string>
-    <string name="reading_custom_empty">Add at least one phrase — with none, this challenge is skipped</string>
-    <string name="reading_count">Texts per challenge</string>
-    <string name="reading_count_value">%1$d of %2$d</string>
     <string name="biometric_title">Authentication required</string>
     <string name="biometric_subtitle">Use your biometric credential to access Dechainer</string>
     <string name="biometric_error">Authentication failed</string>
 
-    <string name="nsfw_content_blocked">Content blocked!</string>
-    <string name="nsfw_content_blocked_description">Explicit content was detected on screen and blocked. Close the app and go do something else!</string>
-    <string name="nsfw_content_blocked_suspended">Explicit content was detected on screen once too often, so this app has been suspended for %1$d minutes. Go do something else!</string>
 
-    <string name="visual_blocking">Visual blocking</string>
-    <string name="visual_blocking_desc">Detects inappropriate images, gifs and videos with an on-device ML model</string>
-    <string name="visual_blocking_explanation">This feature scans images, gifs and videos shown on screen in the selected apps using a machine learning model that runs entirely on your device — nothing is uploaded or sent anywhere. When a selected category scores above its threshold, the app is closed automatically.</string>
-    <string name="visual_blocking_enable">Enable visual blocking</string>
-    <string name="visual_blocking_requires_accessibility">Requires advanced blocking (accessibility service) to be enabled</string>
-    <string name="visual_blocking_incognito_policy_note">Automatically disables Incognito mode in supported browsers so private tabs cannot bypass visual scanning</string>
-    <string name="visual_blocking_unsupported_browsers_title">Incompatible browsers detected</string>
-    <string name="visual_blocking_unsupported_browsers_warning">%1$s cannot disable private/incognito mode via managed policies. Because Android blocks visual scanning on private tabs, consider disabling these browsers in Browser Restrictions.</string>
-    <string name="visual_blocking_manage_browsers">Manage browsers</string>
-    <string name="visual_blocking_apps_section">Monitored apps</string>
     <string name="visual_blocking_apps_selected">%1$d apps selected</string>
-    <string name="visual_blocking_categories_section">Categories to block</string>
-    <string name="visual_blocking_categories_desc">Select which body parts detected by the model trigger blocking. Tap the tune icon next to an enabled category to give it its own threshold.</string>
-    <string name="visual_blocking_threshold_section">Global threshold</string>
-    <string name="visual_blocking_threshold_desc">Blocks when an enabled category scores above its threshold. Categories without their own threshold use this one. Lower values block more.</string>
-    <string name="visual_blocking_rescan">Rescan videos and floating players</string>
-    <string name="visual_blocking_rescan_desc">Videos and floating players often change without anything else on screen changing, so they\'d only be checked when you touch the screen. While one from a monitored app is visible, this scans it again every few seconds, which uses more battery. Off checks only when the screen content changes.</string>
-    <string name="visual_blocking_rescan_off">Off</string>
-    <string name="visual_blocking_locked">Unlock to edit</string>
-    <string name="visual_blocking_suspend">Suspend app</string>
-    <string name="visual_blocking_suspend_desc">Instead of only closing the app on every detection, suspend it for a while once it is blocked repeatedly</string>
-    <string name="visual_blocking_suspend_count">Number of blocks</string>
-    <string name="visual_blocking_suspend_count_desc">Blocks needed to suspend the app</string>
-    <string name="visual_blocking_suspend_window">Time window (minutes)</string>
-    <string name="visual_blocking_suspend_window_desc">Period the blocks have to happen within</string>
-    <string name="visual_blocking_suspend_duration">Suspension time (minutes)</string>
-    <string name="visual_blocking_suspend_duration_desc">How long the app stays suspended</string>
-    <string name="visual_blocking_suspend_summary">If the app is blocked %1$d times within %2$d minutes, it will be suspended for %3$d minutes and released automatically afterwards.</string>
-    <string name="visual_blocking_show_triggers">Show what triggered blocks</string>
-    <string name="visual_blocking_show_triggers_desc">Shows the category and score behind each block, hidden until you tap it, on the block screen and in your block history. Turning this off clears the history.</string>
-    <string name="visual_blocking_tap_to_show">Tap to show what triggered it</string>
-    <string name="visual_blocking_recent_triggers">Block history</string>
-    <string name="visual_blocking_recent_triggers_desc">Recent blocks, kept on this device only</string>
-    <string name="visual_blocking_recent_triggers_empty">No blocks recorded yet.</string>
-    <string name="visual_blocking_percent">%1$s%%</string>
-    <string name="visual_blocking_blocks_above">Blocks above</string>
-    <string name="visual_blocking_detected">Detected</string>
-    <string name="visual_blocking_show_details">Show details</string>
-    <string name="visual_blocking_hide_details">Hide details</string>
-    <string name="visual_blocking_clear_history">Clear history</string>
-    <string name="visual_blocking_clear_history_title">Clear block history?</string>
-    <string name="visual_blocking_clear_history_message">This deletes all recorded blocks from this device.</string>
-    <string name="nsfw_category_drawings">Drawings</string>
-    <string name="nsfw_category_hentai">Hentai</string>
-    <string name="nsfw_category_porn">Porn</string>
-    <string name="nsfw_category_sexy">Sexy / suggestive</string>
-    <string name="nudenet_category_female_genitalia_exposed">Female genitalia (exposed)</string>
-    <string name="nudenet_category_male_genitalia_exposed">Male genitalia (exposed)</string>
-    <string name="nudenet_category_anus_exposed">Anus (exposed)</string>
-    <string name="nudenet_category_female_breast_exposed">Female breasts (exposed)</string>
-    <string name="nudenet_category_buttocks_exposed">Buttocks (exposed)</string>
-    <string name="nudenet_category_female_breast_covered">Female breasts (covered / swimwear / lingerie)</string>
-    <string name="nudenet_category_buttocks_covered">Buttocks (covered / swimwear / underwear)</string>
-    <string name="nudenet_category_female_genitalia_covered">Female genitalia (covered)</string>
-    <string name="nudenet_category_anus_covered">Anus (covered)</string>
-    <string name="nudenet_category_belly_exposed">Belly (exposed)</string>
-    <string name="nudenet_category_armpits_exposed">Armpits (exposed)</string>
-    <string name="nudenet_category_male_breast_exposed">Male chest (exposed)</string>
-    <string name="nudenet_category_feet_exposed">Feet (exposed)</string>
-    <string name="visual_blocking_group_explicit">Explicit</string>
-    <string name="visual_blocking_group_suggestive">Suggestive (covered)</string>
-    <string name="visual_blocking_group_body_parts">Other body parts (exposed)</string>
-    <string name="visual_blocking_group_body_parts_note">Not sexual on their own: for stricter personal standards. Expect blocks of ordinary photos, such as beach or sports. While visual blocking is a permanent restriction, an enabled category can\'t be turned off.</string>
-    <string name="visual_blocking_confirm_body_part_title">Enable %1$s?</string>
-    <string name="visual_blocking_confirm_body_part_message">This category can match ordinary photos (such as beach or sports). Because visual blocking is a permanent restriction, once enabled it can\'t be turned off.</string>
-    <string name="visual_blocking_custom_threshold">Custom threshold: %1$d%%</string>
-    <string name="visual_blocking_threshold_use_global">Use global (%1$d%%)</string>
-    <string name="visual_blocking_category_threshold_title">Threshold: %1$s</string>
-    <string name="visual_blocking_category_threshold_desc">Blocks when this category scores above this value. Lower is stricter; raising it requires the recovery code.</string>
 
     <string name="usage_warning_channel_silent">Usage warning (silent)</string>
     <string name="usage_warning_channel_sound">Usage warning (sound)</string>
@@ -659,9 +471,6 @@
     <string name="clear_suspension_logs">Clear logs</string>
     <string name="clear_suspension_logs_confirm">Are you sure you want to clear all suspension logs?</string>
     <string name="suspension_reason_browser_unsupported">Browser does not support restrictions</string>
-    <string name="suspension_reason_torrent">Torrent / P2P application</string>
-    <string name="suspension_reason_18_plus">Rated 18+ / Explicit content</string>
-    <string name="suspension_reason_visual_blocking">Visual blocking (NSFW content)</string>
     <string name="suspension_reason_impulse">Impulse lock active</string>
     <string name="suspension_reason_focus">Focus mode active</string>
     <string name="suspension_reason_accessibility_disabled">Accessibility service was disabled</string>
@@ -719,45 +528,9 @@
     <string name="permanent_requires_device_owner">Requires Device Owner privileges</string>
     <string name="permanent_dpc_permanent_error">This restriction is permanent and cannot be disabled</string>
     <string name="permanent_do_removal_blocked">Device Owner removal is locked by a permanent restriction. Start the 48-hour edit mode in Settings &gt; Permanent restrictions to unlock it.</string>
-    <string name="app_update_check">Check for updates</string>
-    <string name="app_update_current_version">Current version: v%1$s</string>
-    <string name="app_update_title">Déchaîner update</string>
-    <string name="app_update_checking">Checking GitHub for updates…</string>
-    <string name="app_update_up_to_date">You are already on the latest version (v%1$s).</string>
-    <string name="app_update_available">Version v%1$s is available</string>
-    <string name="app_update_version_transition">Current: v%1$s → New: v%2$s</string>
-    <string name="app_update_size">Size: %1$s</string>
-    <string name="app_update_download_and_install">Download &amp; update</string>
-    <string name="app_update_downloading">Downloading update…</string>
-    <string name="app_update_open_release">Open release</string>
-    <string name="app_update_error">Could not check for updates: %1$s</string>
-    <string name="app_update_download_error">Failed to download the update.</string>
-    <string name="app_update_no_apk">No APK file found in the latest release.</string>
-    <string name="app_update_retry">Retry</string>
-    <string name="app_update_later">Later</string>
-    <string name="app_update_check_github">Check Déchaîner on GitHub</string>
-    <string name="app_update_now">Update now</string>
-    <string name="app_update_ignore_version">Ignore this version</string>
-    <string name="app_update_prompt_question">A new version is available. Would you like to update now?</string>
-    <string name="app_update_dont_ask_again">Don\'t receive update prompts anymore</string>
     <!-- Statistics & Streak Dashboard -->
-    <string name="stats_dashboard">Statistics &amp; Streak</string>
-    <string name="stats_dashboard_desc">Clean days streak, block history and weekly usage</string>
-    <string name="stats_clean_days_title">Clean days streak</string>
-    <string name="stats_clean_days_count">%1$d days</string>
-    <string name="stats_clean_day_single">1 day</string>
-    <string name="stats_best_streak">Best streak: %1$d d</string>
-    <string name="stats_today_clean">Today is clean</string>
-    <string name="stats_today_broken">Broken today</string>
-    <string name="stats_last_break">Last break: %1$s (%2$s)</string>
-    <string name="stats_break_reason_critical">Critical block</string>
-    <string name="stats_break_reason_recovery">Recovery session</string>
-    <string name="stats_break_reason_relapse">Manual relapse</string>
-    <string name="stats_log_relapse">Log relapse</string>
-    <string name="stats_log_relapse_title">Log a relapse</string>
-    <string name="stats_log_relapse_desc">This will reset your current clean-days streak for today.</string>
-    <string name="stats_log_relapse_note_hint">Optional note (e.g. trigger or context)</string>
-    <string name="stats_log_relapse_confirm">Log relapse</string>
+    <string name="stats_dashboard">Statistics</string>
+    <string name="stats_dashboard_desc">Block history and weekly usage</string>
     <string name="stats_app_usage_title">App usage times</string>
     <string name="stats_this_week">This week (%1$s)</string>
     <string name="stats_last_week">Last week (%1$s)</string>
@@ -774,31 +547,13 @@
     <string name="stats_period_today">Today</string>
     <string name="stats_period_7_days">7 days</string>
     <string name="stats_period_30_days">30 days</string>
-    <string name="stats_block_visual">Visual</string>
-    <string name="stats_block_word">Words</string>
     <string name="stats_block_activity">Activities</string>
     <string name="stats_daily_blocks_title">Blocks per day (last 7 days)</string>
     <string name="stats_top_apps_title">Most blocked apps</string>
     <string name="stats_no_blocks_period">No blocks recorded in this period</string>
-    <string name="stats_app_block_breakdown">Visual: %1$d · Words: %2$d · Activities: %3$d</string>
-    <string name="stats_relapse_history_title">Relapse log</string>
-    <string name="stats_relapse_no_note">No note</string>
+    <string name="stats_app_block_breakdown">Activities: %1$d</string>
     <string name="embedded_browser_blocked">Embedded browser detected</string>
     <string name="embedded_browser_blocked_description">An embedded browser was detected in this app, so it will be suspended as an unsupported browser. If you want to use it, manually remove the suspension in Dechainer.</string>
-    <string name="calendar_app_name_en" translatable="false">Calendar</string>
-    <string name="calendar_app_name_pt" translatable="false">Calendário</string>
-    <string name="calendar_app_name_es" translatable="false">Calendario</string>
-    <string name="calendar_app_name_fr" translatable="false">Calendrier</string>
-    <string name="calendar_app_name_de" translatable="false">Kalender</string>
-    <string name="calendar_app_name_ar" translatable="false">التقويم</string>
-    <string name="calendar_disguise">Calendar disguise</string>
-    <string name="calendar_disguise_desc">Appear as a generic Calendar app. Long-press the year at the top to open Déchaîner.</string>
-    <string name="calendar_disguise_enable_title">Enable calendar disguise?</string>
-    <string name="calendar_disguise_enable_text">The app icon and name will change to a generic Calendar. To open Déchaîner, long-press the year at the top.\n\nYour launcher may take a few seconds to update the icon.</string>
-    <string name="calendar_today">Today</string>
-    <string name="calendar_previous_month">Previous month</string>
-    <string name="calendar_next_month">Next month</string>
-    <string name="calendar_no_events">No events</string>
     <string name="hide_apps">Hide apps</string>
     <string name="hide_apps_desc">Quickly hide and show selected apps without a code or biometrics.</string>
     <string name="hide_apps_explanation">Hide selected apps via DPC with one tap (no code or biometrics). Blocked or suspended apps always take precedence.</string>
@@ -971,7 +726,6 @@
     <string name="config_backup_setting_uninstall_blocked">Uninstall protection</string>
     <string name="config_backup_setting_time_limits">App time limits</string>
     <string name="config_backup_setting_time_windows">App time windows</string>
-    <string name="config_backup_setting_reopen_cooldown">App reopen cooldown</string>
     <string name="config_backup_setting_background_media">Background media tracking</string>
     <string name="config_backup_setting_app_groups">App groups</string>
     <string name="config_backup_setting_focus_schedules">Focus schedules</string>

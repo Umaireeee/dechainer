@@ -54,8 +54,6 @@ object ConfigBackupManager {
     private const val HIDDEN_APPS_PREFS = "hidden_apps_prefs"
     private const val KEY_HIDDEN_PACKAGES = "hidden_packages"
     private const val MANUAL_SUSPENSIONS_PREFS = "manual_suspensions_prefs"
-    private const val REOPEN_TIMES_PREFS = "reopen_times"
-    private const val BLOCKED_WORDS_PREFS = "blocked_words_prefs"
     private const val BROWSER_PREFS = "browser_prefs"
 
     enum class SkipReason {
@@ -75,24 +73,18 @@ object ConfigBackupManager {
         UNINSTALL_BLOCKED_APPS,
         APP_TIME_LIMITS,
         APP_TIME_WINDOWS,
-        APP_REOPEN_COOLDOWN,
         APP_BACKGROUND_MEDIA,
         APP_GROUPS,
         HIDE_APPS,
         BROWSER_RESTRICTIONS,
-        VISUAL_BLOCKING,
-        BLOCKED_WORDS,
         SCREEN_BLOCKER,
-        BLOCK_TORRENTS,
         IMPULSE_LOCK,
         FOCUS_MODE,
         FOCUS_SCHEDULES,
         COLOR_FILTERS,
         USAGE_WARNINGS,
         TRUSTED_APPS,
-        CALENDAR_DISGUISE,
         KEEP_ALIVE_NOTIFICATION,
-        SHUFFLE_KEYBOARD,
         APPEARANCE,
         LANGUAGE,
         PERMANENT_RESTRICTIONS
@@ -159,7 +151,8 @@ object ConfigBackupManager {
 
     val defaultEnvironment: Environment = object : Environment {
         override fun isSessionActive(context: Context): Boolean {
-            return SecurityManager.getRecoveryCode(context) == null || SecurityManager.isSessionActive()
+            // Temporary pass-through until Milestone 2 wires DelayLockManager.
+            return true
         }
 
         override fun isDeviceOwner(): Boolean =
@@ -323,10 +316,7 @@ object ConfigBackupManager {
                 put("systemRestrictions", exportSystemRestrictions(env))
                 put("appPolicies", exportAppPolicies(context, env))
                 put("browserRestrictions", exportBrowserRestrictions(context))
-                put("visualBlocking", exportVisualBlocking(context))
-                put("blockedWords", exportBlockedWords(context))
                 put("screenBlocker", exportScreenBlocker(context))
-                put("blockTorrents", SecurityManager.isBlockTorrentsEnabled(context))
                 put("impulseLock", exportImpulseLock(context))
                 put("focusMode", exportFocusMode(context))
                 put("focusSchedules", JSONArray(FocusScheduleStorage.encode(FocusScheduleStorage.getSchedules(context))))
@@ -391,17 +381,8 @@ object ConfigBackupManager {
             root.optJSONObject("browserRestrictions")?.let {
                 importBrowserRestrictions(context, it, isDo, isSessionActive, env, applied, skipped)
             }
-            root.optJSONObject("visualBlocking")?.let {
-                importVisualBlocking(context, it, isSessionActive, applied, skipped)
-            }
-            root.optJSONObject("blockedWords")?.let {
-                importBlockedWords(context, it, isSessionActive, applied, skipped)
-            }
             root.optJSONObject("screenBlocker")?.let {
                 importScreenBlocker(context, it, isSessionActive, applied, skipped)
-            }
-            if (root.has("blockTorrents")) {
-                importBlockTorrents(context, root.optBoolean("blockTorrents", false), isSessionActive, applied, skipped)
             }
             root.optJSONObject("impulseLock")?.let {
                 importImpulseLock(context, it, isSessionActive, applied, skipped)
@@ -515,25 +496,6 @@ object ConfigBackupManager {
                 }
             ) return true
 
-            // Reopen cooldown
-            val reopenPrefs = context.getSharedPreferences(REOPEN_TIMES_PREFS, Context.MODE_PRIVATE)
-            val currentReopen = reopenPrefs.all.mapNotNull { (k, v) ->
-                val sec = (v as? Int) ?: 0
-                if (sec > 0) k to sec else null
-            }.toMap()
-            val importedReopenObj = obj.optJSONObject("reopenTimes")
-            val importedReopen = mutableMapOf<String, Int>()
-            importedReopenObj?.keys()?.forEach { pkg ->
-                if (pkg != selfPkg) {
-                    val sec = importedReopenObj.optInt(pkg, 0)
-                    if (sec > 0) importedReopen[pkg] = sec
-                }
-            }
-            if ((currentReopen.keys + importedReopen.keys).any { pkg ->
-                    (importedReopen[pkg] ?: 0) < (currentReopen[pkg] ?: 0)
-                }
-            ) return true
-
             // Background media
             val bgPrefs = context.getSharedPreferences(AppBackgroundMediaSettings.PREFS_NAME, Context.MODE_PRIVATE)
             val currentBg = AppBackgroundMediaSettings.readAll(bgPrefs)
@@ -576,26 +538,7 @@ object ConfigBackupManager {
             }
         }
 
-        // 4. Visual blocking
-        root.optJSONObject("visualBlocking")?.let { obj ->
-            if (!PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_VISUAL_BLOCKING)) {
-                if (visualBlockingWouldLoosen(context, obj)) return true
-            }
-        }
-
-        // 5. Blocked words
-        root.optJSONObject("blockedWords")?.let { obj ->
-            if (!PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BLOCKED_WORDS)) {
-                val prefs = context.getSharedPreferences(BLOCKED_WORDS_PREFS, Context.MODE_PRIVATE)
-                val currentWords = prefs.getStringSet("blocked_words", emptySet()).orEmpty()
-                val currentTargets = prefs.getStringSet("target_packages", emptySet()).orEmpty()
-                val importedWords = obj.optJSONArray("words").toStringSet()
-                val importedTargets = obj.optJSONArray("targetPackages").toStringSet()
-                if (!importedWords.containsAll(currentWords) || !importedTargets.containsAll(currentTargets)) return true
-            }
-        }
-
-        // 6. Screen blocker
+        // 4. Screen blocker
         root.optJSONObject("screenBlocker")?.let { obj ->
             if (!PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BLOCKED_ACTIVITIES)) {
                 val currentRules = ScreenBlockerRepository.getRules(context, forceRefresh = true)
@@ -609,16 +552,7 @@ object ConfigBackupManager {
             }
         }
 
-        // 7. Block torrents
-        if (root.has("blockTorrents") &&
-            !PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BLOCK_TORRENTS)
-        ) {
-            if (SecurityManager.isBlockTorrentsEnabled(context) && !root.optBoolean("blockTorrents", false)) {
-                return true
-            }
-        }
-
-        // 8. Impulse lock
+        // 5. Impulse lock
         root.optJSONObject("impulseLock")?.let { obj ->
             if (!PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_IMPULSE_LOCK)) {
                 if (impulseLockWouldLoosen(context, obj)) return true
@@ -666,16 +600,11 @@ object ConfigBackupManager {
             }
         }
 
-        // 12. Preferences (keep-alive, shuffle keyboard)
+        // Preferences (keep-alive)
         root.optJSONObject("preferences")?.let { obj ->
             if (obj.has("keepAliveEnabled") &&
                 AccessibilityKeepAliveSettings.isEnabled(context) &&
                 !obj.optBoolean("keepAliveEnabled", true)
-            ) return true
-
-            if (obj.has("shuffleKeyboard") &&
-                SecurityManager.isShuffleKeyboardEnabled(context) &&
-                !obj.optBoolean("shuffleKeyboard", true)
             ) return true
         }
 
@@ -693,78 +622,7 @@ object ConfigBackupManager {
         return false
     }
 
-    private fun visualBlockingWouldLoosen(context: Context, obj: JSONObject): Boolean {
-        val prefs = context.getSharedPreferences(VisualBlockingSettings.PREFS_NAME, Context.MODE_PRIVATE)
-        val curEnabled = prefs.getBoolean(VisualBlockingSettings.KEY_ENABLED, false)
-        if (curEnabled && !obj.optBoolean("enabled", curEnabled)) return true
-
-        val curTargets = prefs.getStringSet(
-            VisualBlockingSettings.KEY_TARGET_PACKAGES,
-            VisualBlockingSettings.DEFAULT_TARGET_PACKAGES
-        ) ?: VisualBlockingSettings.DEFAULT_TARGET_PACKAGES
-        val impTargets = obj.optJSONArray("targetPackages")?.toStringSet() ?: curTargets
-        if (!impTargets.containsAll(curTargets)) return true
-
-        val curCats = VisualBlockingSettings.sanitizeCategories(
-            prefs.getStringSet(VisualBlockingSettings.KEY_CATEGORIES, VisualBlockingSettings.DEFAULT_CATEGORIES)
-        )
-        val impCats = obj.optJSONArray("categories")?.toStringSet()
-            ?.let { VisualBlockingSettings.sanitizeCategories(it) } ?: curCats
-        if (!impCats.containsAll(curCats)) return true
-
-        val curThreshold = prefs.getFloat(VisualBlockingSettings.KEY_THRESHOLD, VisualBlockingSettings.DEFAULT_THRESHOLD)
-        val impThreshold = obj.optDouble("threshold", curThreshold.toDouble()).toFloat().coerceIn(0f, 1f)
-        if (impThreshold > curThreshold + 0.0001f) return true
-
-        val curOverrides = VisualBlockingSettings.parseCategoryThresholds(
-            prefs.getStringSet(VisualBlockingSettings.KEY_CATEGORY_THRESHOLDS, null)
-        )
-        val impOverrides = parseCategoryThresholdsObj(obj.optJSONObject("categoryThresholds"))
-        if ((curOverrides.keys + impOverrides.keys).any { cat ->
-                val curEff = VisualBlockingSettings.effectiveThreshold(cat, curThreshold, curOverrides)
-                val impEff = impOverrides[cat] ?: impThreshold
-                impEff > curEff + 0.0001f
-            }
-        ) return true
-
-        val curRescan = prefs.getInt(VisualBlockingSettings.KEY_RESCAN_SECONDS, VisualBlockingSettings.DEFAULT_RESCAN_SECONDS)
-        if (VisualBlockingSettings.isLooserRescan(obj.optInt("rescanSeconds", curRescan), curRescan)) return true
-
-        val curShowTriggers = prefs.getBoolean(VisualBlockingSettings.KEY_SHOW_TRIGGERS, false)
-        if (!curShowTriggers && obj.optBoolean("showTriggers", curShowTriggers)) return true
-
-        val curSuspEnabled = prefs.getBoolean(VisualBlockingSettings.KEY_SUSPEND_ENABLED, false)
-        if (curSuspEnabled && !obj.optBoolean("suspendEnabled", curSuspEnabled)) return true
-
-        val curCount = prefs.getInt(VisualBlockingSettings.KEY_SUSPEND_BLOCK_COUNT, VisualBlockingSettings.DEFAULT_SUSPEND_BLOCK_COUNT)
-        if (obj.optInt("suspendBlockCount", curCount).coerceAtLeast(1) > curCount) return true
-
-        val curWindow = prefs.getInt(VisualBlockingSettings.KEY_SUSPEND_WINDOW_MINUTES, VisualBlockingSettings.DEFAULT_SUSPEND_WINDOW_MINUTES)
-        if (obj.optInt("suspendWindowMinutes", curWindow).coerceAtLeast(1) < curWindow) return true
-
-        val curDuration = prefs.getInt(VisualBlockingSettings.KEY_SUSPEND_DURATION_MINUTES, VisualBlockingSettings.DEFAULT_SUSPEND_DURATION_MINUTES)
-        if (obj.optInt("suspendDurationMinutes", curDuration).coerceAtLeast(1) < curDuration) return true
-
-        return false
-    }
-
     private fun impulseLockWouldLoosen(context: Context, obj: JSONObject): Boolean {
-        val curChallenges = SecurityManager.getAccessChallenges(context).toSet()
-        val impChallenges = obj.optJSONArray("accessChallenges").toStringSet()
-            .mapNotNull { runCatching { SecurityManager.ChallengeType.valueOf(it) }.getOrNull() }
-            .toSet()
-        if (!impChallenges.containsAll(curChallenges)) return true
-
-        val curTetris = SecurityManager.getTetrisMinutes(context)
-        val impTetris = obj.optInt("tetrisMinutes", curTetris)
-            .coerceIn(SecurityManager.TETRIS_MIN_MINUTES, SecurityManager.TETRIS_MAX_MINUTES)
-        if (impTetris < curTetris) return true
-
-        val curReadingCount = SecurityManager.getReadingCount(context)
-        val impReadingCount = obj.optInt("readingCount", curReadingCount)
-            .coerceAtLeast(SecurityManager.READING_MIN_COUNT)
-        if (impReadingCount < curReadingCount) return true
-
         val curAction = SecurityManager.getImpulseAction(context)
         val impAction = obj.optString("impulseAction", curAction.name)
             .let { runCatching { SecurityManager.ImpulseAction.valueOf(it) }.getOrDefault(curAction) }
@@ -905,14 +763,6 @@ object ConfigBackupManager {
         }
         put("timeWindows", windowsObj)
 
-        val reopenPrefs = context.getSharedPreferences(REOPEN_TIMES_PREFS, Context.MODE_PRIVATE)
-        val reopenObj = JSONObject()
-        reopenPrefs.all.forEach { (pkg, value) ->
-            val sec = (value as? Int) ?: 0
-            if (sec > 0) reopenObj.put(pkg, sec)
-        }
-        put("reopenTimes", reopenObj)
-
         val bgPrefs = context.getSharedPreferences(AppBackgroundMediaSettings.PREFS_NAME, Context.MODE_PRIVATE)
         put("backgroundMediaApps", JSONArray(AppBackgroundMediaSettings.readAll(bgPrefs).sorted()))
 
@@ -927,44 +777,6 @@ object ConfigBackupManager {
         put("blockedLists", if (!raw.isNullOrBlank()) JSONArray(raw) else JSONArray())
     }
 
-    private fun exportVisualBlocking(context: Context): JSONObject {
-        val prefs = context.getSharedPreferences(VisualBlockingSettings.PREFS_NAME, Context.MODE_PRIVATE)
-        val targetPackages = prefs.getStringSet(
-            VisualBlockingSettings.KEY_TARGET_PACKAGES,
-            VisualBlockingSettings.DEFAULT_TARGET_PACKAGES
-        ) ?: VisualBlockingSettings.DEFAULT_TARGET_PACKAGES
-        val categories = VisualBlockingSettings.sanitizeCategories(
-            prefs.getStringSet(VisualBlockingSettings.KEY_CATEGORIES, VisualBlockingSettings.DEFAULT_CATEGORIES)
-        )
-        val categoryThresholds = VisualBlockingSettings.parseCategoryThresholds(
-            prefs.getStringSet(VisualBlockingSettings.KEY_CATEGORY_THRESHOLDS, null)
-        )
-        val overridesObj = JSONObject()
-        categoryThresholds.forEach { (cat, value) -> overridesObj.put(cat, value.toDouble()) }
-
-        return JSONObject().apply {
-            put("enabled", prefs.getBoolean(VisualBlockingSettings.KEY_ENABLED, false))
-            put("targetPackages", JSONArray(targetPackages.sorted()))
-            put("categories", JSONArray(categories.sorted()))
-            put("threshold", prefs.getFloat(VisualBlockingSettings.KEY_THRESHOLD, VisualBlockingSettings.DEFAULT_THRESHOLD).toDouble())
-            put("categoryThresholds", overridesObj)
-            put("rescanSeconds", prefs.getInt(VisualBlockingSettings.KEY_RESCAN_SECONDS, VisualBlockingSettings.DEFAULT_RESCAN_SECONDS))
-            put("showTriggers", prefs.getBoolean(VisualBlockingSettings.KEY_SHOW_TRIGGERS, false))
-            put("suspendEnabled", prefs.getBoolean(VisualBlockingSettings.KEY_SUSPEND_ENABLED, false))
-            put("suspendBlockCount", prefs.getInt(VisualBlockingSettings.KEY_SUSPEND_BLOCK_COUNT, VisualBlockingSettings.DEFAULT_SUSPEND_BLOCK_COUNT))
-            put("suspendWindowMinutes", prefs.getInt(VisualBlockingSettings.KEY_SUSPEND_WINDOW_MINUTES, VisualBlockingSettings.DEFAULT_SUSPEND_WINDOW_MINUTES))
-            put("suspendDurationMinutes", prefs.getInt(VisualBlockingSettings.KEY_SUSPEND_DURATION_MINUTES, VisualBlockingSettings.DEFAULT_SUSPEND_DURATION_MINUTES))
-        }
-    }
-
-    private fun exportBlockedWords(context: Context): JSONObject {
-        val prefs = context.getSharedPreferences(BLOCKED_WORDS_PREFS, Context.MODE_PRIVATE)
-        return JSONObject().apply {
-            put("words", JSONArray(prefs.getStringSet("blocked_words", emptySet()).orEmpty().sorted()))
-            put("targetPackages", JSONArray(prefs.getStringSet("target_packages", emptySet()).orEmpty().sorted()))
-        }
-    }
-
     private fun exportScreenBlocker(context: Context): JSONObject {
         val rules = ScreenBlockerRepository.getRules(context, forceRefresh = true)
         return JSONObject().apply {
@@ -973,17 +785,6 @@ object ConfigBackupManager {
     }
 
     private fun exportImpulseLock(context: Context): JSONObject = JSONObject().apply {
-        put("accessChallenges", JSONArray(SecurityManager.getAccessChallenges(context).map { it.name }))
-        put("tetrisMinutes", SecurityManager.getTetrisMinutes(context))
-        put("tetrisSound", SecurityManager.isTetrisSoundEnabled(context))
-        put("readingSource", SecurityManager.getReadingSource(context).name)
-        put("readingLanguage", SecurityManager.getReadingLanguage(context).name)
-        put("readingCount", SecurityManager.getReadingCount(context))
-        val customArr = JSONArray()
-        SecurityManager.getCustomReadingPassages(context).forEach { p ->
-            customArr.put(JSONObject().put("text", p.text).put("source", p.source))
-        }
-        put("customPassages", customArr)
         put("impulseAction", SecurityManager.getImpulseAction(context).name)
         put("impulseDurationMinutes", SecurityManager.getImpulseDurationMinutes(context))
         put("impulseSuspendedApps", JSONArray(SecurityManager.getImpulseSuspendedApps(context).sorted()))
@@ -1051,8 +852,6 @@ object ConfigBackupManager {
         val theme = ThemeSettings.load(context)
         return JSONObject().apply {
             put("keepAliveEnabled", AccessibilityKeepAliveSettings.isEnabled(context))
-            put("shuffleKeyboard", SecurityManager.isShuffleKeyboardEnabled(context))
-            put("calendarDisguise", CalendarDisguiseManager.isEnabled(context))
             put("themeMode", theme.mode.id)
             put("themePreset", theme.preset.id)
             put("pureBlack", theme.pureBlack)
@@ -1319,40 +1118,7 @@ object ConfigBackupManager {
             skipped.add(SkippedItem(SettingKey.APP_TIME_WINDOWS, SkipReason.LOOSER_THAN_CURRENT, looserWindowPkgs.sorted().joinToString(", ")))
         }
 
-        // 6. Per-app reopen cooldown
-        val reopenPrefs = context.getSharedPreferences(REOPEN_TIMES_PREFS, Context.MODE_PRIVATE)
-        val currentReopen = reopenPrefs.all.mapNotNull { (k, v) ->
-            val sec = (v as? Int) ?: 0
-            if (sec > 0) k to sec else null
-        }.toMap()
-        val importedReopenObj = obj.optJSONObject("reopenTimes")
-        val importedReopen = mutableMapOf<String, Int>()
-        importedReopenObj?.keys()?.forEach { pkg ->
-            if (pkg == selfPkg) return@forEach
-            val sec = importedReopenObj.optInt(pkg, 0)
-            if (sec > 0) importedReopen[pkg] = sec
-        }
-        var anyReopenApplied = false
-        val looserReopenPkgs = mutableListOf<String>()
-        (currentReopen.keys + importedReopen.keys).forEach { pkg ->
-            val current = currentReopen[pkg] ?: 0
-            val imported = importedReopen[pkg] ?: 0
-            if (current == imported) return@forEach
-            if (!allowLoosening && imported < current) {
-                looserReopenPkgs.add(pkg)
-            } else {
-                reopenPrefs.edit {
-                    if (imported > 0) putInt(pkg, imported) else remove(pkg)
-                }
-                anyReopenApplied = true
-            }
-        }
-        if (anyReopenApplied) applied.add(SettingKey.APP_REOPEN_COOLDOWN)
-        if (looserReopenPkgs.isNotEmpty()) {
-            skipped.add(SkippedItem(SettingKey.APP_REOPEN_COOLDOWN, SkipReason.LOOSER_THAN_CURRENT, looserReopenPkgs.sorted().joinToString(", ")))
-        }
-
-        // 7. Per-app background media tracking
+        // 6. Per-app background media tracking
         val bgPrefs = context.getSharedPreferences(AppBackgroundMediaSettings.PREFS_NAME, Context.MODE_PRIVATE)
         val currentBg = AppBackgroundMediaSettings.readAll(bgPrefs)
         val importedBg = obj.optJSONArray("backgroundMediaApps").toStringSet() - selfPkg
@@ -1521,222 +1287,6 @@ object ConfigBackupManager {
         }
     }
 
-    private fun importVisualBlocking(
-        context: Context,
-        obj: JSONObject,
-        allowLoosening: Boolean,
-        applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
-    ) {
-        val prefs = context.getSharedPreferences(VisualBlockingSettings.PREFS_NAME, Context.MODE_PRIVATE)
-        val isPermanent = PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_VISUAL_BLOCKING)
-        val canLoosen = allowLoosening && !isPermanent
-
-        val currentEnabled = prefs.getBoolean(VisualBlockingSettings.KEY_ENABLED, false)
-        val currentTargets = prefs.getStringSet(
-            VisualBlockingSettings.KEY_TARGET_PACKAGES,
-            VisualBlockingSettings.DEFAULT_TARGET_PACKAGES
-        ) ?: VisualBlockingSettings.DEFAULT_TARGET_PACKAGES
-        val currentCategories = VisualBlockingSettings.sanitizeCategories(
-            prefs.getStringSet(VisualBlockingSettings.KEY_CATEGORIES, VisualBlockingSettings.DEFAULT_CATEGORIES)
-        )
-        val currentThreshold = prefs.getFloat(VisualBlockingSettings.KEY_THRESHOLD, VisualBlockingSettings.DEFAULT_THRESHOLD)
-        val currentOverrides = VisualBlockingSettings.parseCategoryThresholds(
-            prefs.getStringSet(VisualBlockingSettings.KEY_CATEGORY_THRESHOLDS, null)
-        )
-        val currentRescan = prefs.getInt(VisualBlockingSettings.KEY_RESCAN_SECONDS, VisualBlockingSettings.DEFAULT_RESCAN_SECONDS)
-        val currentShowTriggers = prefs.getBoolean(VisualBlockingSettings.KEY_SHOW_TRIGGERS, false)
-        val currentSuspendEnabled = prefs.getBoolean(VisualBlockingSettings.KEY_SUSPEND_ENABLED, false)
-        val currentSuspendCount = prefs.getInt(VisualBlockingSettings.KEY_SUSPEND_BLOCK_COUNT, VisualBlockingSettings.DEFAULT_SUSPEND_BLOCK_COUNT)
-        val currentSuspendWindow = prefs.getInt(VisualBlockingSettings.KEY_SUSPEND_WINDOW_MINUTES, VisualBlockingSettings.DEFAULT_SUSPEND_WINDOW_MINUTES)
-        val currentSuspendDuration = prefs.getInt(VisualBlockingSettings.KEY_SUSPEND_DURATION_MINUTES, VisualBlockingSettings.DEFAULT_SUSPEND_DURATION_MINUTES)
-
-        var anyApplied = false
-        var anyBlockedLoosening = false
-
-        val importedEnabled = obj.optBoolean("enabled", currentEnabled)
-        val newEnabled = if (!canLoosen && currentEnabled && !importedEnabled) {
-            anyBlockedLoosening = true
-            true
-        } else {
-            if (importedEnabled != currentEnabled) anyApplied = true
-            importedEnabled
-        }
-
-        val importedTargets = obj.optJSONArray("targetPackages")?.toStringSet() ?: currentTargets
-        val newTargets = if (!canLoosen && !importedTargets.containsAll(currentTargets)) {
-            anyBlockedLoosening = true
-            currentTargets + importedTargets
-        } else {
-            importedTargets
-        }
-        if (newTargets != currentTargets) anyApplied = true
-
-        val importedCategories = obj.optJSONArray("categories")?.toStringSet()
-            ?.let { VisualBlockingSettings.sanitizeCategories(it) }
-            ?: currentCategories
-        val newCategories = if (!canLoosen && !importedCategories.containsAll(currentCategories)) {
-            anyBlockedLoosening = true
-            currentCategories + importedCategories
-        } else {
-            importedCategories
-        }
-        if (newCategories != currentCategories) anyApplied = true
-
-        val importedThreshold = obj.optDouble("threshold", currentThreshold.toDouble()).toFloat().coerceIn(0f, 1f)
-        val newThreshold = if (!canLoosen && importedThreshold > currentThreshold + 0.0001f) {
-            anyBlockedLoosening = true
-            currentThreshold
-        } else {
-            if (kotlin.math.abs(importedThreshold - currentThreshold) > 0.0001f) anyApplied = true
-            importedThreshold
-        }
-
-        val importedOverrides = parseCategoryThresholdsObj(obj.optJSONObject("categoryThresholds"))
-        val mergedOverrides = currentOverrides.toMutableMap()
-        (currentOverrides.keys + importedOverrides.keys).forEach { cat ->
-            val importedVal = importedOverrides[cat]
-            val currentEff = VisualBlockingSettings.effectiveThreshold(cat, currentThreshold, currentOverrides)
-            val importedEff = importedVal ?: newThreshold
-            if (!canLoosen && importedEff > currentEff + 0.0001f) {
-                anyBlockedLoosening = true
-            } else if (importedVal != currentOverrides[cat]) {
-                if (importedVal == null) mergedOverrides.remove(cat) else mergedOverrides[cat] = importedVal
-                anyApplied = true
-            }
-        }
-
-        val importedRescan = obj.optInt("rescanSeconds", currentRescan)
-        val newRescan = if (!canLoosen && VisualBlockingSettings.isLooserRescan(importedRescan, currentRescan)) {
-            anyBlockedLoosening = true
-            currentRescan
-        } else {
-            if (importedRescan != currentRescan) anyApplied = true
-            importedRescan
-        }
-
-        val importedShowTriggers = obj.optBoolean("showTriggers", currentShowTriggers)
-        val newShowTriggers = if (!canLoosen && !currentShowTriggers && importedShowTriggers) {
-            anyBlockedLoosening = true
-            false
-        } else {
-            if (importedShowTriggers != currentShowTriggers) anyApplied = true
-            importedShowTriggers
-        }
-
-        val importedSuspendEnabled = obj.optBoolean("suspendEnabled", currentSuspendEnabled)
-        val newSuspendEnabled = if (!canLoosen && currentSuspendEnabled && !importedSuspendEnabled) {
-            anyBlockedLoosening = true
-            true
-        } else {
-            if (importedSuspendEnabled != currentSuspendEnabled) anyApplied = true
-            importedSuspendEnabled
-        }
-
-        val importedSuspendCount = obj.optInt("suspendBlockCount", currentSuspendCount).coerceAtLeast(1)
-        val newSuspendCount = if (!canLoosen && importedSuspendCount > currentSuspendCount) {
-            anyBlockedLoosening = true
-            currentSuspendCount
-        } else {
-            if (importedSuspendCount != currentSuspendCount) anyApplied = true
-            importedSuspendCount
-        }
-
-        val importedSuspendWindow = obj.optInt("suspendWindowMinutes", currentSuspendWindow).coerceAtLeast(1)
-        val newSuspendWindow = if (!canLoosen && importedSuspendWindow < currentSuspendWindow) {
-            anyBlockedLoosening = true
-            currentSuspendWindow
-        } else {
-            if (importedSuspendWindow != currentSuspendWindow) anyApplied = true
-            importedSuspendWindow
-        }
-
-        val importedSuspendDuration = obj.optInt("suspendDurationMinutes", currentSuspendDuration).coerceAtLeast(1)
-        val newSuspendDuration = if (!canLoosen && importedSuspendDuration < currentSuspendDuration) {
-            anyBlockedLoosening = true
-            currentSuspendDuration
-        } else {
-            if (importedSuspendDuration != currentSuspendDuration) anyApplied = true
-            importedSuspendDuration
-        }
-
-        if (anyApplied) {
-            prefs.edit {
-                putBoolean(VisualBlockingSettings.KEY_ENABLED, newEnabled)
-                putStringSet(VisualBlockingSettings.KEY_TARGET_PACKAGES, newTargets)
-                putStringSet(VisualBlockingSettings.KEY_CATEGORIES, newCategories)
-                putFloat(VisualBlockingSettings.KEY_THRESHOLD, newThreshold)
-                putStringSet(
-                    VisualBlockingSettings.KEY_CATEGORY_THRESHOLDS,
-                    VisualBlockingSettings.encodeCategoryThresholds(mergedOverrides)
-                )
-                putInt(VisualBlockingSettings.KEY_RESCAN_SECONDS, newRescan)
-                putBoolean(VisualBlockingSettings.KEY_SHOW_TRIGGERS, newShowTriggers)
-                putBoolean(VisualBlockingSettings.KEY_SUSPEND_ENABLED, newSuspendEnabled)
-                putInt(VisualBlockingSettings.KEY_SUSPEND_BLOCK_COUNT, newSuspendCount)
-                putInt(VisualBlockingSettings.KEY_SUSPEND_WINDOW_MINUTES, newSuspendWindow)
-                putInt(VisualBlockingSettings.KEY_SUSPEND_DURATION_MINUTES, newSuspendDuration)
-            }
-            applied.add(SettingKey.VISUAL_BLOCKING)
-        }
-        if (anyBlockedLoosening) {
-            skipped.add(
-                SkippedItem(
-                    SettingKey.VISUAL_BLOCKING,
-                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.LOOSER_THAN_CURRENT
-                )
-            )
-        }
-    }
-
-    private fun importBlockedWords(
-        context: Context,
-        obj: JSONObject,
-        allowLoosening: Boolean,
-        applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
-    ) {
-        val prefs = context.getSharedPreferences(BLOCKED_WORDS_PREFS, Context.MODE_PRIVATE)
-        val isPermanent = PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BLOCKED_WORDS)
-        val canLoosen = allowLoosening && !isPermanent
-
-        val currentWords = prefs.getStringSet("blocked_words", emptySet()).orEmpty()
-        val currentTargets = prefs.getStringSet("target_packages", emptySet()).orEmpty()
-        val importedWords = obj.optJSONArray("words").toStringSet()
-        val importedTargets = obj.optJSONArray("targetPackages").toStringSet()
-
-        if (canLoosen) {
-            if (importedWords != currentWords || importedTargets != currentTargets) {
-                prefs.edit {
-                    putStringSet("blocked_words", importedWords)
-                    putStringSet("target_packages", importedTargets)
-                }
-                applied.add(SettingKey.BLOCKED_WORDS)
-            }
-            return
-        }
-
-        val anyBlocked = !importedWords.containsAll(currentWords) || !importedTargets.containsAll(currentTargets)
-        val mergedWords = currentWords + importedWords
-        val mergedTargets = currentTargets + importedTargets
-
-        if (mergedWords != currentWords || mergedTargets != currentTargets) {
-            prefs.edit {
-                putStringSet("blocked_words", mergedWords)
-                putStringSet("target_packages", mergedTargets)
-            }
-            applied.add(SettingKey.BLOCKED_WORDS)
-        }
-        if (anyBlocked) {
-            skipped.add(
-                SkippedItem(
-                    SettingKey.BLOCKED_WORDS,
-                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.LOOSER_THAN_CURRENT
-                )
-            )
-        }
-    }
-
     private fun importScreenBlocker(
         context: Context,
         obj: JSONObject,
@@ -1799,31 +1349,6 @@ object ConfigBackupManager {
         }
     }
 
-    private fun importBlockTorrents(
-        context: Context,
-        importedEnabled: Boolean,
-        allowLoosening: Boolean,
-        applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
-    ) {
-        val current = SecurityManager.isBlockTorrentsEnabled(context)
-        if (current == importedEnabled) return
-        val isPermanent = PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BLOCK_TORRENTS)
-        if (current && !importedEnabled) {
-            if (isPermanent) {
-                skipped.add(SkippedItem(SettingKey.BLOCK_TORRENTS, SkipReason.PROTECTED_BY_PERMANENT))
-            } else if (allowLoosening) {
-                SecurityManager.setBlockTorrentsEnabled(context, false)
-                applied.add(SettingKey.BLOCK_TORRENTS)
-            } else {
-                skipped.add(SkippedItem(SettingKey.BLOCK_TORRENTS, SkipReason.LOOSER_THAN_CURRENT))
-            }
-        } else {
-            SecurityManager.setBlockTorrentsEnabled(context, true)
-            applied.add(SettingKey.BLOCK_TORRENTS)
-        }
-    }
-
     private fun importImpulseLock(
         context: Context,
         obj: JSONObject,
@@ -1835,79 +1360,6 @@ object ConfigBackupManager {
         val canLoosen = allowLoosening && !isPermanent
         var anyApplied = false
         var anyBlocked = false
-
-        val currentChallenges = SecurityManager.getAccessChallenges(context).toSet()
-        val importedChallenges = obj.optJSONArray("accessChallenges").toStringSet()
-            .mapNotNull { runCatching { SecurityManager.ChallengeType.valueOf(it) }.getOrNull() }
-            .toSet()
-        val nextChallenges = if (!canLoosen && !importedChallenges.containsAll(currentChallenges)) {
-            anyBlocked = true
-            currentChallenges + importedChallenges
-        } else importedChallenges
-        if (nextChallenges != currentChallenges) {
-            SecurityManager.setAccessChallenges(context, nextChallenges)
-            anyApplied = true
-        }
-
-        val currentTetris = SecurityManager.getTetrisMinutes(context)
-        val importedTetris = obj.optInt("tetrisMinutes", currentTetris)
-            .coerceIn(SecurityManager.TETRIS_MIN_MINUTES, SecurityManager.TETRIS_MAX_MINUTES)
-        if (!canLoosen && importedTetris < currentTetris) {
-            anyBlocked = true
-        } else if (importedTetris != currentTetris) {
-            SecurityManager.setTetrisMinutes(context, importedTetris)
-            anyApplied = true
-        }
-
-        if (obj.has("tetrisSound")) {
-            val importedSound = obj.optBoolean("tetrisSound", SecurityManager.isTetrisSoundEnabled(context))
-            if (importedSound != SecurityManager.isTetrisSoundEnabled(context)) {
-                SecurityManager.setTetrisSoundEnabled(context, importedSound)
-                anyApplied = true
-            }
-        }
-
-        obj.optString("readingSource", "").takeIf { it.isNotEmpty() }?.let { raw ->
-            runCatching { SecurityManager.ReadingSource.valueOf(raw) }.getOrNull()?.let { src ->
-                if (src != SecurityManager.getReadingSource(context)) {
-                    SecurityManager.setReadingSource(context, src)
-                    anyApplied = true
-                }
-            }
-        }
-
-        obj.optString("readingLanguage", "").takeIf { it.isNotEmpty() }?.let { raw ->
-            runCatching { SecurityManager.ReadingLanguage.valueOf(raw) }.getOrNull()?.let { lang ->
-                if (lang != SecurityManager.getReadingLanguage(context)) {
-                    SecurityManager.setReadingLanguage(context, lang)
-                    anyApplied = true
-                }
-            }
-        }
-
-        val currentReadingCount = SecurityManager.getReadingCount(context)
-        val importedReadingCount = obj.optInt("readingCount", currentReadingCount)
-            .coerceAtLeast(SecurityManager.READING_MIN_COUNT)
-        if (!canLoosen && importedReadingCount < currentReadingCount) {
-            anyBlocked = true
-        } else if (importedReadingCount != currentReadingCount) {
-            SecurityManager.setReadingCount(context, importedReadingCount)
-            anyApplied = true
-        }
-
-        obj.optJSONArray("customPassages")?.let { arr ->
-            val importedPassages = (0 until arr.length()).mapNotNull { i ->
-                val item = arr.optJSONObject(i) ?: return@mapNotNull null
-                val text = item.optString("text", "").trim()
-                if (text.isEmpty()) null else ReadingPassage(text, item.optString("source", "").trim())
-            }
-            val currentPassages = SecurityManager.getCustomReadingPassages(context)
-            val mergedPassages = (currentPassages + importedPassages).distinct()
-            if (mergedPassages != currentPassages) {
-                SecurityManager.setCustomReadingPassages(context, mergedPassages)
-                anyApplied = true
-            }
-        }
 
         val currentAction = SecurityManager.getImpulseAction(context)
         val importedAction = obj.optString("impulseAction", currentAction.name)
@@ -2410,26 +1862,6 @@ object ConfigBackupManager {
             }
         }
 
-        if (obj.has("shuffleKeyboard")) {
-            val cur = SecurityManager.isShuffleKeyboardEnabled(context)
-            val imp = obj.optBoolean("shuffleKeyboard", cur)
-            if (!allowLoosening && cur && !imp) {
-                skipped.add(SkippedItem(SettingKey.SHUFFLE_KEYBOARD, SkipReason.LOOSER_THAN_CURRENT))
-            } else if (imp != cur) {
-                SecurityManager.setShuffleKeyboardEnabled(context, imp)
-                applied.add(SettingKey.SHUFFLE_KEYBOARD)
-            }
-        }
-
-        if (obj.has("calendarDisguise")) {
-            val cur = CalendarDisguiseManager.isEnabled(context)
-            val imp = obj.optBoolean("calendarDisguise", cur)
-            if (imp != cur) {
-                CalendarDisguiseManager.setEnabled(context, imp)
-                applied.add(SettingKey.CALENDAR_DISGUISE)
-            }
-        }
-
         val currentTheme = ThemeSettings.load(context)
         val impMode = ThemeMode.fromId(obj.optString("themeMode", currentTheme.mode.id))
         val impPreset = AppThemePreset.fromId(obj.optString("themePreset", currentTheme.preset.id))
@@ -2512,17 +1944,6 @@ object ConfigBackupManager {
             val daily = decodeTimeWindowList(item.optJSONArray("daily"))
             val tw = weekly?.let { TimeWindows.perDay(it) } ?: TimeWindows.daily(daily)
             if (tw.isSet) result[pkg] = tw
-        }
-        return result
-    }
-
-    private fun parseCategoryThresholdsObj(ovObj: JSONObject?): Map<String, Float> {
-        val result = mutableMapOf<String, Float>()
-        ovObj?.keys()?.forEach { cat ->
-            val v = ovObj.optDouble(cat, Double.NaN).toFloat()
-            if (cat in VisualBlockingSettings.SELECTABLE_CATEGORIES && !v.isNaN() && v in 0f..1f) {
-                result[cat] = v
-            }
         }
         return result
     }

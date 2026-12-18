@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.application)
@@ -19,11 +20,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.warleysr.dechainer"
+        applicationId = "io.github.umaireeee.focusguard"
         minSdk = 30
         targetSdk = 36
         versionCode = 31
-        versionName = "1.19.0"
+        versionName = "2.0.0-alpha1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -33,17 +34,7 @@ android {
     }
 
     androidResources {
-        noCompress.add("tflite")
-        localeFilters += listOf("en", "pt", "es", "fr", "de", "ar")
-    }
-
-    packaging {
-        jniLibs {
-            // NsfwContentDetector only uses the classic Interpreter API on the CPU, which loads
-            // just libLiteRt.so. The GPU accelerator (dlopen'd on demand, optional) and the JNI
-            // bridge for the CompiledModel API are never used.
-            excludes += listOf("**/libLiteRtClGlAccelerator.so", "**/liblitert_jni.so")
-        }
+        localeFilters += listOf("en")
     }
 
     dependenciesInfo {
@@ -80,8 +71,8 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_21
-        targetCompatibility = JavaVersion.VERSION_21
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildFeatures {
@@ -96,6 +87,12 @@ android {
                 it.systemProperty("user.country", "US")
             }
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -117,9 +114,7 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.timber)
-    implementation(libs.jsoup)
     implementation(libs.json)
-    implementation(libs.litert)
     testImplementation(libs.junit)
     testImplementation(libs.androidx.junit)
     testImplementation(libs.androidx.test.core.ktx)

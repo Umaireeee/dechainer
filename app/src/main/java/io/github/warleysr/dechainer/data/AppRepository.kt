@@ -68,8 +68,6 @@ object AppRepository {
     private fun loadAppsFromSystem(): List<AppItem> {
         val limitsPrefs = dailyLimitsPrefs
         val weeklyPrefs = weeklyLimitsPrefs
-        val reopenPrefs = context.getSharedPreferences("reopen_times", Context.MODE_PRIVATE)
-        val ratingsPrefs = context.getSharedPreferences("app_ratings", Context.MODE_PRIVATE)
         val dailyWindowsPrefs = dailyTimeWindowsPrefs
         val weeklyWindowsPrefs = weeklyTimeWindowsPrefs
         val bgMediaPrefs = backgroundMediaPrefs
@@ -96,10 +94,8 @@ object AppRepository {
                     isHidden = isHidden,
                     isUninstallBlocked = isUninstallBlocked,
                     timeLimit = AppTimeLimits.read(limitsPrefs, weeklyPrefs, packageName),
-                    reopeningSeconds = reopenPrefs.getInt(packageName, 0),
                     timeWindows = AppTimeWindows.read(dailyWindowsPrefs, weeklyWindowsPrefs, packageName),
                     isSuspended = isSuspended,
-                    hasExplicitContent = ratingsPrefs.getBoolean(packageName, false),
                     isQuickHidden = isQuickHidden,
                     trackBackgroundMedia = AppBackgroundMediaSettings.isEnabled(bgMediaPrefs, packageName)
                 )
@@ -210,7 +206,6 @@ object AppRepository {
     fun setAppSuspended(packageName: String, suspended: Boolean) {
         setManualSuspension(packageName, suspended)
         dpm.setPackagesSuspended(adminName, arrayOf(packageName), suspended)
-        if (!suspended) VisualBlockingSuspensionTracker(context).endSuspension(packageName)
         updateCachedApp(packageName) { it.copy(isSuspended = suspended) }
         if (suspended) {
             SuspensionLogRepository.log(context, packageName, SuspensionReason.MANUAL)
@@ -265,17 +260,6 @@ object AppRepository {
     fun getAppUsage(packageName: String, inMinutes: Boolean = false): Long {
         val used = DechainerAccessibilityService.getAppUsageMillis(context, packageName)
         return if (inMinutes) TimeUnit.MILLISECONDS.toMinutes(used) else used
-    }
-
-    fun setAppReopenTime(packageName: String, seconds: Int) {
-        context.getSharedPreferences("reopen_times", Context.MODE_PRIVATE).edit {
-            if (seconds > 0) putInt(packageName, seconds) else remove(packageName)
-        }
-        updateCachedApp(packageName) { it.copy(reopeningSeconds = seconds) }
-    }
-
-    fun getAppReopenTime(packageName: String): Int {
-        return context.getSharedPreferences("reopen_times", Context.MODE_PRIVATE).getInt(packageName, 0)
     }
 
     fun setAppTimeWindows(packageName: String, windows: TimeWindows) {

@@ -119,7 +119,6 @@ object ScreenRuleMatcher {
             val targetClass = rule.hierarchyPath.firstOrNull() ?: return false
             return when (rule.mode) {
                 ScreenBlockMode.TOTAL -> activePath.lastOrNull() == targetClass
-                ScreenBlockMode.PASSIVE_WORDS -> targetClass in activePath
             }
         }
 
@@ -142,12 +141,6 @@ object ScreenRuleMatcher {
     fun isLoosening(existing: ScreenBlockRule?, updated: ScreenBlockRule?): Boolean {
         if (existing == null) return false
         if (updated == null) return true
-        return when {
-            existing.mode == ScreenBlockMode.TOTAL && updated.mode == ScreenBlockMode.PASSIVE_WORDS -> true
-            existing.mode == ScreenBlockMode.PASSIVE_WORDS && updated.mode == ScreenBlockMode.TOTAL -> false
-            existing.mode == ScreenBlockMode.PASSIVE_WORDS && updated.mode == ScreenBlockMode.PASSIVE_WORDS ->
-                !updated.words.containsAll(existing.words)
-            else -> false
-        }
+        return false
     }
 }

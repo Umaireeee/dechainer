@@ -42,7 +42,7 @@ class ImpulseLockTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (!SecurityManager.isRecoveryCodeSet(this) || !DeviceOwnerRepository.isDeviceOwner()) {
+        if (!DeviceOwnerRepository.isDeviceOwner()) {
             confirmGuard.clear()
             updateTile()
             return
@@ -66,7 +66,7 @@ class ImpulseLockTileService : TileService() {
         val ctx = localizedContext(this)
         tile.label = ctx.getString(R.string.impulse_lock)
 
-        if (!SecurityManager.isRecoveryCodeSet(this) || !DeviceOwnerRepository.isDeviceOwner()) {
+        if (!DeviceOwnerRepository.isDeviceOwner()) {
             tile.state = Tile.STATE_UNAVAILABLE
             tile.subtitle = null
             tile.updateTile()
@@ -125,11 +125,6 @@ class FocusModeTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (!SecurityManager.isRecoveryCodeSet(this)) {
-            confirmGuard.clear()
-            updateTile()
-            return
-        }
         runUnlocked {
             FocusMode.syncIfDue(this)
             if (confirmGuard.consumeOrArm()) {
@@ -151,13 +146,6 @@ class FocusModeTileService : TileService() {
         val tile = qsTile ?: return
         val ctx = localizedContext(this)
         tile.label = ctx.getString(R.string.focus_mode)
-
-        if (!SecurityManager.isRecoveryCodeSet(this)) {
-            tile.state = Tile.STATE_UNAVAILABLE
-            tile.subtitle = null
-            tile.updateTile()
-            return
-        }
 
         val status = FocusMode.getStatus(this)
         val armed = confirmGuard.isArmed

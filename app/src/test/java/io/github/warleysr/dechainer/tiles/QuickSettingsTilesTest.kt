@@ -32,7 +32,6 @@ class QuickSettingsTilesTest {
 
     @Before
     fun setUp() {
-        context.getSharedPreferences("recovery_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences(FocusMode.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
 
@@ -41,12 +40,11 @@ class QuickSettingsTilesTest {
     }
 
     private fun grantSetupAndDeviceOwner() {
-        SecurityManager.saveRecoveryCode(context, "ABCDEFGHIJKLMNOP")
         shadowDpm.setDeviceOwner(ComponentName(context, DechainerDeviceAdminReceiver::class.java))
     }
 
     @Test
-    fun `impulse lock tile is unavailable until recovery and device owner are ready`() {
+    fun `impulse lock tile is unavailable until device owner is ready`() {
         val service = Robolectric.buildService(ImpulseLockTileService::class.java).create().get()
         service.onStartListening()
 

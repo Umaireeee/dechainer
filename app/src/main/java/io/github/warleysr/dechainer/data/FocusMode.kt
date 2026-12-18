@@ -466,7 +466,7 @@ object FocusMode {
         }
     }
 
-    // Leaves out what an impulse block or visual blocking still holds; their own timers lift those.
+    // Leaves out what an impulse block or manual suspension still holds; their own timers lift those.
     private fun release(context: Context, packages: Set<String>) {
         val dpm = DeviceAdmin.policyManager
         val admin = DeviceAdmin.component
@@ -480,7 +480,6 @@ object FocusMode {
 
     private fun isTrackedElsewhere(context: Context, pkg: String) =
         pkg in SecurityManager.getActiveImpulseSuspension(context) ||
-            VisualBlockingSuspensionTracker(context).isSuspended(pkg) ||
             AppRepository.isManuallySuspended(pkg)
 
     private fun alarmIntent(context: Context) = PendingIntent.getBroadcast(

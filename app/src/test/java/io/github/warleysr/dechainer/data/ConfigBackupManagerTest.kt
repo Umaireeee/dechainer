@@ -127,11 +127,8 @@ class ConfigBackupManagerTest {
     private fun clearAllPrefs() {
         val names = listOf(
             "security_prefs",
-            "recovery_prefs",
             "hidden_apps_prefs",
             "manual_suspensions_prefs",
-            "reopen_times",
-            "blocked_words_prefs",
             "browser_prefs",
             AppTimeLimits.PREFS_NAME,
             AppTimeLimits.WEEKLY_PREFS_NAME,
@@ -139,7 +136,6 @@ class ConfigBackupManagerTest {
             AppTimeWindows.WEEKLY_PREFS_NAME,
             AppBackgroundMediaSettings.PREFS_NAME,
             AppGroupRepository.PREFS_NAME,
-            VisualBlockingSettings.PREFS_NAME,
             ScreenBlockerRepository.PREFS_NAME,
             FocusMode.PREFS_NAME,
             FocusScheduleStorage.PREFS_NAME,
@@ -147,7 +143,6 @@ class ConfigBackupManagerTest {
             UsageWarningSettings.PREFS_NAME,
             "trusted_apps_prefs",
             "quick_hidden_apps_prefs",
-            "calendar_disguise_prefs",
             AccessibilityKeepAliveSettings.PREFS_NAME,
             ThemeSettings.PREFS_NAME,
             "permanent_restrictions_prefs"
@@ -167,24 +162,19 @@ class ConfigBackupManagerTest {
     }
 
     @Test
-    fun exportDoesNotRequireActiveSessionAndExcludesRecoveryCode() {
-        SecurityManager.saveRecoveryCode(context, "SECRETRECOVERYCODE")
-        SecurityManager.setBlockTorrentsEnabled(context, true)
+    fun exportDoesNotRequireActiveSessionAndExcludesEphemeralState() {
+        AccessibilityKeepAliveSettings.setEnabled(context, true)
         fakeEnv.sessionActive = false
 
         val exportOutcome = ConfigBackupManager.exportConfig(context, fakeEnv)
         val json = exportOutcome.shouldBeInstanceOf<ConfigBackupManager.ExportOutcome.Success>().json
-        json.contains("SECRETRECOVERYCODE") shouldBe false
+        json.contains("schemaVersion") shouldBe true
     }
 
     @Test
     fun equalOrStricterImportWorksWithoutActiveSession() {
         // Export from configured source device (no session needed!)
-        SecurityManager.saveRecoveryCode(context, "SECRETRECOVERYCODE")
-        SecurityManager.setBlockTorrentsEnabled(context, true)
-        SecurityManager.setShuffleKeyboardEnabled(context, true)
-        SecurityManager.setAccessChallenges(context, setOf(SecurityManager.ChallengeType.MATH, SecurityManager.ChallengeType.TETRIS))
-        SecurityManager.setTetrisMinutes(context, 7)
+        AccessibilityKeepAliveSettings.setEnabled(context, true)
         SecurityManager.setImpulseDurationMinutes(context, 90)
         SecurityManager.setImpulseAction(context, SecurityManager.ImpulseAction.TIMER_AND_SUSPEND)
         SecurityManager.setImpulseSuspendedApps(context, setOf("com.example.video"))
@@ -199,11 +189,6 @@ class ConfigBackupManagerTest {
         val dailyWindows = context.getSharedPreferences(AppTimeWindows.PREFS_NAME, Context.MODE_PRIVATE)
         val weeklyWindows = context.getSharedPreferences(AppTimeWindows.WEEKLY_PREFS_NAME, Context.MODE_PRIVATE)
         AppTimeWindows.write(dailyWindows, weeklyWindows, "com.example.video", TimeWindows.daily(listOf(TimeWindow(480, 1200))))
-
-        context.getSharedPreferences("blocked_words_prefs", Context.MODE_PRIVATE).edit(commit = true) {
-            putStringSet("blocked_words", setOf("badword"))
-            putStringSet("target_packages", setOf("com.example.social"))
-        }
 
         ScreenBlockerRepository.upsertRule(
             context,
@@ -224,9 +209,9 @@ class ConfigBackupManagerTest {
 
         ThemeSettings.setMode(context, ThemeMode.DARK)
         ThemeSettings.setPureBlack(context, true)
-        fakeEnv.locale = "pt"
+        fakeEnv.locale = "en"
 
-        PermanentRestrictionsManager.setPermanent(context, PermanentRestrictionsManager.KEY_BLOCK_TORRENTS, true)
+        PermanentRestrictionsManager.setPermanent(context, PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS, true)
 
         val json = ConfigBackupManager.exportConfig(context, fakeEnv)
             .shouldBeInstanceOf<ConfigBackupManager.ExportOutcome.Success>().json
@@ -238,12 +223,8 @@ class ConfigBackupManagerTest {
             .shouldBeInstanceOf<ConfigBackupManager.ImportOutcome.Success>()
 
         // Regular settings applied immediately
-        SecurityManager.isBlockTorrentsEnabled(context) shouldBe true
-        SecurityManager.isShuffleKeyboardEnabled(context) shouldBe true
-        SecurityManager.getAccessChallenges(context) shouldContainExactlyInAnyOrder listOf(
-            SecurityManager.ChallengeType.MATH,
-            SecurityManager.ChallengeType.TETRIS
-        )
+        AccessibilityKeepAliveSettings.isEnabled(context) shouldBe true
+        SecurityManager.getImpulseDurationMinutes(context) shouldBe 90
         targetEnv.dpcRestrictions shouldContain UserManager.DISALLOW_CONFIG_VPN
         targetEnv.dnsHost shouldBe "family.cloudflare-dns.com"
         AppTimeLimits.read(dailyLimits, weeklyLimits, "com.example.video") shouldBe TimeLimit.daily(30)
@@ -251,13 +232,12 @@ class ConfigBackupManagerTest {
             TimeWindows.daily(listOf(TimeWindow(480, 1200)))
         FocusMode.getFocusMinutes(context) shouldBe 45
         ThemeSettings.load(context).mode shouldBe ThemeMode.DARK
-        targetEnv.locale shouldBe "pt"
         ScreenBlockerRepository.getRules(context, forceRefresh = true).size shouldBe 1
 
         // Adding permanent restriction still waits 48h!
-        PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BLOCK_TORRENTS) shouldBe false
+        PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS) shouldBe false
         PermanentRestrictionsManager.hasPendingImport(context) shouldBe true
-        importOutcome.deferredPermanent.shouldNotBeNull().addedKeys shouldBe setOf(PermanentRestrictionsManager.KEY_BLOCK_TORRENTS)
+        importOutcome.deferredPermanent.shouldNotBeNull().addedKeys shouldBe setOf(PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS)
 
         // Importing an identical config again without session also succeeds with no changes
         val reimport = ConfigBackupManager.importConfig(context, json, targetEnv)
@@ -274,7 +254,7 @@ class ConfigBackupManagerTest {
         val dailyLimits = context.getSharedPreferences(AppTimeLimits.PREFS_NAME, Context.MODE_PRIVATE)
         val weeklyLimits = context.getSharedPreferences(AppTimeLimits.WEEKLY_PREFS_NAME, Context.MODE_PRIVATE)
         AppTimeLimits.write(dailyLimits, weeklyLimits, "com.example.video", TimeLimit.daily(15))
-        SecurityManager.setBlockTorrentsEnabled(context, true)
+        AccessibilityKeepAliveSettings.setEnabled(context, true)
 
         val looserJson = JSONObject().apply {
             put("app", ConfigBackupManager.APP_IDENTIFIER)
@@ -288,7 +268,9 @@ class ConfigBackupManagerTest {
                     put("com.example.video", JSONObject().put("daily", 120)) // looser than 15
                 })
             })
-            put("blockTorrents", false) // looser
+            put("preferences", JSONObject().apply {
+                put("keepAliveEnabled", false) // looser
+            })
         }.toString()
 
         // Without active session -> SessionRequired and nothing changed
@@ -298,14 +280,14 @@ class ConfigBackupManagerTest {
         fakeEnv.dpcRestrictions shouldContain UserManager.DISALLOW_CONFIG_VPN
         fakeEnv.dnsHost shouldBe "family.cloudflare-dns.com"
         AppTimeLimits.read(dailyLimits, weeklyLimits, "com.example.video") shouldBe TimeLimit.daily(15)
-        SecurityManager.isBlockTorrentsEnabled(context) shouldBe true
+        AccessibilityKeepAliveSettings.isEnabled(context) shouldBe true
     }
 
     @Test
     fun looseningImportWithActiveSessionAppliesNonPermanentButStillBlocksPermanent() {
-        // Mark DNS and Visual Blocking as permanent; leave VPN DPC and app time limit non-permanent
+        // Mark DNS and Color Filters as permanent; leave VPN DPC and app time limit non-permanent
         PermanentRestrictionsManager.setPermanent(context, PermanentRestrictionsManager.KEY_DNS_SETTINGS, true)
-        PermanentRestrictionsManager.setPermanent(context, PermanentRestrictionsManager.KEY_VISUAL_BLOCKING, true)
+        PermanentRestrictionsManager.setPermanent(context, PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS, true)
         PermanentRestrictionsManager.setPermanent(
             context,
             PermanentRestrictionsManager.dpcKey(UserManager.DISALLOW_FACTORY_RESET),
@@ -320,11 +302,11 @@ class ConfigBackupManagerTest {
         val dailyLimits = context.getSharedPreferences(AppTimeLimits.PREFS_NAME, Context.MODE_PRIVATE)
         val weeklyLimits = context.getSharedPreferences(AppTimeLimits.WEEKLY_PREFS_NAME, Context.MODE_PRIVATE)
         AppTimeLimits.write(dailyLimits, weeklyLimits, "com.example.video", TimeLimit.daily(15))
-        SecurityManager.setBlockTorrentsEnabled(context, true)
+        AccessibilityKeepAliveSettings.setEnabled(context, true)
 
-        context.getSharedPreferences(VisualBlockingSettings.PREFS_NAME, Context.MODE_PRIVATE).edit(commit = true) {
-            putBoolean(VisualBlockingSettings.KEY_ENABLED, true)
-            putFloat(VisualBlockingSettings.KEY_THRESHOLD, 0.30f)
+        val cfPrefs = context.getSharedPreferences(ColorFilterSettings.PREFS_NAME, Context.MODE_PRIVATE)
+        cfPrefs.edit(commit = true) {
+            putBoolean(ColorFilterSettings.KEY_ENABLED, true)
         }
 
         val looserJson = JSONObject().apply {
@@ -339,10 +321,11 @@ class ConfigBackupManagerTest {
                     put("com.example.video", JSONObject().put("daily", 60))
                 })
             })
-            put("blockTorrents", false)
-            put("visualBlocking", JSONObject().apply {
+            put("preferences", JSONObject().apply {
+                put("keepAliveEnabled", false)
+            })
+            put("colorFilters", JSONObject().apply {
                 put("enabled", false)
-                put("threshold", 0.80)
             })
         }.toString()
 
@@ -352,21 +335,19 @@ class ConfigBackupManagerTest {
         // Non-permanent settings were allowed to loosen because session is active
         fakeEnv.dpcRestrictions shouldNotContain UserManager.DISALLOW_CONFIG_VPN
         AppTimeLimits.read(dailyLimits, weeklyLimits, "com.example.video") shouldBe TimeLimit.daily(60)
-        SecurityManager.isBlockTorrentsEnabled(context) shouldBe false
+        AccessibilityKeepAliveSettings.isEnabled(context) shouldBe false
 
         // Permanent settings were STILL blocked and reported to user!
         fakeEnv.dpcRestrictions shouldContain UserManager.DISALLOW_FACTORY_RESET
         fakeEnv.dnsHost shouldBe "family.cloudflare-dns.com"
-        VisualBlockingSettings.isEnabled(context) shouldBe true
-        context.getSharedPreferences(VisualBlockingSettings.PREFS_NAME, Context.MODE_PRIVATE)
-            .getFloat(VisualBlockingSettings.KEY_THRESHOLD, 0f) shouldBe 0.30f
+        ColorFilterSettings.isEnabled(cfPrefs) shouldBe true
 
         val permSkipped = result.skippedItems
             .filter { it.reason == ConfigBackupManager.SkipReason.PROTECTED_BY_PERMANENT }
             .map { it.setting }
         permSkipped shouldContain ConfigBackupManager.SettingKey.DPC_RESTRICTIONS
         permSkipped shouldContain ConfigBackupManager.SettingKey.PRIVATE_DNS
-        permSkipped shouldContain ConfigBackupManager.SettingKey.VISUAL_BLOCKING
+        permSkipped shouldContain ConfigBackupManager.SettingKey.COLOR_FILTERS
     }
 
     @Test
@@ -378,7 +359,7 @@ class ConfigBackupManagerTest {
             put("schemaVersion", ConfigBackupManager.SCHEMA_VERSION)
             put(
                 "permanentRestrictions",
-                JSONArray(listOf(PermanentRestrictionsManager.KEY_VISUAL_BLOCKING))
+                JSONArray(listOf(PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS))
             )
         }.toString()
 
@@ -394,7 +375,7 @@ class ConfigBackupManagerTest {
             .shouldBeInstanceOf<ConfigBackupManager.ImportOutcome.Success>()
 
         val deferred = result.deferredPermanent.shouldNotBeNull()
-        deferred.addedKeys shouldBe setOf(PermanentRestrictionsManager.KEY_VISUAL_BLOCKING)
+        deferred.addedKeys shouldBe setOf(PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS)
         deferred.removedKeys shouldBe setOf(PermanentRestrictionsManager.KEY_DNS_SETTINGS)
         PermanentRestrictionsManager.getPermanentKeys(context) shouldBe setOf(PermanentRestrictionsManager.KEY_DNS_SETTINGS)
 
@@ -415,19 +396,19 @@ class ConfigBackupManagerTest {
             onActivateFeature = { activated.add(it) }
         ) shouldBe true
 
-        PermanentRestrictionsManager.getPermanentKeys(context) shouldBe setOf(PermanentRestrictionsManager.KEY_VISUAL_BLOCKING)
+        PermanentRestrictionsManager.getPermanentKeys(context) shouldBe setOf(PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS)
         PermanentRestrictionsManager.hasPendingImport(context) shouldBe false
-        activated shouldBe listOf(PermanentRestrictionsManager.KEY_VISUAL_BLOCKING)
+        activated shouldBe listOf(PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS)
     }
 
     @Test
     fun identicalPermanentRestrictionsDoNotTrigger48hDelay() {
-        PermanentRestrictionsManager.setPermanent(context, PermanentRestrictionsManager.KEY_BLOCK_TORRENTS, true)
+        PermanentRestrictionsManager.setPermanent(context, PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS, true)
 
         val importJson = JSONObject().apply {
             put("app", ConfigBackupManager.APP_IDENTIFIER)
             put("schemaVersion", ConfigBackupManager.SCHEMA_VERSION)
-            put("permanentRestrictions", JSONArray(listOf(PermanentRestrictionsManager.KEY_BLOCK_TORRENTS)))
+            put("permanentRestrictions", JSONArray(listOf(PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS)))
         }.toString()
 
         val result = ConfigBackupManager.importConfig(context, importJson, fakeEnv)

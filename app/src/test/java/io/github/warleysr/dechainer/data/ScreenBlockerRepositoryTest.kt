@@ -6,7 +6,6 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.warleysr.dechainer.models.ScreenBlockMode
 import io.github.warleysr.dechainer.models.ScreenBlockRule
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,34 +20,35 @@ class ScreenBlockerRepositoryTest {
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences(ScreenBlockerRepository.PREFS_NAME, Context.MODE_PRIVATE).edit { clear() }
-        context.getSharedPreferences("blocked_words_prefs", Context.MODE_PRIVATE).edit { clear() }
         ScreenBlockerRepository.resetCacheForTests()
     }
 
     @Test
-    fun `migrates legacy blocked_activities and passive_words into unified rules`() {
+    fun `migrates legacy blocked_activities into TOTAL rules`() {
         context.getSharedPreferences(ScreenBlockerRepository.PREFS_NAME, Context.MODE_PRIVATE).edit {
             putStringSet("blocked_activities", setOf("com.android.settings.Settings"))
         }
-        context.getSharedPreferences("blocked_words_prefs", Context.MODE_PRIVATE).edit {
-            putStringSet("passive_words_com.reddit.frontpage", setOf("nsfw", "18+"))
-        }
 
         val rules = ScreenBlockerRepository.getRules(context, forceRefresh = true)
-        assertEquals(2, rules.size)
+        assertEquals(1, rules.size)
 
-        val legacyActivityRule = rules.first { it.isLegacyClassOnly }
+        val legacyActivityRule = rules.single()
         assertEquals(listOf("com.android.settings.Settings"), legacyActivityRule.hierarchyPath)
         assertEquals(ScreenBlockMode.TOTAL, legacyActivityRule.mode)
+    }
 
-        val passiveAppRule = rules.first { it.packageName == "com.reddit.frontpage" }
-        assertEquals(emptyList<String>(), passiveAppRule.hierarchyPath)
-        assertEquals(ScreenBlockMode.PASSIVE_WORDS, passiveAppRule.mode)
-        assertEquals(setOf("nsfw", "18+"), passiveAppRule.words)
-
-        // Legacy passive key should be cleaned up after migration
-        val remainingWordsPrefs = context.getSharedPreferences("blocked_words_prefs", Context.MODE_PRIVATE).all
-        assertTrue(remainingWordsPrefs.keys.none { it.startsWith("passive_words_") })
+    @Test
+    fun `decodeRules skips legacy PASSIVE_WORDS entries without promoting them to TOTAL`() {
+        val raw = """
+            [
+              {"id":"1","packageName":"com.example.a","hierarchyPath":[],"mode":"PASSIVE_WORDS","words":["foo"]},
+              {"id":"2","packageName":"com.example.b","hierarchyPath":["com.example.b.Main"],"mode":"TOTAL"}
+            ]
+        """.trimIndent()
+        val decoded = ScreenBlockerRepository.decodeRules(raw)
+        assertEquals(1, decoded.size)
+        assertEquals("com.example.b", decoded.single().packageName)
+        assertEquals(ScreenBlockMode.TOTAL, decoded.single().mode)
     }
 
     @Test
@@ -97,21 +97,18 @@ class ScreenBlockerRepositoryTest {
                 mode = ScreenBlockMode.TOTAL
             )
         )
-        // Updating the same path to PASSIVE_WORDS replaces instead of duplicating
         ScreenBlockerRepository.upsertRule(
             context,
             ScreenBlockRule(
                 packageName = pkg,
                 hierarchyPath = dialogPath,
-                mode = ScreenBlockMode.PASSIVE_WORDS,
-                words = setOf("confirmar")
+                mode = ScreenBlockMode.TOTAL
             )
         )
 
         val rules = ScreenBlockerRepository.getRules(context, forceRefresh = true)
         assertEquals(1, rules.size)
-        assertEquals(ScreenBlockMode.PASSIVE_WORDS, rules[0].mode)
-        assertEquals(setOf("confirmar"), rules[0].words)
+        assertEquals(ScreenBlockMode.TOTAL, rules[0].mode)
 
         val kept = ScreenBlockerRepository.clearUnusedHierarchies(context)
         assertEquals(1, kept.size)

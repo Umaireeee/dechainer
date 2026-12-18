@@ -28,7 +28,6 @@ class BrowserRestrictionsManagerTest {
     fun setUp() {
         manager = BrowserRestrictionsManager(context)
         context.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE).edit().clear().commit()
-        context.getSharedPreferences(VisualBlockingSettings.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     @Test
@@ -231,40 +230,6 @@ class BrowserRestrictionsManagerTest {
         assertFalse(
             dpm.getApplicationRestrictions(DeviceAdmin.component, firefoxPkg)
                 .containsKey(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)
-        )
-    }
-
-    @Test
-    fun `applyRestrictions on browser install disables incognito only when visual blocking is enabled`() {
-        val chromePkg = "com.android.chrome"
-        registerBrowser(chromePkg)
-
-        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        shadowOf(dpm).setDeviceOwner(DeviceAdmin.component)
-
-        val intEntry = RestrictionEntry(RestrictionEntry.TYPE_INTEGER, BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)
-        val customManager = BrowserRestrictionsManager(context) { pkg ->
-            if (pkg == chromePkg) listOf(intEntry) else null
-        }
-
-        // Visual blocking disabled: should not touch IncognitoModeAvailability
-        customManager.applyRestrictions(installed = true)
-        assertFalse(
-            dpm.getApplicationRestrictions(DeviceAdmin.component, chromePkg)
-                .containsKey(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)
-        )
-
-        // Visual blocking enabled: newly installed browser gets IncognitoModeAvailability = 1
-        context.getSharedPreferences(VisualBlockingSettings.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(VisualBlockingSettings.KEY_ENABLED, true)
-            .commit()
-
-        customManager.applyRestrictions(installed = true)
-        assertEquals(
-            1,
-            dpm.getApplicationRestrictions(DeviceAdmin.component, chromePkg)
-                .getInt(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)
         )
     }
 

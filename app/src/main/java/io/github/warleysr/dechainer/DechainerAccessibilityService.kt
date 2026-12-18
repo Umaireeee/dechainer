@@ -15,37 +15,28 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.database.ContentObserver
-import android.graphics.Bitmap
-import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import io.github.warleysr.dechainer.data.VisualBlockingTrigger
-import io.github.warleysr.dechainer.data.VisualBlockingTriggerLog
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.concurrent.TimeUnit
 import androidx.core.content.edit
 import io.github.warleysr.dechainer.activities.AccessibilityRequestActivity
-import io.github.warleysr.dechainer.activities.BlockedWordActivity
 import io.github.warleysr.dechainer.activities.EmbeddedBrowserBlockedActivity
-import io.github.warleysr.dechainer.activities.NsfwContentBlockedActivity
 import io.github.warleysr.dechainer.activities.OutsideTimeWindowActivity
-import io.github.warleysr.dechainer.activities.ReopeningLimitActivity
 import io.github.warleysr.dechainer.activities.TimeUpActivity
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
 import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
@@ -69,11 +60,8 @@ import io.github.warleysr.dechainer.data.StatsRepository
 import io.github.warleysr.dechainer.data.SuspensionLogRepository
 import io.github.warleysr.dechainer.models.BlockEventType
 import io.github.warleysr.dechainer.models.SuspensionReason
-import io.github.warleysr.dechainer.data.PlayStoreRatingFetcher
 import io.github.warleysr.dechainer.data.ScreenBlockerRepository
 import io.github.warleysr.dechainer.data.UsageWarningSettings
-import io.github.warleysr.dechainer.data.VisualBlockingSettings
-import io.github.warleysr.dechainer.data.VisualBlockingSuspensionTracker
 import io.github.warleysr.dechainer.models.AppGroup
 import io.github.warleysr.dechainer.models.ColorFilterMode
 import io.github.warleysr.dechainer.models.ScreenBlockMode
@@ -90,23 +78,15 @@ import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.utils.HomeScreenDetector
 import io.github.warleysr.dechainer.utils.NightLightOverlay
 import io.github.warleysr.dechainer.utils.ActiveUsageTracker
-import io.github.warleysr.dechainer.utils.ActiveWordBlockTracker
-import io.github.warleysr.dechainer.utils.BlockedWordMatcher
 import io.github.warleysr.dechainer.utils.EmbeddedBrowserDetector
-import io.github.warleysr.dechainer.utils.NsfwContentDetector
-import io.github.warleysr.dechainer.utils.NsfwScanWindows
 import io.github.warleysr.dechainer.utils.ScreenRuleMatcher
 import io.github.warleysr.dechainer.utils.WindowHierarchyTracker
-import org.jsoup.HttpStatusException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import java.util.concurrent.Executors
-import kotlin.math.max
 import java.lang.ref.WeakReference
 
 @SuppressLint("AccessibilityPolicy")
@@ -115,41 +95,28 @@ class DechainerAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var currentPackage: String? = null
     private var lastCheckDate: String = LocalDate.now().toString()
-    private val lastClosedTimes = HashMap<String, Long>();
 
     private var backgroundMediaMonitor: BackgroundMediaMonitor? = null
     private var rawPlayingMediaPackages: Set<String> = emptySet()
 
-    // Apps with a reopen interval that lost the screen, keyed to when. Leaving only counts as closing once
-    // the home screen shows; coming back first (a popup, recents, an app opened from a notification) cancels it.
-    private val pendingLeaves = HashMap<String, Long>()
     private val homeScreenDetector by lazy { HomeScreenDetector(this) }
 
     private lateinit var limitPrefs: SharedPreferences
     private lateinit var weeklyLimitPrefs: SharedPreferences
     private lateinit var usagePrefs: SharedPreferences
-    private lateinit var reopenPrefs: SharedPreferences
     private lateinit var timeWindowPrefs: SharedPreferences
     private lateinit var weeklyTimeWindowPrefs: SharedPreferences
     private lateinit var groupsPrefs: SharedPreferences
     private lateinit var groupUsagePrefs: SharedPreferences
     private lateinit var backgroundMediaPrefs: SharedPreferences
-    private lateinit var blockedWordsPrefs: SharedPreferences
     private lateinit var activityBlockerPrefs: SharedPreferences
     private lateinit var securityPrefs: SharedPreferences
-    private lateinit var ratingPrefs: SharedPreferences
-    private lateinit var visualBlockingPrefs: SharedPreferences
     private lateinit var usageWarningPrefs: SharedPreferences
     private lateinit var colorFilterPrefs: SharedPreferences
+    private lateinit var embeddedBrowserPrefs: SharedPreferences
 
-    private data class CompiledScreenRule(
-        val rule: ScreenBlockRule,
-        val wordPatterns: Map<String, Regex>
-    )
-
-    private var forbiddenPatterns: Map<String, Regex> = emptyMap()
-    private var compiledScreenRules: List<CompiledScreenRule> = emptyList()
-    private var targetPackages: Set<String> = emptySet()
+    private var screenBlockRules: List<ScreenBlockRule> = emptyList()
+    private var embeddedBrowserOptInPackages: Set<String> = emptySet()
 
     private val windowHierarchyTracker = WindowHierarchyTracker()
     private val activityClassCache = HashMap<String, Boolean>()
@@ -159,33 +126,7 @@ class DechainerAccessibilityService : AccessibilityService() {
     private var lastEmbeddedBrowserScanElapsedMs = 0L
     private var lastEmbeddedBrowserBlockElapsedMs = 0L
 
-    private val activeWordBlockTracker = ActiveWordBlockTracker()
-
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-
-    // NSFW image/video monitoring: lazily created so the model is only loaded into memory
-    // once the user actually opens the monitored app, and reused afterwards to avoid the
-    // cost of reloading/re-initializing the interpreter on every screen.
-    private var nsfwDetector: NsfwContentDetector? = null
-    private var lastNsfwScanElapsedMs = 0L
-
-    // Cached copies of visualBlockingPrefs (VisualBlockingSettings), refreshed in
-    // updateVisualBlockingSettings() so onAccessibilityEvent doesn't hit SharedPreferences on
-    // every event — kept in sync live via prefsListener while the settings screen is open.
-    private var nsfwEnabled: Boolean = false
-    private var nsfwTargetPackages: Set<String> = VisualBlockingSettings.DEFAULT_TARGET_PACKAGES
-    private var nsfwCategories: Set<String> = VisualBlockingSettings.DEFAULT_CATEGORIES
-    private var nsfwThreshold: Float = VisualBlockingSettings.DEFAULT_THRESHOLD
-    private var nsfwRescanSeconds: Int = VisualBlockingSettings.DEFAULT_RESCAN_SECONDS
-    private var nsfwCategoryThresholds: Map<String, Float> = emptyMap()
-    private var nsfwSuspendEnabled: Boolean = false
-    private var nsfwShowTriggers: Boolean = false
-    private var nsfwSuspendBlockCount: Int = VisualBlockingSettings.DEFAULT_SUSPEND_BLOCK_COUNT
-    private var nsfwSuspendWindowMinutes: Int = VisualBlockingSettings.DEFAULT_SUSPEND_WINDOW_MINUTES
-    private var nsfwSuspendDurationMinutes: Int = VisualBlockingSettings.DEFAULT_SUSPEND_DURATION_MINUTES
-
-    // Sliding-window block counter + persisted deadlines of the timed suspensions above.
-    private lateinit var nsfwSuspensionTracker: VisualBlockingSuspensionTracker
 
     private var usageWarningEnabled: Boolean = UsageWarningSettings.DEFAULT_ENABLED
     private var usageWarningStages: List<UsageAlertStage> = emptyList()
@@ -194,28 +135,8 @@ class DechainerAccessibilityService : AccessibilityService() {
 
     private var activeStageId: String? = null
 
-    // Pending "lift the suspension" callbacks, keyed by package so a new suspension of the same
-    // app replaces the previous timer instead of racing it.
-    private val nsfwSuspensionReleases = HashMap<String, Runnable>()
-
-    // Same idea for the impulse block, which suspends its whole app list as one unit.
+    // Pending release callback for the impulse block, which suspends its whole app list as one unit.
     private var impulseReleaseRunnable: Runnable? = null
-
-    // NsfwContentDetector may use a GPU delegate, which LiteRT requires to be created and
-    // driven from the same thread — this dedicated single-thread dispatcher is what gives it
-    // that guarantee across scans (Dispatchers.Default alone doesn't pin coroutines to a thread).
-    private val nsfwDispatcher = Executors.newSingleThreadExecutor { r -> Thread(r, "NsfwDetector") }
-        .asCoroutineDispatcher()
-
-    // Set on the main thread before a scan starts and cleared from whichever thread finishes
-    // it (background inference or the screenshot callback), so it must stay volatile.
-    @Volatile
-    private var nsfwScanInFlight = false
-
-    // Frame-confirmation debouncing: requires 2 consecutive positive scans on the same package
-    // before executing a block, filtering out transient single-frame false alarms.
-    private var pendingNsfwViolationPkg: String? = null
-    private var pendingNsfwViolationTimestamp = 0L
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -247,48 +168,6 @@ class DechainerAccessibilityService : AccessibilityService() {
                 suspendPackage(packageName, reason = SuspensionReason.UNSUPPORTED_BROWSER)
                 return
             }
-            else {
-                val isTorrentApp = manager.isTorrentApp(packageName)
-                if (isTorrentApp && SecurityManager.isBlockTorrentsEnabled(applicationContext))
-                    suspendPackage(packageName, reason = SuspensionReason.TORRENT_APP)
-            }
-
-            if (!isUpdate) {
-                serviceScope.launch(Dispatchers.IO) {
-                    try {
-                        val info = PlayStoreRatingFetcher.fetch(packageName)
-
-                        if (info.hasUnrestrictedInternet) {
-                            val supportsRestrictions = manager.supportsRestrictions(packageName)
-                            if (supportsRestrictions) {
-                                manager.applyRestrictions(installed = true)
-                            } else {
-                                withContext(Dispatchers.Main) {
-                                    suspendPackage(packageName, reason = SuspensionReason.UNSUPPORTED_BROWSER)
-                                }
-                                ratingPrefs.edit { putBoolean(packageName, true) }
-                                return@launch
-                            }
-                        }
-
-                        if (info.hasExplicitContent && info.contentRating == "Rated 18+")
-                            withContext(Dispatchers.Main) {
-                                suspendPackage(packageName, reason = SuspensionReason.RATED_18_PLUS)
-                            }
-
-                        ratingPrefs.edit { putBoolean(packageName, info.hasExplicitContent) }
-
-                    } catch (e: HttpStatusException) {
-                        e.printStackTrace()
-                        if (e.statusCode == 404) {
-                            ratingPrefs.edit { putBoolean(packageName, false) }
-                        }
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        ratingPrefs.edit { putBoolean(packageName, false) }
-                    }
-                }
-            }
         }
     }
 
@@ -301,12 +180,10 @@ class DechainerAccessibilityService : AccessibilityService() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     handler.removeCallbacks(unlockRetryRunnable)
-                    stopNsfwRescan()
                     lastForegroundPackage = currentPackage
-                    stopTrackingAndSave(screenOff = true)
+                    stopTrackingAndSave()
                     currentPackage = null
                     windowHierarchyTracker.reset()
-                    activeWordBlockTracker.reset()
                     evaluateBackgroundMedia()
                 }
 
@@ -335,12 +212,6 @@ class DechainerAccessibilityService : AccessibilityService() {
                         // The app's window may not be listed until the lock screen has gone: try once more.
                         handler.postDelayed(unlockRetryRunnable, UNLOCK_RETRY_MS)
                     }
-                    // A video already playing sends no events, so scan without waiting for one.
-                    handler.removeCallbacks(nsfwUnlockScanRunnable)
-                    handler.postDelayed(nsfwUnlockScanRunnable, NSFW_UNLOCK_SCAN_DELAY_MS)
-                    // Again, in case the window list was still catching up; the gap must exceed
-                    // NSFW_SCAN_INTERVAL_MS.
-                    handler.postDelayed(nsfwUnlockScanRunnable, NSFW_UNLOCK_SCAN_RETRY_MS)
                 }
 
                 Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> syncColorFilters()
@@ -362,10 +233,6 @@ class DechainerAccessibilityService : AccessibilityService() {
                     currentPackage?.let { startTracking(it) }
                 }
                 applyPlayingMediaPackages(rawPlayingMediaPackages)
-                persistControlledPackages()
-            }
-
-            reopenPrefs -> {
                 persistControlledPackages()
             }
 
@@ -391,11 +258,6 @@ class DechainerAccessibilityService : AccessibilityService() {
                 syncBackgroundMediaMonitor()
             }
 
-            blockedWordsPrefs -> {
-                updateForbiddenPatterns()
-                persistControlledPackages()
-            }
-
             activityBlockerPrefs -> {
                 if (key == ScreenBlockerRepository.KEY_RULES) {
                     updateScreenBlockRules()
@@ -403,9 +265,8 @@ class DechainerAccessibilityService : AccessibilityService() {
                 }
             }
 
-            visualBlockingPrefs -> {
-                updateVisualBlockingSettings()
-                persistControlledPackages()
+            embeddedBrowserPrefs -> {
+                updateEmbeddedBrowserOptInPackages()
             }
 
             colorFilterPrefs -> {
@@ -428,42 +289,8 @@ class DechainerAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun updateVisualBlockingSettings() {
-        nsfwEnabled = visualBlockingPrefs.getBoolean(VisualBlockingSettings.KEY_ENABLED, false)
-        nsfwTargetPackages = visualBlockingPrefs.getStringSet(
-            VisualBlockingSettings.KEY_TARGET_PACKAGES, VisualBlockingSettings.DEFAULT_TARGET_PACKAGES
-        ) ?: VisualBlockingSettings.DEFAULT_TARGET_PACKAGES
-        nsfwCategories = VisualBlockingSettings.sanitizeCategories(
-            visualBlockingPrefs.getStringSet(
-                VisualBlockingSettings.KEY_CATEGORIES, VisualBlockingSettings.DEFAULT_CATEGORIES
-            )
-        )
-        nsfwRescanSeconds = visualBlockingPrefs.getInt(
-            VisualBlockingSettings.KEY_RESCAN_SECONDS, VisualBlockingSettings.DEFAULT_RESCAN_SECONDS
-        )
-        if (!nsfwEnabled || nsfwRescanSeconds == 0) stopNsfwRescan()
-        nsfwThreshold = visualBlockingPrefs.getFloat(
-            VisualBlockingSettings.KEY_THRESHOLD, VisualBlockingSettings.DEFAULT_THRESHOLD
-        )
-        nsfwCategoryThresholds = VisualBlockingSettings.parseCategoryThresholds(
-            visualBlockingPrefs.getStringSet(VisualBlockingSettings.KEY_CATEGORY_THRESHOLDS, null)
-        )
-        nsfwSuspendEnabled = visualBlockingPrefs.getBoolean(
-            VisualBlockingSettings.KEY_SUSPEND_ENABLED, false
-        )
-        nsfwShowTriggers = visualBlockingPrefs.getBoolean(VisualBlockingSettings.KEY_SHOW_TRIGGERS, false)
-        nsfwSuspendBlockCount = visualBlockingPrefs.getInt(
-            VisualBlockingSettings.KEY_SUSPEND_BLOCK_COUNT,
-            VisualBlockingSettings.DEFAULT_SUSPEND_BLOCK_COUNT
-        )
-        nsfwSuspendWindowMinutes = visualBlockingPrefs.getInt(
-            VisualBlockingSettings.KEY_SUSPEND_WINDOW_MINUTES,
-            VisualBlockingSettings.DEFAULT_SUSPEND_WINDOW_MINUTES
-        )
-        nsfwSuspendDurationMinutes = visualBlockingPrefs.getInt(
-            VisualBlockingSettings.KEY_SUSPEND_DURATION_MINUTES,
-            VisualBlockingSettings.DEFAULT_SUSPEND_DURATION_MINUTES
-        )
+    private fun updateEmbeddedBrowserOptInPackages() {
+        embeddedBrowserOptInPackages = EmbeddedBrowserDetector.getOptInPackages(applicationContext)
     }
 
     private fun updateUsageWarningSettings() {
@@ -480,24 +307,8 @@ class DechainerAccessibilityService : AccessibilityService() {
         UsageWarningNotifier.cancel(applicationContext, key, stageId)
     }
 
-    private fun updateForbiddenPatterns() {
-        val words = blockedWordsPrefs.getStringSet("blocked_words", emptySet()) ?: emptySet()
-        forbiddenPatterns = words.associateWith { word ->
-            BlockedWordMatcher.buildRegex(word)
-        }
-        targetPackages = blockedWordsPrefs.getStringSet("target_packages", emptySet()) ?: emptySet()
-    }
-
     private fun updateScreenBlockRules() {
-        val rules = ScreenBlockerRepository.getRules(applicationContext, forceRefresh = true)
-        compiledScreenRules = rules.map { rule ->
-            val patterns = if (rule.mode == ScreenBlockMode.PASSIVE_WORDS) {
-                rule.words.associateWith { word -> BlockedWordMatcher.buildRegex(word) }
-            } else {
-                emptyMap()
-            }
-            CompiledScreenRule(rule, patterns)
-        }
+        screenBlockRules = ScreenBlockerRepository.getRules(applicationContext, forceRefresh = true)
     }
 
     private val blockRunnable = Runnable {
@@ -526,71 +337,8 @@ class DechainerAccessibilityService : AccessibilityService() {
     private var colorFilterAppliedModes: Set<ColorFilterMode> = emptySet()
 
     companion object {
-        private const val MAX_CLICK_TEXT_NODES = 24
-        private const val MAX_CLICK_TEXT_DEPTH = 4
-        private const val MAX_QUERY_SCAN_NODES = 120
-        private const val TOP_SEARCH_BAR_HEIGHT_RATIO = 0.18f
-
-        private const val NSFW_SCAN_INTERVAL_MS = 2000L
-
-        private const val NSFW_CONFIRM_WINDOW_MS = 4000L
-        private const val NSFW_CONFIRM_RESCAN_DELAY_MS = 500L
-        private const val NSFW_PENDING_RESET_MS = 2000L
-
-        // The lock screen takes a moment to go away after unlock; until then the app's window isn't listed.
-        private const val NSFW_UNLOCK_SCAN_DELAY_MS = 1000L
-        private const val NSFW_UNLOCK_SCAN_RETRY_MS = 3500L
-
         private const val USAGE_WARNING_TICK_INTERVAL_MS = 2000L
 
-        // --- Generic, app-agnostic media-detection signals, tried in this order for every app ---
-
-        // 1) Node class-name substrings that indicate a view is likely rendering media. Covers
-        // both the stock Android widgets and the common naming convention custom view classes
-        // use across many apps' own codebases (e.g. "MediaFrameLayout", "PhotoView", "GifImageView").
-        // Doesn't help with Compose apps, which collapse everything to plain "android.view.View".
-        private val NSFW_MEDIA_CLASS_KEYWORDS = listOf(
-            "Image", "Photo", "Video", "Media", "Player", "Gif", "TextureView", "SurfaceView", "WebView"
-        )
-
-        // Media classes that usually play video: a region of one keeps the periodic rescan going.
-        private val NSFW_VIDEO_CLASS_KEYWORDS = listOf("Video", "Player", "SurfaceView", "TextureView")
-
-        // 2) Shared PT/EN vocabulary for the media-type label apps set for screen readers — the
-        // same list is checked against both fields, just with different strictness: contentDescription
-        // is a curated a11y string an app author wrote on purpose, so a loose "contains" match is
-        // safe; a node's plain text can be arbitrary user content (e.g. a chat message), so it's
-        // only matched as a *prefix* to avoid tripping on a message that merely mentions "foto".
-        private val NSFW_MEDIA_KEYWORDS = listOf(
-            "imagem", "image", "picture", "foto", "photo", "vídeo", "video", "gif", "media", "mídia"
-        )
-
-        // 3) Narrow, app-specific exception: Reddit's feed thumbnails carry no media-specific text
-        // at all — the only label on the card is a combined one for the whole post (rating tag +
-        // title + attribution), e.g. "18+, Anal, Postado no r/short_porn 2 anos atrás, 5". This
-        // isn't really a "media" signal, it's a "this is a post" signal used as a fallback proxy
-        // until/unless the geometric fallback below is confirmed to find the same thumbnails on
-        // its own (it targets exactly this kind of unlabeled-image gap, but more generically).
-        private val NSFW_MEDIA_DESCRIPTION_PATTERNS = listOf(
-            Regex("""^\d{1,2}\+,"""), // e.g. "18+, ..."
-            Regex("postado (no|em)", RegexOption.IGNORE_CASE),
-            Regex("posted (in|to)", RegexOption.IGNORE_CASE)
-        )
-
-        // 4) Geometric fallback for apps that expose neither a distinctive class name nor any
-        // accessibility text on their media views (only tried when 1-3 find nothing on a given
-        // screen, see findNsfwMediaRegions): a leaf node with no text/description at all, sized
-        // and shaped like a plausible photo/video, is very likely to be an unlabeled image view —
-        // this is the generic, app-agnostic case the keyword-based signals above can't cover.
-        private const val NSFW_FALLBACK_MIN_ASPECT = 0.4f
-        private const val NSFW_FALLBACK_MAX_ASPECT = 3.0f
-        // Caps worst-case cost when a screen has many large, empty, unlabeled containers (which
-        // aren't actually media) — the largest candidates are kept as the most plausible ones.
-        private const val NSFW_FALLBACK_MAX_CANDIDATES = 5
-
-        private const val NSFW_MIN_MEDIA_SIZE_DP = 96
-        private const val NSFW_DIAG_MIN_SIZE_DP = 48
-        private const val NSFW_DIAG_MAX_NODES = 40
         private const val KEY_ACCESSIBILITY_ADDED_DISALLOW_INSTALL_APPS =
             "accessibility_added_disallow_install_apps"
 
@@ -598,9 +346,6 @@ class DechainerAccessibilityService : AccessibilityService() {
             private set
 
         var disablingService = false
-            private set
-
-        var checkingRating = false
             private set
 
         private val usageLock = Any()
@@ -831,7 +576,7 @@ class DechainerAccessibilityService : AccessibilityService() {
             dpm.setPackagesSuspended(admin, eligiblePackages, suspend)
             // Suspension changed outside AppRepository, so the cached AppItem list is now stale.
             // Without this the Apps tab keeps showing the pre-suspension state (e.g. "Suspend" on an
-            // app the 18+ / browser / torrent rules just suspended).
+            // app the browser rules just suspended).
             AppRepository.invalidateCache()
             if (suspend && reason != null) {
                 eligiblePackages.forEach { pkg ->
@@ -848,7 +593,6 @@ class DechainerAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         isRunning = true
-        bound = true
         instance = WeakReference(this)
         disablingService = false
         CrashLogRepository.recordServiceEvent(applicationContext, "onServiceConnected")
@@ -856,7 +600,6 @@ class DechainerAccessibilityService : AccessibilityService() {
         limitPrefs = getSharedPreferences(AppTimeLimits.PREFS_NAME, MODE_PRIVATE)
         weeklyLimitPrefs = getSharedPreferences(AppTimeLimits.WEEKLY_PREFS_NAME, MODE_PRIVATE)
         usagePrefs = getSharedPreferences("internal_usage_stats", MODE_PRIVATE)
-        reopenPrefs = getSharedPreferences("reopen_times", MODE_PRIVATE)
         timeWindowPrefs = getSharedPreferences(AppTimeWindows.PREFS_NAME, MODE_PRIVATE)
         weeklyTimeWindowPrefs = getSharedPreferences(AppTimeWindows.WEEKLY_PREFS_NAME, MODE_PRIVATE)
         groupsPrefs = getSharedPreferences(AppGroupRepository.PREFS_NAME, MODE_PRIVATE)
@@ -871,33 +614,27 @@ class DechainerAccessibilityService : AccessibilityService() {
             StatsRepository.setLiveUsageDate(applicationContext, lastCheckDate)
         }
         checkDateReset()
-        blockedWordsPrefs = getSharedPreferences("blocked_words_prefs", MODE_PRIVATE)
         activityBlockerPrefs = getSharedPreferences(ScreenBlockerRepository.PREFS_NAME, MODE_PRIVATE)
         securityPrefs = getSharedPreferences("security_prefs", MODE_PRIVATE)
-        ratingPrefs = getSharedPreferences("app_ratings", MODE_PRIVATE)
-        visualBlockingPrefs = getSharedPreferences(VisualBlockingSettings.PREFS_NAME, MODE_PRIVATE)
         usageWarningPrefs = getSharedPreferences(UsageWarningSettings.PREFS_NAME, MODE_PRIVATE)
         colorFilterPrefs = getSharedPreferences(ColorFilterSettings.PREFS_NAME, MODE_PRIVATE)
+        embeddedBrowserPrefs = getSharedPreferences(EmbeddedBrowserDetector.PREFS_NAME, MODE_PRIVATE)
         ColorFilterSettings.migrate(colorFilterPrefs)
-        nsfwSuspensionTracker = VisualBlockingSuspensionTracker(applicationContext)
 
         limitPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
         weeklyLimitPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
-        reopenPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
         timeWindowPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
         weeklyTimeWindowPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
         groupsPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
         backgroundMediaPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
-        blockedWordsPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
         activityBlockerPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
-        visualBlockingPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
         usageWarningPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
         colorFilterPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
+        embeddedBrowserPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
         securityPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
 
-        updateForbiddenPatterns()
         updateScreenBlockRules()
-        updateVisualBlockingSettings()
+        updateEmbeddedBrowserOptInPackages()
         updateUsageWarningSettings()
 
         ColorFilterController.observedUris.forEach {
@@ -914,8 +651,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         suspendPackages(blockedPackages, false)
 
         // Must run after the un-suspend above, which would otherwise release a package that is
-        // still serving a visual-blocking suspension, an impulse block or a focus period.
-        restoreNsfwSuspensions()
+        // still serving an impulse block or a focus period.
         syncImpulseSuspension()
         FocusMode.sync(applicationContext)
         enforceNonCompliantBrowsers()
@@ -953,7 +689,6 @@ class DechainerAccessibilityService : AccessibilityService() {
         registerReceiver(screenReceiver, screenFilter)
         handler.post {
             trackAppAlreadyInFront()
-            if (nsfwEnabled) maybeScanForNsfwContent()
         }
 
         backgroundMediaMonitor = BackgroundMediaMonitor(applicationContext, handler) { playing ->
@@ -999,7 +734,6 @@ class DechainerAccessibilityService : AccessibilityService() {
         unregisterReceiver(screenReceiver)
         limitPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         weeklyLimitPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
-        reopenPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         timeWindowPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         weeklyTimeWindowPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         groupsPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
@@ -1009,28 +743,20 @@ class DechainerAccessibilityService : AccessibilityService() {
         backgroundMediaMonitor = null
         rawPlayingMediaPackages = emptySet()
         cancelBackgroundMediaDeadline()
-        blockedWordsPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         activityBlockerPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
-        visualBlockingPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         usageWarningPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         colorFilterPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
+        embeddedBrowserPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         securityPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         contentResolver.unregisterContentObserver(colorFilterObserver)
         contentResolver.unregisterContentObserver(inputMethodObserver)
         handler.removeCallbacks(colorFilterSyncRunnable)
         handler.removeCallbacks(unlockRetryRunnable)
-        bound = false
-        stopNsfwRescan()
         // Must run after unregistering the observer, or restoring would re-enforce the modes.
         ColorFilterController.release(applicationContext)
         nightLightOverlay.hide()
         impulseReleaseRunnable?.let { handler.removeCallbacks(it) }
         impulseReleaseRunnable = null
-        // Drop the pending release timers: with the service gone the block below re-suspends the
-        // controlled packages on purpose, and a stale timer firing afterwards would undo that.
-        // The deadlines stay persisted, so restoreNsfwSuspensions() picks them up on reconnect.
-        nsfwSuspensionReleases.values.forEach { handler.removeCallbacks(it) }
-        nsfwSuspensionReleases.clear()
         stopTrackingAndSave()
         synchronized(usageLock) {
             val delta = usageTracker.clear(SystemClock.elapsedRealtime()) { pkg ->
@@ -1038,14 +764,6 @@ class DechainerAccessibilityService : AccessibilityService() {
             }
             persistUsageDelta(delta)
         }
-        // Close on the same thread that created/drove it (GPU delegate requirement), then let
-        // that queued close finish before shutting the dispatcher's executor down.
-        val detectorToClose = nsfwDetector
-        nsfwDetector = null
-        if (detectorToClose != null) {
-            serviceScope.launch(nsfwDispatcher) { detectorToClose.close() }
-        }
-        nsfwDispatcher.close()
         isRunning = false
         // An old instance can unbind after a newer one connected; only clear the reference to this one.
         if (instance?.get() === this) instance = null
@@ -1065,7 +783,6 @@ class DechainerAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         CrashLogRepository.recordServiceEvent(applicationContext, "onInterrupt")
-        stopNsfwRescan()
         handler.removeCallbacks(blockRunnable)
         handler.removeCallbacks(windowEndRunnable)
         handler.removeCallbacks(warnTickRunnable)
@@ -1073,169 +790,68 @@ class DechainerAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        val switchContext = if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            evaluateWindowSwitch(event)
-        } else {
-            null
-        }
-        val isSwitch = switchContext?.isAppSwitch == true
-        if (switchContext?.isColorFilterSwitch == true) {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val switchContext = evaluateWindowSwitch(event)
+        val isSwitch = switchContext.isAppSwitch
+        if (switchContext.isColorFilterSwitch) {
             onColorFilterForegroundChanged(event)
         }
         if (event.packageName == packageName) {
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                val className = event.className?.toString()
-                if (className != null && className.startsWith(packageName)) {
-                    stopTrackingAndSave()
-                    currentPackage = null
-                    windowHierarchyTracker.reset()
-                    activeWordBlockTracker.reset()
-                    syncBackgroundMediaMonitor()
-                    evaluateBackgroundMedia()
-                }
+            val className = event.className?.toString()
+            if (className != null && (className.startsWith("io.github.warleysr.dechainer.") || className.startsWith(packageName))) {
+                stopTrackingAndSave()
+                currentPackage = null
+                windowHierarchyTracker.reset()
+                syncBackgroundMediaMonitor()
+                evaluateBackgroundMedia()
             }
             return
         }
 
-        // Visual blocking covers every window of a target app (split screen, picture-in-picture,
-        // floating players), not only the app in front, so the event's own package counts too.
-        if (nsfwEnabled &&
-            (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
-                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) &&
-            (event.packageName?.toString() in nsfwTargetPackages || currentPackage in nsfwTargetPackages)
-        ) {
-            maybeScanForNsfwContent()
-        }
+        val newPackage = event.packageName?.toString() ?: return
+        val className = event.className?.toString() ?: ""
+        if (!isSwitch) return
 
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        ) {
-            handleActiveBlockingEvent(event)
-        }
+        if (newPackage != currentPackage && handleTrustedAppLaunch(newPackage)) return
 
-        // App tracking to control time limits and time between re-openings
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val newPackage = event.packageName?.toString() ?: return
-            val className = event.className?.toString() ?: ""
-            if (!isSwitch) return
+        if (newPackage != currentPackage) switchTo(newPackage)
 
-            if (newPackage != currentPackage && handleTrustedAppLaunch(newPackage)) return
+        if (className.isNotBlank()) {
+            val isActivity = isActivityClass(newPackage, className)
+            val liveWindowIds = getLiveAppWindowIds(newPackage)
+            val currentPath = windowHierarchyTracker.onWindowStateChanged(
+                packageName = newPackage,
+                className = className,
+                windowId = event.windowId,
+                isActivity = isActivity,
+                liveWindowIds = liveWindowIds
+            )
+            ScreenBlockerRepository.recordPath(applicationContext, newPackage, currentPath)
 
-            handleActiveBlockingWindowStateChanged(newPackage)
-
-            if (newPackage != currentPackage) switchTo(newPackage)
-
-            // Checked on every launcher event, not just on a package change: going from recents to home stays in the launcher.
-            if (pendingLeaves.isNotEmpty() && homeScreenDetector.isHomeScreen(event, rootInActiveWindow)) {
-                pendingLeaves.forEach { (pkg, leftAt) -> lastClosedTimes[pkg] = leftAt }
-                pendingLeaves.clear()
+            val totalMatch = screenBlockRules.firstOrNull { rule ->
+                rule.mode == ScreenBlockMode.TOTAL &&
+                    ScreenRuleMatcher.matches(rule, newPackage, currentPath)
             }
-
-            if (className.isNotBlank()) {
-                val isActivity = isActivityClass(newPackage, className)
-                val liveWindowIds = getLiveAppWindowIds(newPackage)
-                val currentPath = windowHierarchyTracker.onWindowStateChanged(
-                    packageName = newPackage,
-                    className = className,
-                    windowId = event.windowId,
-                    isActivity = isActivity,
-                    liveWindowIds = liveWindowIds
-                )
-                ScreenBlockerRepository.recordPath(applicationContext, newPackage, currentPath)
-
-                val totalMatch = compiledScreenRules.firstOrNull {
-                    it.rule.mode == ScreenBlockMode.TOTAL &&
-                        ScreenRuleMatcher.matches(it.rule, newPackage, currentPath)
+            if (totalMatch != null) {
+                val nowMs = SystemClock.elapsedRealtime()
+                if (nowMs - lastScreenBlockElapsedMs >= SCREEN_BLOCK_DEBOUNCE_MS) {
+                    lastScreenBlockElapsedMs = nowMs
+                    StatsRepository.recordBlockEvent(
+                        applicationContext,
+                        BlockEventType.ACTIVITY,
+                        newPackage,
+                        currentPath.joinToString(" > ")
+                    )
+                    performGlobalAction(GLOBAL_ACTION_BACK)
                 }
-                if (totalMatch != null) {
-                    val nowMs = SystemClock.elapsedRealtime()
-                    if (nowMs - lastScreenBlockElapsedMs >= SCREEN_BLOCK_DEBOUNCE_MS) {
-                        lastScreenBlockElapsedMs = nowMs
-                        StatsRepository.recordBlockEvent(
-                            applicationContext,
-                            BlockEventType.ACTIVITY,
-                            newPackage,
-                            currentPath.joinToString(" > ")
-                        )
-                        performGlobalAction(GLOBAL_ACTION_BACK)
-                    }
-                    return
-                }
-
-                checkPassiveScreenRules(newPackage, currentPath, event)
-            }
-            checkEmbeddedBrowser(newPackage, forceImmediate = true)
-        }
-
-        // Passive blocking: when a forbidden word appears in a targeted window/hierarchy
-        else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            val pkg = currentPackage ?: return
-
-            checkEmbeddedBrowser(pkg)
-
-            if (!ratingPrefs.contains(pkg) && !checkingRating) {
-                if (AppRepository.isManuallyUnsuspended(pkg)) {
-                    return
-                }
-                checkingRating = true
-                serviceScope.launch(Dispatchers.IO) {
-                    try {
-                        val info = PlayStoreRatingFetcher.fetch(pkg)
-
-                        if (info.hasUnrestrictedInternet) {
-                            val manager = BrowserRestrictionsManager(applicationContext)
-                            val supportsRestrictions = manager.supportsRestrictions(pkg)
-                            if (supportsRestrictions) {
-                                manager.applyRestrictions()
-                            } else {
-                                withContext(Dispatchers.Main) {
-                                    suspendPackage(pkg, reason = SuspensionReason.UNSUPPORTED_BROWSER)
-                                }
-                                ratingPrefs.edit { putBoolean(pkg, true) }
-                                return@launch
-                            }
-                        }
-
-                        if (info.hasExplicitContent && info.contentRating == "Rated 18+")
-                            withContext(Dispatchers.Main) {
-                                suspendPackage(pkg, reason = SuspensionReason.RATED_18_PLUS)
-                            }
-
-                        ratingPrefs.edit { putBoolean(pkg, info.hasExplicitContent) }
-                    } catch (e: HttpStatusException) {
-                        e.printStackTrace()
-                        if (e.statusCode == 404) {
-                            ratingPrefs.edit { putBoolean(pkg, false) }
-                        }
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        ratingPrefs.edit { putBoolean(pkg, false) }
-                    } finally {
-                        checkingRating = false
-                    }
-                }
-            }
-
-            val hasPassiveForPkg = compiledScreenRules.any {
-                it.rule.mode == ScreenBlockMode.PASSIVE_WORDS &&
-                    (it.rule.packageName == pkg || it.rule.isLegacyClassOnly)
-            }
-            if (hasPassiveForPkg) {
-                val currentPath = windowHierarchyTracker.onWindowContentChanged(
-                    packageName = pkg,
-                    windowId = event.windowId,
-                    liveWindowIds = getLiveAppWindowIds(pkg)
-                )
-                checkPassiveScreenRules(pkg, currentPath, event)
+                return
             }
         }
+        checkEmbeddedBrowser(newPackage, forceImmediate = true)
     }
 
     private fun switchTo(newPackage: String) {
         stopTrackingAndSave()
-        pendingLeaves.remove(newPackage)
         checkDateReset()
         val now = SystemClock.elapsedRealtime()
         synchronized(usageLock) {
@@ -1250,11 +866,6 @@ class DechainerAccessibilityService : AccessibilityService() {
             syncBackgroundMediaMonitor()
         }
         evaluateBackgroundMedia()
-        activeWordBlockTracker.reset()
-
-        if (nsfwEnabled && newPackage in nsfwTargetPackages) {
-            warmUpNsfwDetector()
-        }
     }
 
     /**
@@ -1409,76 +1020,6 @@ class DechainerAccessibilityService : AccessibilityService() {
         return result
     }
 
-    private fun checkPassiveScreenRules(
-        pkg: String,
-        currentPath: List<String>,
-        event: AccessibilityEvent
-    ) {
-        val matchingRules = compiledScreenRules.filter {
-            it.rule.mode == ScreenBlockMode.PASSIVE_WORDS &&
-                it.wordPatterns.isNotEmpty() &&
-                ScreenRuleMatcher.matches(it.rule, pkg, currentPath)
-        }
-        if (matchingRules.isEmpty()) return
-
-        val screenText = buildScreenText(event) ?: return
-
-        for (compiled in matchingRules) {
-            for ((word, regex) in compiled.wordPatterns) {
-                if (regex.containsMatchIn(screenText)) {
-                    val nowMs = SystemClock.elapsedRealtime()
-                    if (nowMs - lastScreenBlockElapsedMs >= SCREEN_BLOCK_DEBOUNCE_MS) {
-                        lastScreenBlockElapsedMs = nowMs
-                        performGlobalAction(GLOBAL_ACTION_BACK)
-                        showBlockedActivity(word)
-                    }
-                    return
-                }
-            }
-        }
-    }
-
-    private fun buildScreenText(event: AccessibilityEvent): String? {
-        val sb = StringBuilder()
-
-        event.text.forEach { sb.append(it).append(' ') }
-
-        val rootNode = event.source ?: rootInActiveWindow
-        rootNode?.also { root ->
-            fun traverse(node: AccessibilityNodeInfo?) {
-                node ?: return
-                node.text?.let { sb.append(it).append(' ') }
-                node.contentDescription?.let { sb.append(it).append(' ') }
-                for (i in 0 until node.childCount) traverse(node.getChild(i))
-            }
-            traverse(root)
-            root.recycle()
-        }
-
-        return sb.toString().trim().takeIf { it.isNotBlank() }
-    }
-
-    private fun showBlockedActivity(forbiddenWord: String, blockedPackage: String? = null) {
-        val pkg = blockedPackage ?: currentPackage ?: packageName
-        StatsRepository.recordBlockEvent(
-            applicationContext,
-            BlockEventType.WORD,
-            pkg,
-            forbiddenWord
-        )
-        serviceScope.launch {
-            withContext(Dispatchers.Main) {
-                val intent = Intent(
-                    this@DechainerAccessibilityService, BlockedWordActivity::class.java
-                ).apply {
-                    flags = FLAG_ACTIVITY_NEW_TASK
-                    putExtra("word", forbiddenWord)
-                }
-                startActivity(intent)
-            }
-        }
-    }
-
     private fun enforceNonCompliantBrowsers() {
         val packages = NonCompliantBrowsers.getPackages(applicationContext)
         if (packages.isEmpty()) return
@@ -1515,6 +1056,7 @@ class DechainerAccessibilityService : AccessibilityService() {
     }
 
     private fun checkEmbeddedBrowser(pkg: String, forceImmediate: Boolean = false) {
+        if (!EmbeddedBrowserDetector.isOptedIn(pkg, embeddedBrowserOptInPackages)) return
         if (pkg == packageName || EmbeddedBrowserDetector.isExemptPackage(pkg)) return
         if (supportsBrowserRestrictionsCached(pkg)) return
         if (AppRepository.isManuallyUnsuspended(pkg)) return
@@ -1527,7 +1069,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         val result = try {
             if (root.packageName?.toString() != pkg) null
-            else EmbeddedBrowserDetector.detect(pkg, root)
+            else EmbeddedBrowserDetector.detectIfOptedIn(pkg, root, embeddedBrowserOptInPackages)
         } finally {
             root.recycle()
         } ?: return
@@ -1554,465 +1096,6 @@ class DechainerAccessibilityService : AccessibilityService() {
                 startActivity(intent)
             }
         }
-    }
-
-    /**
-     * Kicks off [NsfwContentDetector]'s one-time setup (mmap the model + build the interpreter,
-     * including XNNPACK delegate compilation) as soon as the user opens a monitored app, instead
-     * of paying that ~1s cost — and the frame drops that come with it — during the first real
-     * scan. By the time the user scrolls to an actual image the detector is usually already warm.
-     * A no-op if it's already been created.
-     */
-    private fun warmUpNsfwDetector() {
-        if (nsfwDetector != null) return
-        serviceScope.launch(nsfwDispatcher) {
-            if (nsfwDetector == null) {
-                nsfwDetector = NsfwContentDetector(applicationContext)
-            }
-        }
-    }
-
-    /**
-     * Classifies the media of target apps currently on screen with [NsfwContentDetector], throttled to
-     * at most once every [NSFW_SCAN_INTERVAL_MS] and never overlapping a scan already in progress, since
-     * feeds fire content-changed events continuously while scrolling. [planNsfwScan] decides what to
-     * crop; one screenshot is taken only when there's at least one region.
-     *
-     * While a floating window or a video-like region of a target app is visible, the scan repeats every
-     * [nsfwRescanSeconds] (if on), since videos change without accessibility events.
-     */
-    private fun maybeScanForNsfwContent() {
-        if (!nsfwEnabled || !bound) return
-        if (nsfwScanInFlight) return
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastNsfwScanElapsedMs < NSFW_SCAN_INTERVAL_MS) return
-        lastNsfwScanElapsedMs = now
-        nsfwScanInFlight = true
-
-        // The tree walks make many cross-process AccessibilityNodeInfo calls, too slow for the main
-        // thread, so the whole scan runs in the background.
-        serviceScope.launch {
-            val plan = try {
-                planNsfwScan()
-            } catch (e: Exception) {
-                Timber.e(e, "NSFW scan planning failed")
-                finishNsfwScan(false)
-                return@launch
-            }
-            if (plan.crops.isEmpty()) {
-                finishNsfwScan(plan.rescan)
-                return@launch
-            }
-
-            try {
-                takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                    override fun onSuccess(result: ScreenshotResult) {
-                        val hardwareBitmap = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
-                        result.hardwareBuffer.close()
-                        if (hardwareBitmap == null) {
-                            Timber.w("NSFW scan: failed to wrap screenshot hardware buffer")
-                            finishNsfwScan(plan.rescan)
-                            return
-                        }
-                        serviceScope.launch(nsfwDispatcher) {
-                            try {
-                                classifyAndAct(hardwareBitmap, plan.crops)
-                            } catch (e: Exception) {
-                                Timber.e(e, "NSFW scan failed")
-                            } finally {
-                                finishNsfwScan(plan.rescan)
-                            }
-                        }
-                    }
-
-                    override fun onFailure(errorCode: Int) {
-                        Timber.w("NSFW scan: takeScreenshot failed, errorCode=$errorCode")
-                        finishNsfwScan(plan.rescan)
-                    }
-                })
-            } catch (e: Exception) {
-                Timber.e(e, "NSFW scan: takeScreenshot threw")
-                finishNsfwScan(plan.rescan)
-            }
-        }
-    }
-
-    /** Classifies [regions] of one screenshot and acts on the first hit. Runs on [nsfwDispatcher]. */
-    private suspend fun classifyAndAct(hardwareBitmap: Bitmap, regions: List<NsfwScanWindows.Crop>) {
-        val bitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
-        hardwareBitmap.recycle()
-        val hit = try {
-            firstHit(bitmap, regions)
-        } finally {
-            bitmap.recycle()
-        }
-        val nowMs = SystemClock.elapsedRealtime()
-        if (hit != null) {
-            onNsfwHit(hit.first, hit.second, nowMs)
-        } else if (nowMs - pendingNsfwViolationTimestamp > NSFW_PENDING_RESET_MS) {
-            pendingNsfwViolationPkg = null
-        }
-    }
-
-    /** The first region where a selected category is over its threshold: its package and what triggered it. */
-    private fun firstHit(bitmap: Bitmap, regions: List<NsfwScanWindows.Crop>): Pair<String, VisualBlockingTrigger>? {
-        val detector = nsfwDetector ?: NsfwContentDetector(applicationContext).also { nsfwDetector = it }
-        for (region in regions) {
-            val crop = cropToBitmap(bitmap, region.rect) ?: continue
-            val startMs = SystemClock.elapsedRealtime()
-            val scores = detector.predict(crop)
-            val elapsedMs = SystemClock.elapsedRealtime() - startMs
-            // A region covering the whole screenshot comes back as the screenshot itself; keep it for the rest.
-            if (crop !== bitmap) crop.recycle()
-
-            val categories = nsfwCategories
-            val global = nsfwThreshold
-            val overrides = nsfwCategoryThresholds
-            val scoreByCategory = NsfwContentDetector.LABELS.zip(scores.toList()).toMap()
-            if (BuildConfig.DEBUG) {
-                val scoresText = scoreByCategory.entries
-                    .joinToString { (label, score) -> "$label=${"%.3f".format(score)}" }
-                val selectedText = categories.joinToString { category ->
-                    val limit = VisualBlockingSettings.effectiveThreshold(category, global, overrides)
-                    "$category ${"%.3f".format(scoreByCategory[category] ?: 0f)}/${"%.2f".format(limit)}"
-                }
-                Timber.d(
-                    "NSFW scan ${region.pkg} region=${region.rect} (${elapsedMs}ms): $scoresText, " +
-                        "selected(score/threshold): $selectedText"
-                )
-            }
-            val hit = VisualBlockingSettings.highestOverThreshold(scoreByCategory, categories, global, overrides)
-            if (hit != null) {
-                val threshold = VisualBlockingSettings.effectiveThreshold(hit.first, global, overrides)
-                return region.pkg to VisualBlockingTrigger(hit.first, hit.second, threshold)
-            }
-        }
-        return null
-    }
-
-    /** A first hit on [pkg] waits for a second within [NSFW_CONFIRM_WINDOW_MS]; a second one blocks. */
-    private suspend fun onNsfwHit(pkg: String, trigger: VisualBlockingTrigger, nowMs: Long) {
-        val confirmed = NsfwScanWindows.isConfirmed(
-            pendingNsfwViolationPkg, pendingNsfwViolationTimestamp, pkg, nowMs, NSFW_CONFIRM_WINDOW_MS
-        )
-        if (confirmed) {
-            pendingNsfwViolationPkg = null
-            pendingNsfwViolationTimestamp = 0L
-            Timber.d("NSFW scan: confirmed violation on $pkg ($trigger), blocking")
-            // The hit app may have closed since the screenshot.
-            val stillShown = hasVisibleWindow(pkg)
-            withContext(Dispatchers.Main) {
-                if (pkg in nsfwTargetPackages && stillShown) executeNsfwBlocking(pkg, trigger)
-            }
-        } else {
-            pendingNsfwViolationPkg = pkg
-            pendingNsfwViolationTimestamp = nowMs
-            Timber.d("NSFW scan: suspected violation on $pkg ($trigger), awaiting frame confirmation")
-            serviceScope.launch {
-                kotlinx.coroutines.delay(NSFW_CONFIRM_RESCAN_DELAY_MS)
-                if (!hasVisibleWindow(pkg)) return@launch
-                withContext(Dispatchers.Main) {
-                    lastNsfwScanElapsedMs = 0L
-                    maybeScanForNsfwContent()
-                }
-            }
-        }
-    }
-
-    private val nsfwRescanRunnable = Runnable { maybeScanForNsfwContent() }
-
-    // Whether this instance is still bound. Per instance, unlike the companion's isRunning, which a newer
-    // instance also sets.
-    @Volatile
-    private var bound = false
-
-    private val nsfwUnlockScanRunnable = Runnable { if (nsfwEnabled) maybeScanForNsfwContent() }
-
-    /** Ends a scan and, if [rescan] and the setting is on, schedules the next one. */
-    private fun finishNsfwScan(rescan: Boolean) {
-        nsfwScanInFlight = false
-        handler.post {
-            handler.removeCallbacks(nsfwRescanRunnable)
-            // A scan that finishes after this instance unbound mustn't schedule another.
-            if (rescan && bound && nsfwEnabled && nsfwRescanSeconds > 0 &&
-                getSystemService(PowerManager::class.java)?.isInteractive == true
-            ) {
-                handler.postDelayed(nsfwRescanRunnable, nsfwRescanSeconds * 1000L)
-            }
-        }
-    }
-
-    private fun stopNsfwRescan() {
-        handler.removeCallbacks(nsfwRescanRunnable)
-        handler.removeCallbacks(nsfwUnlockScanRunnable)
-    }
-
-    /**
-     * Plain copies of the windows on the default display, each with the window it came from; null if they
-     * can't be read. Reading a window's package is one binder call: call off the main thread.
-     */
-    private fun snapshotWindows(): List<Pair<NsfwScanWindows.ScanWindow, AccessibilityWindowInfo>>? = runCatching {
-        windows.map { window ->
-            val root = window.root
-            val pkg = root?.packageName?.toString()
-            root?.recycle()
-            val bounds = Rect().also { window.getBoundsInScreen(it) }
-            NsfwScanWindows.ScanWindow(
-                window.id, window.type, pkg, bounds, window.layer, window.isInPictureInPictureMode, window.isFocused
-            ) to window
-        }
-    }.getOrNull()
-
-    /** Whether [pkg] still has a window on screen. Fails closed: true if the windows can't be read. */
-    private fun hasVisibleWindow(pkg: String): Boolean =
-        snapshotWindows()?.any { it.first.pkg == pkg } ?: true
-
-    /** What to classify now: see [NsfwScanWindows.plan]. */
-    private fun planNsfwScan(): NsfwScanWindows.Plan {
-        val snapshot = snapshotWindows().orEmpty()
-        val minSidePx = (NSFW_MIN_MEDIA_SIZE_DP * resources.displayMetrics.density).toInt()
-        val targets = NsfwScanWindows.select(
-            snapshot.map { it.first }, nsfwTargetPackages, packageName, enabledInputMethodPackages(), minSidePx
-        )
-        val inFront = currentPackage?.takeIf { it in nsfwTargetPackages }
-        return NsfwScanWindows.plan(
-            targets = targets,
-            front = NsfwScanWindows.front(targets, inFront),
-            regionsOf = { window ->
-                snapshot.firstOrNull { it.first.id == window.id }?.second
-                    ?.let { runCatching { it.root }.getOrNull() }
-                    ?.let(::findNsfwMediaRegions)
-            },
-            fallbackPkg = inFront,
-            fallback = {
-                rootInActiveWindow?.let { root ->
-                    if (root.packageName?.toString() == inFront) {
-                        findNsfwMediaRegions(root)
-                    } else {
-                        root.recycle()
-                        null
-                    }
-                }
-            },
-            minSidePx = minSidePx
-        )
-    }
-
-    /**
-     * Walks a window's accessibility tree ([root]) looking for views that are likely
-     * rendering an image/gif/video, so the classifier only ever looks at the actual media
-     * instead of the whole screen — the model expects its subject to fill the frame, and a
-     * full-screen screenshot dilutes it with surrounding UI (text, buttons, other posts) once
-     * downscaled to the model's 320×320 input.
-     *
-     * [NsfwScanWindows.Regions.videoLike] is true when a region's class names a video player
-     * ([NSFW_VIDEO_CLASS_KEYWORDS]) or a region covers a large part of the window
-     * ([NsfwScanWindows.isLargeRegion]), since many apps draw video in views with generic names.
-     *
-     * Tries the same signals for every app, roughly from most to least specific: class name
-     * ([NSFW_MEDIA_CLASS_KEYWORDS]), accessibility text/description vocabulary ([NSFW_MEDIA_KEYWORDS]),
-     * Reddit's post-card pattern ([NSFW_MEDIA_DESCRIPTION_PATTERNS]) — then, only if none of those
-     * found anything on this screen, the geometric fallback (leaf node, no text at all, plausible
-     * photo/video size and aspect ratio). None of these are Compose-aware, so an app like Reddit
-     * that renders everything as plain `android.view.View` only gets caught via the text-based or
-     * geometric signals, never the class-based one.
-     *
-     * Small nodes (avatars, vote icons) are filtered out via [NSFW_MIN_MEDIA_SIZE_DP].
-     */
-    private fun findNsfwMediaRegions(root: AccessibilityNodeInfo): NsfwScanWindows.Regions {
-        val minSizePx = (NSFW_MIN_MEDIA_SIZE_DP * resources.displayMetrics.density).toInt()
-        val diagMinSizePx = (NSFW_DIAG_MIN_SIZE_DP * resources.displayMetrics.density).toInt()
-        val regions = mutableListOf<Rect>()
-        val fallbackCandidates = mutableListOf<Rect>()
-        // Debug-only breadcrumb: every sufficiently large node, matched or not, so the
-        // heuristics above can be tuned against what the target app actually exposes.
-        val diagnostics = mutableListOf<String>()
-        var videoLike = false
-
-        fun traverse(node: AccessibilityNodeInfo?) {
-            node ?: return
-            val className = node.className?.toString().orEmpty()
-            val description = node.contentDescription?.toString().orEmpty()
-            val text = node.text?.toString().orEmpty()
-            val rect = Rect()
-            node.getBoundsInScreen(rect)
-            val bigEnough = rect.width() >= minSizePx && rect.height() >= minSizePx
-
-            val matchesClass = NSFW_MEDIA_CLASS_KEYWORDS.any { className.contains(it, ignoreCase = true) }
-            val matchesDescription = description.isNotEmpty() && (
-                NSFW_MEDIA_KEYWORDS.any { description.contains(it, ignoreCase = true) } ||
-                    NSFW_MEDIA_DESCRIPTION_PATTERNS.any { it.containsMatchIn(description) }
-                )
-            val matchesText = NSFW_MEDIA_KEYWORDS.any { text.startsWith(it, ignoreCase = true) }
-
-            val hasLongText = text.length > 50 || (!matchesClass && description.length > 100)
-
-            if (!hasLongText && (matchesClass || matchesDescription || matchesText) && bigEnough && regions.none { it == rect }) {
-                regions.add(rect)
-                if (NSFW_VIDEO_CLASS_KEYWORDS.any { className.contains(it, ignoreCase = true) }) videoLike = true
-            } else if (node.childCount == 0 && description.isEmpty() && text.isEmpty() && bigEnough) {
-                val aspect = rect.width().toFloat() / rect.height().toFloat()
-                if (aspect in NSFW_FALLBACK_MIN_ASPECT..NSFW_FALLBACK_MAX_ASPECT && fallbackCandidates.none { it == rect }) {
-                    fallbackCandidates.add(rect)
-                }
-            }
-
-            if (diagnostics.size < NSFW_DIAG_MAX_NODES &&
-                rect.width() >= diagMinSizePx && rect.height() >= diagMinSizePx
-            ) {
-                diagnostics.add("class=$className bounds=$rect desc=\"${description.take(50)}\" text=\"${text.take(30)}\"")
-            }
-
-            for (i in 0 until node.childCount) traverse(node.getChild(i))
-        }
-        val windowBounds = Rect().also { root.getBoundsInScreen(it) }
-        traverse(root)
-        root.recycle()
-
-        if (regions.isEmpty() && fallbackCandidates.isNotEmpty()) {
-            val capped = fallbackCandidates
-                .sortedByDescending { it.width().toLong() * it.height() }
-                .take(NSFW_FALLBACK_MAX_CANDIDATES)
-            Timber.d(
-                "NSFW scan: no labeled media found, using ${capped.size}/${fallbackCandidates.size} " +
-                    "geometric fallback candidate(s): $capped"
-            )
-            regions.addAll(capped)
-        }
-
-        if (regions.isEmpty()) {
-            Timber.d(
-                "NSFW scan: no media regions found. Large nodes on screen (>=${NSFW_DIAG_MIN_SIZE_DP}dp):\n" +
-                    diagnostics.joinToString("\n")
-            )
-        } else {
-            Timber.d("NSFW scan: found ${regions.size} candidate region(s): $regions")
-        }
-        if (regions.any { NsfwScanWindows.isLargeRegion(it, windowBounds) }) videoLike = true
-        return NsfwScanWindows.Regions(regions, videoLike)
-    }
-
-    private fun cropToBitmap(source: Bitmap, rect: Rect): Bitmap? {
-        val left = rect.left.coerceIn(0, source.width)
-        val top = rect.top.coerceIn(0, source.height)
-        val right = rect.right.coerceIn(left, source.width)
-        val bottom = rect.bottom.coerceIn(top, source.height)
-        val width = right - left
-        val height = bottom - top
-        if (width <= 0 || height <= 0) return null
-
-        return try {
-            Bitmap.createBitmap(source, left, top, width, height)
-        } catch (e: Exception) {
-            Timber.w(e, "NSFW scan: failed to crop region $rect")
-            null
-        }
-    }
-
-    /**
-     * Reaction to the classifier flagging the screen of [pkg].
-     *
-     * Default behaviour — and what still happens for every block that doesn't complete a window —
-     * is to suspend and immediately un-suspend the package: suspending is what force-closes the
-     * app, un-suspending right after leaves the user free to reopen it.
-     *
-     * With the "suspend app" option on, repeated blocks escalate: once [pkg] has been blocked
-     * [nsfwSuspendBlockCount] times within [nsfwSuspendWindowMinutes], the suspension is left in
-     * place for [nsfwSuspendDurationMinutes] instead of being lifted straight away.
-     */
-    private fun executeNsfwBlocking(pkg: String, trigger: VisualBlockingTrigger) {
-        // Suspending a package doesn't tear its window down instantly, and the blocked-content
-        // screen belongs to us (so it never updates currentPackage) — the app therefore keeps
-        // emitting content-changed events for a while after a suspension starts, and each one
-        // would otherwise be counted as a fresh block *and* run the un-suspend of the default
-        // path below, cutting the suspension short. Ignore everything while Android still has it
-        // suspended; a suspension lifted early drops its record and blocking resumes.
-        if (isServingNsfwSuspension(pkg)) {
-            Timber.d("NSFW scan: $pkg is already suspended, block ignored")
-            return
-        }
-
-        StatsRepository.recordBlockEvent(applicationContext, BlockEventType.VISUAL, pkg)
-        if (nsfwShowTriggers) {
-            VisualBlockingTriggerLog.record(
-                applicationContext,
-                VisualBlockingTriggerLog.Entry(System.currentTimeMillis(), pkg, trigger)
-            )
-        }
-        val shownTrigger = trigger.takeIf { nsfwShowTriggers }
-
-        if (nsfwSuspendEnabled) {
-            val shouldSuspend = nsfwSuspensionTracker.registerBlock(
-                pkg, nsfwSuspendBlockCount, nsfwSuspendWindowMinutes
-            )
-            if (shouldSuspend) {
-                val until = nsfwSuspensionTracker.startSuspension(pkg, nsfwSuspendDurationMinutes)
-                suspendPackage(pkg, reason = SuspensionReason.VISUAL_BLOCKING)
-                scheduleNsfwSuspensionRelease(pkg, until)
-                Timber.d("NSFW scan: $pkg suspended for $nsfwSuspendDurationMinutes min (until $until)")
-                showNsfwBlockedActivity(nsfwSuspendDurationMinutes, shownTrigger)
-                return
-            }
-        }
-
-        pulseSuspension(pkg)
-        showNsfwBlockedActivity(trigger = shownTrigger)
-    }
-
-    /**
-     * Queues the automatic release of [pkg]'s suspension for the wall-clock instant [until].
-     *
-     * The timer only lives as long as this service instance; [restoreNsfwSuspensions] is what
-     * covers the case where the service is recreated before it fires.
-     */
-    private fun scheduleNsfwSuspensionRelease(pkg: String, until: Long) {
-        nsfwSuspensionReleases.remove(pkg)?.let { handler.removeCallbacks(it) }
-
-        val release = Runnable {
-            nsfwSuspensionReleases.remove(pkg)
-            nsfwSuspensionTracker.endSuspension(pkg)
-            if (!isHeldByOtherBlock(pkg)) suspendPackage(pkg, suspend = false)
-            Timber.d("NSFW scan: suspension of $pkg lifted")
-        }
-        nsfwSuspensionReleases[pkg] = release
-        handler.postDelayed(release, (until - System.currentTimeMillis()).coerceAtLeast(0L))
-    }
-
-    /**
-     * Whether [pkg] is serving a visual-blocking suspension. A record past its deadline, or one
-     * Android no longer applies, is ended along with its pending release, so blocking resumes.
-     * When Android's state can't be read the suspension is kept, so its timer still lifts it.
-     */
-    private fun isServingNsfwSuspension(pkg: String): Boolean {
-        if (nsfwSuspensionTracker.isStillSuspended(pkg) { DeviceAdmin.isPackageSuspended(pkg, ifUnreadable = true) }) {
-            return true
-        }
-        nsfwSuspensionReleases.remove(pkg)?.let { handler.removeCallbacks(it) }
-        return false
-    }
-
-    /**
-     * Re-applies (or lifts) the suspensions recorded by [VisualBlockingSuspensionTracker] after
-     * the service is recreated — without this, a suspension whose release timer died with the
-     * previous process would never be lifted.
-     */
-    private fun restoreNsfwSuspensions() {
-        val restore = nsfwSuspensionTracker.restore()
-        restore.expired.forEach { pkg ->
-            if (!isHeldByOtherBlock(pkg)) suspendPackage(pkg, suspend = false)
-        }
-        restore.reapply.forEach { (pkg, until) ->
-            suspendPackage(pkg, reason = SuspensionReason.VISUAL_BLOCKING)
-            scheduleNsfwSuspensionRelease(pkg, until)
-        }
-    }
-
-    private fun showNsfwBlockedActivity(suspendedMinutes: Int = 0, trigger: VisualBlockingTrigger? = null) {
-        startActivity(Intent(this, NsfwContentBlockedActivity::class.java).apply {
-            flags = FLAG_ACTIVITY_NEW_TASK
-            putExtra(NsfwContentBlockedActivity.EXTRA_SUSPENDED_MINUTES, suspendedMinutes)
-            trigger?.putInto(this)
-        })
     }
 
     /**
@@ -2063,9 +1146,9 @@ class DechainerAccessibilityService : AccessibilityService() {
         val suspended = SecurityManager.getActiveImpulseSuspension(ctx)
         if (suspended.isEmpty()) return
 
-        // A package can be serving a visual-blocking suspension or a focus period at the same time;
+        // A package can be serving a focus period at the same time;
         // releasing it here would cut that one short, so those are left alone for their own timer to lift.
-        val releasable = suspended.filterNot { nsfwSuspensionTracker.isSuspended(it) || FocusMode.isHolding(ctx, it) }
+        val releasable = suspended.filterNot { FocusMode.isHolding(ctx, it) }
         if (releasable.isNotEmpty()) suspendPackages(releasable.toTypedArray(), false)
 
         SecurityManager.clearActiveImpulseSuspension(ctx)
@@ -2110,7 +1193,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         val className = event.className?.toString() ?: return
         // System UI, framework dialogs, keyboards and transient overlays are already filtered out.
         // Our own overlays (e.g. night light) aren't a screen the user switched to.
-        if (pkg == packageName && !className.startsWith(packageName)) return
+        if (pkg == packageName && !className.startsWith("io.github.warleysr.dechainer.") && !className.startsWith(packageName)) return
         // Swiping up to Recents shifts focus to the launcher; preserve the current filter state
         // so the display refresh doesn't dismiss the screenshot UI.
         if (homeScreenDetector.isRecents(event) { rootInActiveWindow }) {
@@ -2151,7 +1234,6 @@ class DechainerAccessibilityService : AccessibilityService() {
      */
     private fun pulseSuspension(pkg: String) {
         if (isHeldByOtherBlock(pkg) ||
-            isServingNsfwSuspension(pkg) ||
             AppRepository.isManuallySuspended(pkg)
         ) {
             return
@@ -2170,310 +1252,16 @@ class DechainerAccessibilityService : AccessibilityService() {
         val restrictedGroupPackages = AppGroupRepository.getGroups()
             .filter { it.timeLimit.isSet || it.timeWindows.isNotEmpty() }
             .flatMap { it.packageNames }
-        val screenRulePackages = compiledScreenRules
-            .mapNotNull { it.rule.packageName.takeIf { pkg -> pkg.isNotBlank() } }
-        val visualBlockingPackages = if (nsfwEnabled) nsfwTargetPackages else emptySet()
+        val screenRulePackages = screenBlockRules
+            .mapNotNull { it.packageName.takeIf { pkg -> pkg.isNotBlank() } }
 
-        return targetPackages
-            .union(visualBlockingPackages)
-            .union(screenRulePackages)
+        return screenRulePackages
             .union(limitPrefs.all.keys)
             .union(weeklyLimitPrefs.all.keys)
-            .union(reopenPrefs.all.keys)
             .union(timeWindowPrefs.all.keys)
             .union(weeklyTimeWindowPrefs.all.keys)
             .union(restrictedGroupPackages)
             .toTypedArray()
-    }
-
-    private fun checkForbiddenWord(text: String): String? {
-        forbiddenPatterns.forEach { (word: String, regex: Regex) ->
-            if (regex.containsMatchIn(text))
-                return word
-        }
-        return null
-    }
-
-    private data class EditableFocusState(val hasFocus: Boolean, val text: String)
-
-    private fun isImeWindowVisible(): Boolean {
-        return try {
-            windows?.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } == true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun findEditableFocus(pkg: String): EditableFocusState {
-        try {
-            windows?.forEach { window ->
-                if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
-                    val root = window.root ?: return@forEach
-                    try {
-                        if (root.packageName?.toString() == pkg) {
-                            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                            if (focused != null) {
-                                try {
-                                    if (focused.isEditable) {
-                                        return EditableFocusState(true, focused.text?.toString().orEmpty())
-                                    }
-                                } finally {
-                                    focused.recycle()
-                                }
-                            }
-                        }
-                    } finally {
-                        root.recycle()
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
-
-        val root = rootInActiveWindow ?: return EditableFocusState(false, "")
-        return try {
-            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (focused != null) {
-                try {
-                    val isEditable = focused.isEditable
-                    EditableFocusState(isEditable, if (isEditable) focused.text?.toString().orEmpty() else "")
-                } finally {
-                    focused.recycle()
-                }
-            } else {
-                EditableFocusState(false, "")
-            }
-        } finally {
-            root.recycle()
-        }
-    }
-
-    private fun extractTextFromTextChangedEvent(event: AccessibilityEvent): String {
-        val eventText = event.text
-            .mapNotNull { it?.toString() }
-            .joinToString(" ")
-        if (eventText.isNotBlank()) return eventText
-
-        val source = event.source ?: return ""
-        return try {
-            source.text?.toString().orEmpty()
-        } finally {
-            source.recycle()
-        }
-    }
-
-    private data class ClickedNodeInfo(val isEditableTarget: Boolean, val text: String)
-
-    private fun extractClickedNodeInfo(event: AccessibilityEvent): ClickedNodeInfo {
-        val source = event.source
-        if (source != null && source.isEditable) {
-            source.recycle()
-            return ClickedNodeInfo(isEditableTarget = true, text = "")
-        }
-
-        val sb = StringBuilder()
-        event.text.forEach { item ->
-            val str = item?.toString()
-            if (!str.isNullOrBlank()) sb.append(str).append(' ')
-        }
-        event.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let {
-            sb.append(it).append(' ')
-        }
-
-        if (source != null) {
-            var visited = 0
-            fun traverse(node: AccessibilityNodeInfo, depth: Int) {
-                if (visited >= MAX_CLICK_TEXT_NODES || depth > MAX_CLICK_TEXT_DEPTH) return
-                visited++
-                if (node.isEditable) return
-
-                node.text?.toString()?.takeIf { it.isNotBlank() }?.let {
-                    sb.append(it).append(' ')
-                }
-                node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let {
-                    sb.append(it).append(' ')
-                }
-
-                for (i in 0 until node.childCount) {
-                    if (visited >= MAX_CLICK_TEXT_NODES) break
-                    val child = node.getChild(i) ?: continue
-                    try {
-                        traverse(child, depth + 1)
-                    } finally {
-                        child.recycle()
-                    }
-                }
-            }
-            try {
-                traverse(source, 0)
-            } finally {
-                source.recycle()
-            }
-        }
-
-        return ClickedNodeInfo(isEditableTarget = false, text = sb.toString().trim())
-    }
-
-    private fun extractSubmittedQueryText(pkg: String): String {
-        val sb = StringBuilder()
-
-        fun scanRoot(root: AccessibilityNodeInfo) {
-            val windowBounds = Rect()
-            root.getBoundsInScreen(windowBounds)
-            val topBarLimit = if (windowBounds.height() > 0) {
-                windowBounds.top + (windowBounds.height() * TOP_SEARCH_BAR_HEIGHT_RATIO).toInt()
-            } else {
-                Int.MAX_VALUE
-            }
-
-            val nodeBounds = Rect()
-            var visited = 0
-            fun traverse(node: AccessibilityNodeInfo) {
-                if (visited >= MAX_QUERY_SCAN_NODES) return
-                visited++
-
-                node.getBoundsInScreen(nodeBounds)
-                val inTopBar = windowBounds.height() > 0 &&
-                    nodeBounds.bottom > windowBounds.top &&
-                    nodeBounds.bottom <= topBarLimit
-
-                if (node.isEditable || inTopBar) {
-                    node.text?.toString()?.takeIf { it.isNotBlank() }?.let {
-                        sb.append(it).append(' ')
-                    }
-                    node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let {
-                        sb.append(it).append(' ')
-                    }
-                }
-
-                for (i in 0 until node.childCount) {
-                    if (visited >= MAX_QUERY_SCAN_NODES) break
-                    val child = node.getChild(i) ?: continue
-                    try {
-                        traverse(child)
-                    } finally {
-                        child.recycle()
-                    }
-                }
-            }
-
-            traverse(root)
-        }
-
-        try {
-            windows?.forEach { window ->
-                if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
-                    val root = window.root ?: return@forEach
-                    try {
-                        if (root.packageName?.toString() == pkg) {
-                            scanRoot(root)
-                        }
-                    } finally {
-                        root.recycle()
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
-
-        if (sb.isEmpty()) {
-            val root = rootInActiveWindow
-            if (root != null) {
-                try {
-                    if (root.packageName?.toString() == pkg) {
-                        scanRoot(root)
-                    }
-                } finally {
-                    root.recycle()
-                }
-            }
-        }
-
-        return sb.toString().trim()
-    }
-
-    private fun handleActiveBlockingEvent(event: AccessibilityEvent) {
-        val pkg = event.packageName?.toString()
-            ?.takeUnless { it == SYSTEM_UI_PACKAGE || it in enabledInputMethodPackages() }
-            ?: currentPackage
-            ?: return
-        if (pkg !in targetPackages) return
-
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-            val clickedInfo = extractClickedNodeInfo(event)
-            val decision = activeWordBlockTracker.onViewClicked(
-                packageName = pkg,
-                clickedText = clickedInfo.text,
-                isEditableTarget = clickedInfo.isEditableTarget,
-                nowMs = SystemClock.elapsedRealtime(),
-                findForbiddenWord = ::checkForbiddenWord
-            )
-            if (decision != null) {
-                executeActiveWordBlocking(decision.packageName, decision.forbiddenWord)
-            }
-            return
-        }
-
-        val focusState = findEditableFocus(pkg)
-        val imeVisible = isImeWindowVisible()
-
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
-            val typedText = extractTextFromTextChangedEvent(event)
-                .ifBlank { if (focusState.hasFocus) focusState.text else "" }
-            activeWordBlockTracker.onTextChanged(
-                packageName = pkg,
-                text = typedText,
-                removedCount = event.removedCount,
-                addedCount = event.addedCount,
-                hasEditableFocus = focusState.hasFocus,
-                isImeVisible = imeVisible
-            )
-            return
-        }
-
-        val decision = activeWordBlockTracker.onFocusOrContentUpdate(
-            packageName = pkg,
-            hasEditableFocus = focusState.hasFocus,
-            focusedText = focusState.text,
-            isImeVisible = imeVisible,
-            nowMs = SystemClock.elapsedRealtime(),
-            findForbiddenWord = ::checkForbiddenWord,
-            readSubmittedQuery = { extractSubmittedQueryText(pkg) }
-        )
-        if (decision != null) {
-            executeActiveWordBlocking(decision.packageName, decision.forbiddenWord)
-        }
-    }
-
-    private fun handleActiveBlockingWindowStateChanged(newPackage: String) {
-        if (!activeWordBlockTracker.isTracking) return
-
-        val focusState = if (newPackage in targetPackages) {
-            findEditableFocus(newPackage)
-        } else {
-            EditableFocusState(false, "")
-        }
-        val decision = activeWordBlockTracker.onWindowStateChanged(
-            newPackage = newPackage,
-            hasEditableFocus = focusState.hasFocus,
-            isImeVisible = isImeWindowVisible(),
-            nowMs = SystemClock.elapsedRealtime(),
-            findForbiddenWord = ::checkForbiddenWord,
-            readSubmittedQuery = { extractSubmittedQueryText(newPackage) }
-        )
-        if (decision != null) {
-            executeActiveWordBlocking(decision.packageName, decision.forbiddenWord)
-        }
-    }
-
-    private fun executeActiveWordBlocking(pkg: String, forbiddenWord: String) {
-        val dpm = applicationContext.getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        if (dpm.isDeviceOwnerApp(packageName)) {
-            pulseSuspension(pkg)
-        } else {
-            performGlobalAction(GLOBAL_ACTION_HOME)
-        }
-        showBlockedActivity(forbiddenWord, pkg)
     }
 
     /**
@@ -2526,8 +1314,7 @@ class DechainerAccessibilityService : AccessibilityService() {
             )
         }
 
-        val remainingSecondsReopening = getRemainingSecondsToReopen(pkg)
-        if (config.appLimitMinutes <= 0 && config.groupLimitMinutes <= 0 && remainingSecondsReopening <= 0) return
+        if (config.appLimitMinutes <= 0 && config.groupLimitMinutes <= 0) return
 
         var appRemaining: Long? = null
         var groupRemaining: Long? = null
@@ -2554,9 +1341,6 @@ class DechainerAccessibilityService : AccessibilityService() {
         }
 
         scheduleUsageWarning(pkg, config, appRemaining, groupRemaining)
-
-        if (remainingSecondsReopening > 0)
-            executeBlocking(reopening = true, remainingSeconds = remainingSecondsReopening)
     }
 
     private fun scheduleUsageWarning(pkg: String, config: TrackingConfig, appRemaining: Long?, groupRemaining: Long?) {
@@ -2658,14 +1442,11 @@ class DechainerAccessibilityService : AccessibilityService() {
         pkg
     }
 
-    private fun stopTrackingAndSave(screenOff: Boolean = false) {
+    private fun stopTrackingAndSave() {
         handler.removeCallbacks(blockRunnable)
         handler.removeCallbacks(windowEndRunnable)
         handler.removeCallbacks(warnTickRunnable)
-        val pkg = currentPackage ?: return
-
-        if (!screenOff && reopenPrefs.getInt(pkg, 0) > 0 && getRemainingSecondsToReopen(pkg) == 0)
-            pendingLeaves[pkg] = SystemClock.elapsedRealtime()
+        if (currentPackage == null) return
 
         synchronized(usageLock) {
             val delta = usageTracker.setForeground(null, SystemClock.elapsedRealtime()) { p ->
@@ -2866,28 +1647,26 @@ class DechainerAccessibilityService : AccessibilityService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-    private fun executeBlocking(reopening: Boolean = false, remainingSeconds: Int = 0, outsideWindow: Boolean = false) {
+    private fun executeBlocking(outsideWindow: Boolean = false) {
         val pkg = currentPackage ?: return
         val config = trackingConfigFor(pkg)
 
         stopTrackingAndSave()
         currentPackage = null
 
-        if (!reopening) {
-            synchronized(usageLock) {
-                if (pkg in usageTracker.backgroundMediaPackages) {
-                    val delta = usageTracker.setBackgroundMedia(
-                        usageTracker.backgroundMediaPackages - pkg,
-                        SystemClock.elapsedRealtime()
-                    ) { p -> AppGroupRepository.getGroupForPackage(p)?.id }
-                    persistUsageDelta(delta)
-                }
+        synchronized(usageLock) {
+            if (pkg in usageTracker.backgroundMediaPackages) {
+                val delta = usageTracker.setBackgroundMedia(
+                    usageTracker.backgroundMediaPackages - pkg,
+                    SystemClock.elapsedRealtime()
+                ) { p -> AppGroupRepository.getGroupForPackage(p)?.id }
+                persistUsageDelta(delta)
             }
-            backgroundMediaMonitor?.stopPlayback(pkg)
-            pulseSuspension(pkg)
         }
+        backgroundMediaMonitor?.stopPlayback(pkg)
+        pulseSuspension(pkg)
 
-        if (!reopening && !outsideWindow) {
+        if (!outsideWindow) {
             usageWarningStages.forEach { stage ->
                 UsageWarningNotifier.cancel(applicationContext, pkg, stage.id)
                 config.group?.let { UsageWarningNotifier.cancel(applicationContext, it.id, stage.id) }
@@ -2900,7 +1679,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         // or (when both are exhausted) the shared group cap, since that's the one still binding.
         var displayName = individualAppName
         var displayLimit = config.appLimitMinutes
-        if (!reopening && !outsideWindow && config.group != null && config.groupLimitMinutes > 0) {
+        if (!outsideWindow && config.group != null && config.groupLimitMinutes > 0) {
             val groupReached = groupUsagePrefs.getLong(config.group.id, 0L) >=
                 TimeUnit.MINUTES.toMillis(config.groupLimitMinutes.toLong())
             val appReached = config.appLimitMinutes > 0 &&
@@ -2911,11 +1690,7 @@ class DechainerAccessibilityService : AccessibilityService() {
             }
         }
 
-        val activityClass = when {
-            outsideWindow -> OutsideTimeWindowActivity::class.java
-            reopening -> ReopeningLimitActivity::class.java
-            else -> TimeUpActivity::class.java
-        }
+        val activityClass = if (outsideWindow) OutsideTimeWindowActivity::class.java else TimeUpActivity::class.java
 
         val intent = Intent(this, activityClass).apply {
             flags = FLAG_ACTIVITY_NEW_TASK
@@ -2925,7 +1700,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         if (outsideWindow) {
             intent.putStringArrayListExtra("windows", ArrayList(config.windows.map { it.formatted() }))
         } else {
-            intent.putExtra("limit", if (reopening) remainingSeconds else displayLimit)
+            intent.putExtra("limit", displayLimit)
         }
 
         startActivity(intent)
@@ -2967,18 +1742,6 @@ class DechainerAccessibilityService : AccessibilityService() {
             StatsRepository.setLiveUsageDate(applicationContext, today)
             syncNonCompliantBrowsers()
         }
-    }
-
-    private fun getRemainingSecondsToReopen(pkg: String): Int {
-        val reopenSeconds = reopenPrefs.getInt(pkg, 0)
-        val lastClosedTime = lastClosedTimes.getOrDefault(pkg, 0L)
-        if (reopenSeconds > 0 && lastClosedTime > 0) {
-            val elapsed = SystemClock.elapsedRealtime() - lastClosedTime
-            val elapsedSeconds = TimeUnit.MILLISECONDS.toSeconds(elapsed)
-            if (elapsedSeconds <= reopenSeconds)
-                return max(reopenSeconds - elapsedSeconds.toInt(), 0)
-        }
-        return 0
     }
 
 }

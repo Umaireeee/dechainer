@@ -92,15 +92,6 @@ class AppsViewModel : ViewModel() {
         return AppRepository.getAppUsage(packageName, inMinutes)
     }
 
-    fun setAppReopenTime(packageName: String, seconds: Int) {
-        AppRepository.setAppReopenTime(packageName, seconds)
-        apps = apps.map { if (it.packageName == packageName) it.copy(reopeningSeconds = seconds) else it }
-    }
-
-    fun getAppReopenTime(packageName: String): Int {
-        return AppRepository.getAppReopenTime(packageName)
-    }
-
     fun setAppTimeWindows(packageName: String, windows: TimeWindows) {
         AppRepository.setAppTimeWindows(packageName, windows)
         apps = apps.map { if (it.packageName == packageName) it.copy(timeWindows = windows) else it }

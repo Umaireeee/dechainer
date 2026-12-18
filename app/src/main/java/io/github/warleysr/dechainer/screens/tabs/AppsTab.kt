@@ -329,10 +329,9 @@ fun AppsScreen(
         TimeLimitDialog(
             app = app,
             onDismiss = { showTimeLimitDialog = null },
-            onConfirm = { limit, reopeningSeconds ->
-                recoveryGate.change(isLooserLimit(app.timeLimit, limit) || reopeningSeconds < app.reopeningSeconds) {
+            onConfirm = { limit ->
+                recoveryGate.change(isLooserLimit(app.timeLimit, limit)) {
                     viewModel.setAppTimeLimit(app.packageName, limit)
-                    viewModel.setAppReopenTime(app.packageName, reopeningSeconds)
                 }
                 showTimeLimitDialog = null
             }
@@ -569,14 +568,6 @@ fun AppRow(app: AppItem, viewModel: AppsViewModel, usageRefreshTick: Int = 0, on
                     )
                 }
 
-                if (app.hasExplicitContent) {
-                    Text(
-                        stringResource(R.string.explicit_content),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-
                 val hasBadges = app.isHidden || (app.isQuickHidden && !app.isHidden) || app.isUninstallBlocked || app.isSuspended
                 if (hasBadges) {
                     Spacer(modifier = Modifier.height(4.dp))
@@ -798,10 +789,9 @@ fun NotificationAccessDialog(
 fun TimeLimitDialog(
     app: AppItem,
     onDismiss: () -> Unit,
-    onConfirm: (TimeLimit, Int) -> Unit
+    onConfirm: (TimeLimit) -> Unit
 ) {
     val limitState = rememberTimeLimitEditorState(app.timeLimit)
-    var reopeningSeconds by remember { mutableIntStateOf(app.reopeningSeconds) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -812,18 +802,10 @@ fun TimeLimitDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
                 TimeLimitEditor(limitState)
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(16.dp))
-                Text(stringResource(R.string.reopen_time))
-                SecondInputField(
-                    initialSeconds = reopeningSeconds,
-                    onValueChange = { reopeningSeconds = it }
-                )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(limitState.toTimeLimit(), reopeningSeconds) }) {
+            TextButton(onClick = { onConfirm(limitState.toTimeLimit()) }) {
                 Text(stringResource(R.string.confirm))
             }
         },
@@ -907,63 +889,5 @@ fun NumberPickerWheel(
                 }
             }
         }
-    }
-}
-
-@Composable
-fun SecondInputField(
-    initialSeconds: Int = 0,
-    onValueChange: (Int) -> Unit
-) {
-    var seconds by remember { mutableIntStateOf(initialSeconds) }
-    var textFieldValue by remember { mutableStateOf(seconds.toString()) }
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-        modifier = Modifier.fillMaxWidth().padding(16.dp)
-    ) {
-        SmallIncrementButton(label = "-15") {
-            seconds = (seconds - 15).coerceAtLeast(0)
-            textFieldValue = seconds.toString()
-            onValueChange(seconds)
-        }
-
-        OutlinedTextField(
-            value = textFieldValue,
-            onValueChange = { typed ->
-                val newValue = typed.westernDigits()
-                if (newValue.all { it.isDigit() } || newValue.isEmpty()) {
-                    textFieldValue = newValue
-                    val parsed = newValue.toIntOrNull() ?: 0
-                    seconds = parsed
-                    onValueChange(parsed)
-                }
-            },
-            modifier = Modifier
-                .width(120.dp)
-                .padding(horizontal = 8.dp),
-            label = { Text(stringResource(R.string.seconds), fontSize = 12.sp) },
-            textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            singleLine = true
-        )
-
-        SmallIncrementButton(label = "+15") {
-            seconds += 15
-            textFieldValue = seconds.toString()
-            onValueChange(seconds)
-        }
-    }
-}
-
-@Composable
-fun SmallIncrementButton(label: String, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-        modifier = Modifier.height(40.dp)
-    ) {
-        Text(text = label, fontSize = 12.sp)
     }
 }

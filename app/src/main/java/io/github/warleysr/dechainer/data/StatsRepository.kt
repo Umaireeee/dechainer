@@ -8,9 +8,6 @@ import io.github.warleysr.dechainer.models.AppUsageSummary
 import io.github.warleysr.dechainer.models.BlockEvent
 import io.github.warleysr.dechainer.models.BlockEventType
 import io.github.warleysr.dechainer.models.DailyStats
-import io.github.warleysr.dechainer.models.RelapseEntry
-import io.github.warleysr.dechainer.models.StreakBreakReason
-import io.github.warleysr.dechainer.models.StreakSummary
 import io.github.warleysr.dechainer.models.TimeLimit
 import io.github.warleysr.dechainer.models.WeeklyUsageSummary
 import org.json.JSONArray
@@ -24,16 +21,11 @@ object StatsRepository {
     private const val PREFS_NAME = "stats_dashboard_prefs"
     private const val KEY_EVENTS = "block_events"
     private const val KEY_DAILY = "daily_stats"
-    private const val KEY_RELAPSES = "relapses"
     private const val KEY_TRACKING_START = "tracking_start_date"
-    private const val KEY_BEST_STREAK = "best_streak_days"
-    private const val KEY_LAST_BREAK_DATE = "last_break_date"
-    private const val KEY_LAST_BREAK_REASON = "last_break_reason"
     private const val KEY_LIVE_USAGE_DATE = "live_usage_date"
 
     private const val MAX_EVENTS = 1000
     private const val MAX_DAYS = 180
-    private const val MAX_RELAPSES = 200
     private const val DEDUP_WINDOW_MS = 5_000L
 
     private val lock = Any()
@@ -94,8 +86,6 @@ object StatsRepository {
             val dailyMap = decodeDailyMap(p.getString(KEY_DAILY, null)).toMutableMap()
             val current = dailyMap[dateStr] ?: DailyStats(date = dateStr)
             val updated = when (type) {
-                BlockEventType.VISUAL -> current.copy(visualBlocks = current.visualBlocks + 1)
-                BlockEventType.WORD -> current.copy(wordBlocks = current.wordBlocks + 1)
                 BlockEventType.ACTIVITY -> current.copy(activityBlocks = current.activityBlocks + 1)
             }
             dailyMap[dateStr] = updated
@@ -104,8 +94,6 @@ object StatsRepository {
             p.edit {
                 putString(KEY_EVENTS, encodeEvents(events))
                 putString(KEY_DAILY, encodeDailyMap(dailyMap))
-                putString(KEY_LAST_BREAK_DATE, dateStr)
-                putString(KEY_LAST_BREAK_REASON, StreakBreakReason.CRITICAL_BLOCK.name)
             }
         }
     }
@@ -138,65 +126,6 @@ object StatsRepository {
         }
     }
 
-    fun recordRecoverySessionOpened(
-        context: Context,
-        date: LocalDate = LocalDate.now()
-    ) {
-        synchronized(lock) {
-            val p = prefs(context)
-            ensureTrackingStartDate(p, date)
-            val dateStr = date.toString()
-            val dailyMap = decodeDailyMap(p.getString(KEY_DAILY, null)).toMutableMap()
-            val current = dailyMap[dateStr] ?: DailyStats(date = dateStr)
-            dailyMap[dateStr] = current.copy(recoverySessionOpened = true)
-            pruneOldDays(dailyMap)
-
-            p.edit {
-                putString(KEY_DAILY, encodeDailyMap(dailyMap))
-                putString(KEY_LAST_BREAK_DATE, dateStr)
-                putString(KEY_LAST_BREAK_REASON, StreakBreakReason.RECOVERY_SESSION.name)
-            }
-        }
-    }
-
-    fun recordManualRelapse(
-        context: Context,
-        note: String? = null,
-        nowMillis: Long = System.currentTimeMillis(),
-        date: LocalDate = LocalDate.now()
-    ) {
-        synchronized(lock) {
-            val p = prefs(context)
-            ensureTrackingStartDate(p, date)
-            val dateStr = date.toString()
-            val relapses = decodeRelapses(p.getString(KEY_RELAPSES, null)).toMutableList()
-            val cleanNote = note?.trim()?.takeIf { it.isNotEmpty() }
-            relapses.add(
-                0,
-                RelapseEntry(
-                    timestamp = nowMillis,
-                    date = dateStr,
-                    note = cleanNote
-                )
-            )
-            while (relapses.size > MAX_RELAPSES) {
-                relapses.removeAt(relapses.size - 1)
-            }
-
-            val dailyMap = decodeDailyMap(p.getString(KEY_DAILY, null)).toMutableMap()
-            val current = dailyMap[dateStr] ?: DailyStats(date = dateStr)
-            dailyMap[dateStr] = current.copy(manualRelapseCount = current.manualRelapseCount + 1)
-            pruneOldDays(dailyMap)
-
-            p.edit {
-                putString(KEY_RELAPSES, encodeRelapses(relapses))
-                putString(KEY_DAILY, encodeDailyMap(dailyMap))
-                putString(KEY_LAST_BREAK_DATE, dateStr)
-                putString(KEY_LAST_BREAK_REASON, StreakBreakReason.MANUAL_RELAPSE.name)
-            }
-        }
-    }
-
     fun getBlockEvents(
         context: Context,
         days: Int? = null,
@@ -221,8 +150,6 @@ object StatsRepository {
                 AppBlockSummary(
                     packageName = pkg,
                     appName = list.firstOrNull()?.appName ?: pkg,
-                    visualCount = list.count { it.type == BlockEventType.VISUAL },
-                    wordCount = list.count { it.type == BlockEventType.WORD },
                     activityCount = list.count { it.type == BlockEventType.ACTIVITY }
                 )
             }
@@ -365,58 +292,6 @@ object StatsRepository {
                 appSummaries = appSummaries,
                 hasPreviousData = hasPreviousData
             )
-        }
-    }
-
-    fun getStreakSummary(
-        context: Context,
-        today: LocalDate = LocalDate.now()
-    ): StreakSummary {
-        synchronized(lock) {
-            val p = prefs(context)
-            val startDate = ensureTrackingStartDate(p, today)
-            val dailyMap = decodeDailyMap(p.getString(KEY_DAILY, null))
-
-            var currentStreak = 0
-            var cursor = today
-            while (!cursor.isBefore(startDate)) {
-                val stats = dailyMap[cursor.toString()]
-                if (stats != null && !stats.isClean) {
-                    break
-                }
-                currentStreak++
-                cursor = cursor.minusDays(1)
-            }
-
-            val isTodayClean = dailyMap[today.toString()]?.isClean ?: true
-            val storedBest = p.getInt(KEY_BEST_STREAK, 0)
-            val bestStreak = maxOf(storedBest, currentStreak)
-            if (bestStreak != storedBest) {
-                p.edit { putInt(KEY_BEST_STREAK, bestStreak) }
-            }
-
-            val lastBreakDate = p.getString(KEY_LAST_BREAK_DATE, null)
-            val lastBreakReason = p.getString(KEY_LAST_BREAK_REASON, null)?.let {
-                try {
-                    StreakBreakReason.valueOf(it)
-                } catch (_: Exception) {
-                    null
-                }
-            }
-
-            return StreakSummary(
-                currentStreakDays = currentStreak,
-                bestStreakDays = bestStreak,
-                isTodayClean = isTodayClean,
-                lastBreakDate = lastBreakDate,
-                lastBreakReason = lastBreakReason
-            )
-        }
-    }
-
-    fun getRelapses(context: Context): List<RelapseEntry> {
-        synchronized(lock) {
-            return decodeRelapses(prefs(context).getString(KEY_RELAPSES, null))
         }
     }
 
@@ -586,11 +461,7 @@ object StatsRepository {
                         s.appUsageMillis.forEach { (pkg, millis) -> put(pkg, millis) }
                     })
                 }
-                put("visualBlocks", s.visualBlocks)
-                put("wordBlocks", s.wordBlocks)
                 put("activityBlocks", s.activityBlocks)
-                put("recoverySessionOpened", s.recoverySessionOpened)
-                put("manualRelapseCount", s.manualRelapseCount)
             })
         }
         return root.toString()
@@ -620,49 +491,11 @@ object StatsRepository {
                     totalUsageMillis = obj.optLong("totalUsageMillis", 0L),
                     totalLimitMillis = obj.optLong("totalLimitMillis", 0L),
                     appUsageMillis = appUsage,
-                    visualBlocks = obj.optInt("visualBlocks", 0),
-                    wordBlocks = obj.optInt("wordBlocks", 0),
-                    activityBlocks = obj.optInt("activityBlocks", 0),
-                    recoverySessionOpened = obj.optBoolean("recoverySessionOpened", false),
-                    manualRelapseCount = obj.optInt("manualRelapseCount", 0)
+                    activityBlocks = obj.optInt("activityBlocks", 0)
                 )
             }
         } catch (_: Exception) {
         }
         return map
-    }
-
-    private fun encodeRelapses(relapses: List<RelapseEntry>): String {
-        val array = JSONArray()
-        relapses.forEach { r ->
-            array.put(JSONObject().apply {
-                put("id", r.id)
-                put("timestamp", r.timestamp)
-                put("date", r.date)
-                r.note?.let { put("note", it) }
-            })
-        }
-        return array.toString()
-    }
-
-    private fun decodeRelapses(json: String?): List<RelapseEntry> {
-        if (json.isNullOrEmpty()) return emptyList()
-        val list = mutableListOf<RelapseEntry>()
-        try {
-            val array = JSONArray(json)
-            for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                list.add(
-                    RelapseEntry(
-                        id = obj.optString("id", UUID.randomUUID().toString()),
-                        timestamp = obj.getLong("timestamp"),
-                        date = obj.getString("date"),
-                        note = if (obj.has("note")) obj.getString("note") else null
-                    )
-                )
-            }
-        } catch (_: Exception) {
-        }
-        return list
     }
 }

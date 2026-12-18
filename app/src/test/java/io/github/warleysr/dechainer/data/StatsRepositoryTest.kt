@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
 import io.github.warleysr.dechainer.models.BlockEventType
-import io.github.warleysr.dechainer.models.StreakBreakReason
 import io.github.warleysr.dechainer.models.TimeLimit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,60 +37,25 @@ class StatsRepositoryTest {
     fun `recordBlockEvent deduplicates same type and package within 5 seconds`() {
         val day = LocalDate.of(2026, 11, 20)
         StatsRepository.recordBlockEvent(
-            context, BlockEventType.VISUAL, "com.example.app",
-            nowMillis = 10_000L, date = day
+            context, BlockEventType.ACTIVITY, "com.example.app",
+            details = "com.example.app.Settings", nowMillis = 10_000L, date = day
         )
         StatsRepository.recordBlockEvent(
-            context, BlockEventType.VISUAL, "com.example.app",
-            nowMillis = 12_000L, date = day
+            context, BlockEventType.ACTIVITY, "com.example.app",
+            details = "com.example.app.Settings", nowMillis = 12_000L, date = day
         )
         StatsRepository.recordBlockEvent(
-            context, BlockEventType.WORD, "com.example.app",
-            details = "badword", nowMillis = 12_000L, date = day
-        )
-        StatsRepository.recordBlockEvent(
-            context, BlockEventType.VISUAL, "com.example.app",
-            nowMillis = 16_000L, date = day
+            context, BlockEventType.ACTIVITY, "com.example.app",
+            details = "com.example.app.Other", nowMillis = 16_000L, date = day
         )
 
         val events = StatsRepository.getBlockEvents(context, days = 7, today = day)
-        assertEquals(3, events.size)
+        assertEquals(2, events.size)
 
         val summaries = StatsRepository.getAppBlockSummaries(context, days = 7, today = day)
         assertEquals(1, summaries.size)
-        assertEquals(2, summaries[0].visualCount)
-        assertEquals(1, summaries[0].wordCount)
-        assertEquals(0, summaries[0].activityCount)
-        assertEquals(3, summaries[0].totalCount)
-    }
-
-    @Test
-    fun `streak counts consecutive clean days and resets on critical block or recovery session or relapse`() {
-        val day1 = LocalDate.of(2026, 11, 18)
-        val day3 = LocalDate.of(2026, 11, 20)
-        val day5 = LocalDate.of(2026, 11, 22)
-
-        StatsRepository.updateDailyUsage(context, day1.toString(), 60_000L)
-        assertEquals(3, StatsRepository.getStreakSummary(context, today = day3).currentStreakDays)
-
-        StatsRepository.recordRecoverySessionOpened(context, date = day3)
-        val summaryOnDay3 = StatsRepository.getStreakSummary(context, today = day3)
-        assertEquals(0, summaryOnDay3.currentStreakDays)
-        assertEquals(3, summaryOnDay3.bestStreakDays)
-        assertFalse(summaryOnDay3.isTodayClean)
-        assertEquals(StreakBreakReason.RECOVERY_SESSION, summaryOnDay3.lastBreakReason)
-
-        val summaryOnDay5 = StatsRepository.getStreakSummary(context, today = day5)
-        assertEquals(2, summaryOnDay5.currentStreakDays)
-        assertEquals(3, summaryOnDay5.bestStreakDays)
-        assertTrue(summaryOnDay5.isTodayClean)
-
-        StatsRepository.recordManualRelapse(context, note = "Opened browser", date = day5)
-        val summaryAfterRelapse = StatsRepository.getStreakSummary(context, today = day5)
-        assertEquals(0, summaryAfterRelapse.currentStreakDays)
-        assertEquals(StreakBreakReason.MANUAL_RELAPSE, summaryAfterRelapse.lastBreakReason)
-        assertEquals(1, StatsRepository.getRelapses(context).size)
-        assertEquals("Opened browser", StatsRepository.getRelapses(context)[0].note)
+        assertEquals(2, summaries[0].activityCount)
+        assertEquals(2, summaries[0].totalCount)
     }
 
     @Test

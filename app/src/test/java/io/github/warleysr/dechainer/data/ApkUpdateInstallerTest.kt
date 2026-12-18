@@ -51,8 +51,8 @@ class ApkUpdateInstallerTest {
             }
         )
 
-        // Simulate app was suspended with RATED_18_PLUS
-        SuspensionLogRepository.log(context, pkg, SuspensionReason.RATED_18_PLUS)
+        // Simulate app was suspended with UNSUPPORTED_BROWSER
+        SuspensionLogRepository.log(context, pkg, SuspensionReason.UNSUPPORTED_BROWSER)
         dpm.setPackagesSuspended(admin, arrayOf(pkg), true)
 
         ApkUpdateInstaller.savePreDowngradeState(context, pkg)
@@ -65,7 +65,7 @@ class ApkUpdateInstallerTest {
         val logs = SuspensionLogRepository.getLogs(context)
         logs.size shouldBe 1
         logs.first().packageName shouldBe pkg
-        logs.first().reason shouldBe SuspensionReason.RATED_18_PLUS
+        logs.first().reason shouldBe SuspensionReason.UNSUPPORTED_BROWSER
     }
 
     private fun fakeDpm(restrictions: MutableSet<String>): DevicePolicyManager {

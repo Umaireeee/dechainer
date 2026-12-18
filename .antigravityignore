@@ -1,0 +1,14 @@
+.git/
+.gradle/
+.idea/
+build/
+app/build/
+fastlane/
+wiki/
+docs/
+app/src/main/assets/models/
+*.apk
+*.aab
+*.tflite
+*.png
+*.webp

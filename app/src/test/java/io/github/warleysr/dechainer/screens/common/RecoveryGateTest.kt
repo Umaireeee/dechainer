@@ -2,6 +2,7 @@ package io.github.warleysr.dechainer.screens.common
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import io.github.warleysr.dechainer.security.LockGate
 import io.github.warleysr.dechainer.security.SecurityManager
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -59,5 +60,40 @@ class RecoveryGateTest {
 
         // Tightening without active session schedules a delayed change (5 seconds undo window)
         assertFalse(tighteningExecuted)
+    }
+
+    @Test
+    fun `loosening delegates to LockGate and respects granted vs canceled`() {
+        var granted = false
+        val grantingGate = RecoveryGate(context, lockGate = object : LockGate {
+            override fun isUnlocked(context: Context) = false
+            override fun requestUnlock(
+                context: Context,
+                featureKey: String?,
+                onCancel: (() -> Unit)?,
+                onGranted: () -> Unit
+            ) {
+                onGranted()
+            }
+        })
+        grantingGate.change(loosening = true) { granted = true }
+        assertTrue(granted)
+
+        var canceled = false
+        var actionRan = false
+        val cancelingGate = RecoveryGate(context, lockGate = object : LockGate {
+            override fun isUnlocked(context: Context) = false
+            override fun requestUnlock(
+                context: Context,
+                featureKey: String?,
+                onCancel: (() -> Unit)?,
+                onGranted: () -> Unit
+            ) {
+                onCancel?.invoke()
+            }
+        })
+        cancelingGate.change(loosening = true, onCancel = { canceled = true }) { actionRan = true }
+        assertTrue(canceled)
+        assertFalse(actionRan)
     }
 }

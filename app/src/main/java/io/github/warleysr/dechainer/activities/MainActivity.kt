@@ -50,13 +50,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.ApkUpdateInstaller
-import io.github.warleysr.dechainer.data.CalendarDisguiseManager
-import io.github.warleysr.dechainer.data.GitHubUpdater
 import io.github.warleysr.dechainer.data.UsageWarningSettings
-import io.github.warleysr.dechainer.screens.common.GitHubUpdateDialog
 import io.github.warleysr.dechainer.screens.common.PendingChange
 import io.github.warleysr.dechainer.screens.setup.SetupDeviceOwnerPrivileges
-import io.github.warleysr.dechainer.screens.setup.SetupRecovery
 import io.github.warleysr.dechainer.screens.tabs.*
 import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.ui.theme.DechainerBackdrop
@@ -75,27 +71,18 @@ class MainActivity : ComponentActivity() {
 
     private val lockViewModel: LockViewModel by viewModels()
     private val authenticated get() = lockViewModel.authenticated
-    private val disguiseUnlocked = mutableStateOf(false)
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        disguiseUnlocked.value = savedInstanceState?.getBoolean(KEY_DISGUISE_UNLOCKED)
-            ?: !CalendarDisguiseManager.isEnabled(this)
         if (SecurityManager.consumeDebugAutoStartSession(this)) {
             authenticated.value = true
-            disguiseUnlocked.value = true
         }
         SecurityManager.consumeDebugRestoreUnknownSourcesRestriction(this)
         ApkUpdateInstaller.restoreUnknownSourcesRestrictionsIfIdle(this)
         enableEdgeToEdge()
         setContent {
             DechainerTheme {
-                if (!disguiseUnlocked.value) {
-                    CalendarDisguiseScreen(onUnlock = { disguiseUnlocked.value = true })
-                    return@DechainerTheme
-                }
-
                 val viewModel: DeviceOwnerViewModel = viewModel()
                 viewModel.addShizukuListener()
                 val navViewModel: NavigationViewModel = viewModel()
@@ -121,18 +108,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val context = LocalContext.current
-                var pendingAutoUpdateRelease by remember {
-                    mutableStateOf<GitHubUpdater.GitHubRelease?>(null)
-                }
-                LaunchedEffect(Unit) {
-                    if (!GitHubUpdater.isAutoCheckEnabled(context)) return@LaunchedEffect
-                    val result = withContext(Dispatchers.IO) { GitHubUpdater.checkForUpdate() }
-                    if (result is GitHubUpdater.CheckResult.UpdateAvailable &&
-                        GitHubUpdater.shouldPromptForRelease(context, result.release)
-                    ) {
-                        pendingAutoUpdateRelease = result.release
-                    }
-                }
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) {}
@@ -176,7 +151,7 @@ class MainActivity : ComponentActivity() {
                                 ),
                                 title = {
                                     Text(
-                                        text = if (!SecurityManager.isRecoveryCodeSet(this@MainActivity) || !authenticated.value) {
+                                        text = if (!authenticated.value) {
                                             stringResource(R.string.app_name)
                                         } else {
                                             resolveScreenTitle(currentScreen, navViewModel)
@@ -279,7 +254,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     bottomBar = {
-                        if (!SecurityManager.isRecoveryCodeSet(this@MainActivity) || !authenticated.value) return@Scaffold
+                        if (!authenticated.value) return@Scaffold
 
                         val tabs = listOf(
                             Pair("restrictions", stringResource(R.string.restrictions)),
@@ -290,7 +265,7 @@ class MainActivity : ComponentActivity() {
                         val selectedBaseTab = when (currentScreen) {
                             "restrictions" -> "restrictions"
                             "apps", "app_restrictions" -> "apps"
-                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "blocked_words", "visual_blocking", "impulse_lock", "focus_mode", "usage_warning", "color_filters", "suspension_logs", "stats_dashboard", "permanent_restrictions", "hide_apps", "trusted_apps", "block_history", "appearance", "config_backup" -> "config"
+                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "impulse_lock", "focus_mode", "usage_warning", "color_filters", "suspension_logs", "stats_dashboard", "permanent_restrictions", "hide_apps", "trusted_apps", "appearance", "config_backup" -> "config"
                             else -> "restrictions"
                         }
 
@@ -328,74 +303,60 @@ class MainActivity : ComponentActivity() {
                     }
                 ) { innerPadding ->
 
-                    if (!(SecurityManager.isRecoveryCodeSet(this@MainActivity)))
-                        SetupRecovery(innerPadding)
-                    else {
-                        if (!authenticated.value)
-                            Box(
-                                modifier = Modifier
-                                    .padding(innerPadding)
-                                    .consumeWindowInsets(innerPadding)
-                            ) {
-                                LockScreen(onAuthenticated = { authenticated.value = true })
-                            }
-                        else
-                            Box(modifier = Modifier.padding(innerPadding)) {
-                                // Each open screen keeps its state (e.g. scroll position) while another is on
-                                // top, so going back returns to where it was; a closed screen starts fresh.
-                                val openScreens = navViewModel.openScreens()
-                                LaunchedEffect(openScreens) {
-                                    NavigationViewModel.closedScreens(seenScreens, openScreens).forEach {
-                                        screenStates.removeState(it)
-                                        seenScreens -= it
-                                    }
-                                    seenScreens += openScreens
+                    if (!authenticated.value) {
+                        Box(
+                            modifier = Modifier
+                                .padding(innerPadding)
+                                .consumeWindowInsets(innerPadding)
+                        ) {
+                            LockScreen(onAuthenticated = { authenticated.value = true })
+                        }
+                    } else {
+                        Box(modifier = Modifier.padding(innerPadding)) {
+                            // Each open screen keeps its state (e.g. scroll position) while another is on
+                            // top, so going back returns to where it was; a closed screen starts fresh.
+                            val openScreens = navViewModel.openScreens()
+                            LaunchedEffect(openScreens) {
+                                NavigationViewModel.closedScreens(seenScreens, openScreens).forEach {
+                                    screenStates.removeState(it)
+                                    seenScreens -= it
                                 }
-                                screenStates.SaveableStateProvider(currentScreen) {
-                                    when (currentScreen) {
-                                        "restrictions" -> RestrictionsTab()
-                                        "apps" -> AppsTab()
-                                        "config" -> ConfigTab()
-                                        "setup_device_owner" -> SetupDeviceOwnerPrivileges()
-                                        "device_owner_texts" -> DeviceOwnerTextsScreen()
-                                        "activity_blocker" -> ActivityBlockerScreen()
-                                        "browser_restrictions" -> BrowserRestrictionsScreen()
-                                        "blocked_words" -> BlockedWordsScreen()
-                                        "visual_blocking" -> VisualBlockingScreen()
-                                        "block_history" -> BlockHistoryScreen()
-                                        "impulse_lock" -> ImpulseLockScreen()
-                                        "focus_mode" -> FocusModeScreen()
-                                        "usage_warning" -> UsageWarningScreen()
-                                        "color_filters" -> ColorFilterScreen()
-                                        "suspension_logs" -> SuspensionLogsScreen()
-                                        "stats_dashboard" -> StatsDashboardScreen()
-                                        "permanent_restrictions" -> PermanentRestrictionsScreen()
-                                        "hide_apps" -> HideAppsScreen()
-                                        "trusted_apps" -> TrustedAppsScreen()
-                                        "appearance" -> AppearanceScreen()
-                                        "config_backup" -> ConfigBackupScreen()
-                                        "app_restrictions" -> {
-                                            navViewModel.selectedAppForRestrictions?.let { app ->
-                                                AppRestrictionsScreen(
-                                                    app = app,
-                                                    viewModel = viewModel,
-                                                    onBack = { navViewModel.goBack() }
-                                                )
-                                            } ?: run {
-                                                LaunchedEffect(Unit) { navViewModel.goBack() }
-                                            }
+                                seenScreens += openScreens
+                            }
+                            screenStates.SaveableStateProvider(currentScreen) {
+                                when (currentScreen) {
+                                    "restrictions" -> RestrictionsTab()
+                                    "apps" -> AppsTab()
+                                    "config" -> ConfigTab()
+                                    "setup_device_owner" -> SetupDeviceOwnerPrivileges()
+                                    "device_owner_texts" -> DeviceOwnerTextsScreen()
+                                    "activity_blocker" -> ActivityBlockerScreen()
+                                    "browser_restrictions" -> BrowserRestrictionsScreen()
+                                    "impulse_lock" -> ImpulseLockScreen()
+                                    "focus_mode" -> FocusModeScreen()
+                                    "usage_warning" -> UsageWarningScreen()
+                                    "color_filters" -> ColorFilterScreen()
+                                    "suspension_logs" -> SuspensionLogsScreen()
+                                    "stats_dashboard" -> StatsDashboardScreen()
+                                    "permanent_restrictions" -> PermanentRestrictionsScreen()
+                                    "hide_apps" -> HideAppsScreen()
+                                    "trusted_apps" -> TrustedAppsScreen()
+                                    "appearance" -> AppearanceScreen()
+                                    "config_backup" -> ConfigBackupScreen()
+                                    "app_restrictions" -> {
+                                        navViewModel.selectedAppForRestrictions?.let { app ->
+                                            AppRestrictionsScreen(
+                                                app = app,
+                                                viewModel = viewModel,
+                                                onBack = { navViewModel.goBack() }
+                                            )
+                                        } ?: run {
+                                            LaunchedEffect(Unit) { navViewModel.goBack() }
                                         }
                                     }
                                 }
                             }
-                    }
-
-                    pendingAutoUpdateRelease?.let { release ->
-                        GitHubUpdateDialog(
-                            onDismiss = { pendingAutoUpdateRelease = null },
-                            preloadedRelease = release,
-                            isAutoPrompt = true
-                        )
+                        }
                     }
                 }
                 }
@@ -403,18 +364,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putBoolean(KEY_DISGUISE_UNLOCKED, disguiseUnlocked.value)
-    }
-
     override fun onDestroy() {
         super.onDestroy()
         SecurityManager.endSession()
-    }
-
-    companion object {
-        private const val KEY_DISGUISE_UNLOCKED = "disguise_unlocked"
     }
 }
 
@@ -428,9 +380,6 @@ private fun resolveScreenTitle(currentScreen: String, navViewModel: NavigationVi
         "device_owner_texts" -> stringResource(R.string.device_owner_texts)
         "activity_blocker" -> stringResource(R.string.blocked_activities)
         "browser_restrictions" -> stringResource(R.string.browser_restrictions)
-        "blocked_words" -> stringResource(R.string.blocked_words_feat)
-        "visual_blocking" -> stringResource(R.string.visual_blocking)
-        "block_history" -> stringResource(R.string.visual_blocking_recent_triggers)
         "impulse_lock" -> stringResource(R.string.impulse_lock)
         "focus_mode" -> stringResource(R.string.focus_mode)
         "usage_warning" -> stringResource(R.string.usage_warning_settings)

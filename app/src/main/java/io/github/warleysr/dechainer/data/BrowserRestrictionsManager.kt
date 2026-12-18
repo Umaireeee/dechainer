@@ -9,7 +9,6 @@ import android.content.pm.ResolveInfo
 import android.os.Bundle
 import org.json.JSONArray
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.core.net.toUri
 
 class BrowserRestrictionsManager(
@@ -106,50 +105,6 @@ class BrowserRestrictionsManager(
         return getPossibleBrowsers().any { it.activityInfo?.packageName == packageName }
     }
 
-    fun getPossibleTorrentApps(): Set<String> {
-        val pm = context.packageManager
-
-        // 1. Magnet links: magnet scheme is uniquely used by torrent clients
-        val magnetIntent = Intent(Intent.ACTION_VIEW, "magnet:?xt=urn:btih:1234567890ABCDEF".toUri())
-        val magnetHandlers = pm.queryIntentActivities(
-            magnetIntent,
-            PackageManager.MATCH_ALL or PackageManager.GET_RESOLVED_FILTER
-        ).mapNotNull { it.activityInfo?.packageName }
-
-        // 2. Torrent files: must specifically handle "application/x-bittorrent" or ".torrent" extension
-        // Excludes generic file handlers that merely declare wildcards (*/* or application/*)
-        val torrentIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(Uri.parse("content://dummy/file.torrent"), "application/x-bittorrent")
-        }
-        val torrentHandlers = pm.queryIntentActivities(
-            torrentIntent,
-            PackageManager.MATCH_ALL or PackageManager.GET_RESOLVED_FILTER
-        ).filter { resolveInfo ->
-            val filter = resolveInfo.filter ?: return@filter false
-
-            // Explicit MIME type application/x-bittorrent (not */* or application/*)
-            val hasExplicitMime = filter.typesIterator()?.asSequence()?.any { type ->
-                type.equals("application/x-bittorrent", ignoreCase = true)
-            } == true
-
-            // Explicit .torrent file extension in data path
-            val hasTorrentPath = (0 until filter.countDataPaths()).any { i ->
-                val path = filter.getDataPath(i)
-                path.path.endsWith(".torrent", ignoreCase = true)
-            }
-
-            val hasMagnetScheme = filter.hasDataScheme("magnet")
-
-            hasExplicitMime || hasTorrentPath || hasMagnetScheme
-        }.mapNotNull { it.activityInfo?.packageName }
-
-        return (magnetHandlers + torrentHandlers).toSet()
-    }
-
-    fun isTorrentApp(packageName: String): Boolean {
-        return getPossibleTorrentApps().any { it == packageName }
-    }
-
     fun supportsRestrictions(packageName: String): Boolean {
         if (nonCompliantPackageChecker(packageName)) return false
         return try {
@@ -215,7 +170,6 @@ class BrowserRestrictionsManager(
     fun applyRestrictions(installed: Boolean = false) {
         val prefs = context.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE)
         val json = prefs.getString("blocked_lists_json", null)
-        val disableIncognito = installed && VisualBlockingSettings.isEnabled(context)
 
         val baseRestrictions = Bundle().apply {
             if (json != null) {
@@ -240,14 +194,7 @@ class BrowserRestrictionsManager(
 
         getPossibleBrowsers().forEach { info ->
             val packageName = info.activityInfo.packageName
-            val browserRestrictions = Bundle(baseRestrictions)
-            if (disableIncognito) {
-                val incognitoEntry = getIncognitoRestrictionEntry(packageName)
-                if (incognitoEntry != null) {
-                    putIncognitoDisabled(browserRestrictions, incognitoEntry)
-                }
-            }
-            AppRepository.setApplicationRestrictions(packageName, browserRestrictions, merge = true)
+            AppRepository.setApplicationRestrictions(packageName, Bundle(baseRestrictions), merge = true)
         }
     }
 }

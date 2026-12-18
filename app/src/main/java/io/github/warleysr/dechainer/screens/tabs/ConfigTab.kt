@@ -22,26 +22,18 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.ImportExport
-import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockClock
-import androidx.compose.material.icons.outlined.NoAdultContent
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material.icons.outlined.Web
 import androidx.core.content.FileProvider
 import androidx.compose.material3.*
@@ -63,23 +55,18 @@ import io.github.warleysr.dechainer.ui.theme.SettingsSectionHeader
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.warleysr.dechainer.BuildConfig
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.BatteryOptimization
-import io.github.warleysr.dechainer.data.CalendarDisguiseManager
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
-import io.github.warleysr.dechainer.screens.common.GitHubUpdateDialog
 import io.github.warleysr.dechainer.screens.common.PermanentBadge
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
-import io.github.warleysr.dechainer.screens.common.RecoveryGenerateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.security.SecurityManager
-import io.github.warleysr.dechainer.utils.LocaleUtils
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -102,16 +89,11 @@ fun ConfigTab(
     var showDnsDialog by remember { mutableStateOf(false) }
     var dnsErrorRes by remember { mutableStateOf<Int?>(null) }
     var isApplyingDns by remember { mutableStateOf(false) }
-    var showLanguageDialog by remember { mutableStateOf(false) }
-    var showKeyboardDialog by remember { mutableStateOf(false) }
-    var showRecoveryDialog by remember { mutableStateOf(false) }
     val recoveryGate = rememberRecoveryGate()
     var showStartForcedRemovalDialog by remember { mutableStateOf(false) }
     var showCancelForcedRemovalDialog by remember { mutableStateOf(false) }
     var showFinishForcedRemovalDialog by remember { mutableStateOf(false) }
     var confirmForcedRemoval by remember { mutableStateOf(false) }
-    var showGitHubUpdateDialog by remember { mutableStateOf(false) }
-    var showEnableCalendarDisguiseDialog by remember { mutableStateOf(false) }
     var showCrashLogsDialog by remember { mutableStateOf(false) }
     var isExportingCrashLogs by remember { mutableStateOf(false) }
 
@@ -126,9 +108,6 @@ fun ConfigTab(
     val crashLogsClearedMsg = stringResource(R.string.crash_logs_cleared)
     val crashLogsShareChooserTitle = stringResource(R.string.crash_logs_share_chooser)
 
-    var shuffleKeyboard by remember { mutableStateOf(SecurityManager.isShuffleKeyboardEnabled(context)) }
-    var blockTorrents by remember { mutableStateOf(SecurityManager.isBlockTorrentsEnabled(context)) }
-    var calendarDisguise by remember { mutableStateOf(CalendarDisguiseManager.isEnabled(context)) }
     var batteryExempt by remember { mutableStateOf(BatteryOptimization.isExempt(context)) }
     var crashLogCount by remember { mutableIntStateOf(CrashLogRepository.getCrashLogCount(context)) }
     var latestCrashTimestamp by remember { mutableStateOf(CrashLogRepository.getLatestCrashTimestamp(context)) }
@@ -391,58 +370,6 @@ fun ConfigTab(
                 )
             }
         }
-        val visualTitle = stringResource(R.string.visual_blocking)
-        val visualDesc = stringResource(R.string.visual_blocking_desc)
-        if (matches(visualTitle, visualDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.ImageSearch,
-                    headline = {
-                        ConfigHeadline(
-                            visualTitle,
-                            PermanentRestrictionsManager.KEY_VISUAL_BLOCKING in permanentKeys
-                        )
-                    },
-                    supportingText = visualDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        if (!advancedBlocking) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(advancedBlockingRequiredMsg)
-                            }
-                            return@SettingsGroupItem
-                        }
-                        navViewModel.navigateTo("visual_blocking")
-                    }
-                )
-            }
-        }
-        val wordsTitle = stringResource(R.string.blocked_words_feat)
-        val wordsDesc = stringResource(R.string.blocked_words_feat_description)
-        if (matches(wordsTitle, wordsDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.NoAdultContent,
-                    headline = {
-                        ConfigHeadline(
-                            wordsTitle,
-                            PermanentRestrictionsManager.KEY_BLOCKED_WORDS in permanentKeys
-                        )
-                    },
-                    supportingText = wordsDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        if (!advancedBlocking) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(advancedBlockingRequiredMsg)
-                            }
-                            return@SettingsGroupItem
-                        }
-                        navViewModel.navigateTo("blocked_words")
-                    }
-                )
-            }
-        }
         val actTitle = stringResource(R.string.blocked_activities)
         val actDesc = stringResource(R.string.blocked_activities_desc)
         if (matches(actTitle, actDesc)) {
@@ -465,36 +392,6 @@ fun ConfigTab(
                             return@SettingsGroupItem
                         }
                         navViewModel.navigateTo("activity_blocker")
-                    }
-                )
-            }
-        }
-        val torrentTitle = stringResource(R.string.block_torrents)
-        val torrentDesc = stringResource(R.string.block_torrents_desc)
-        if (matches(torrentTitle, torrentDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.FileDownload,
-                    headline = {
-                        ConfigHeadline(
-                            torrentTitle,
-                            PermanentRestrictionsManager.KEY_BLOCK_TORRENTS in permanentKeys
-                        )
-                    },
-                    supportingText = torrentDesc,
-                    trailingContent = {
-                        Switch(blockTorrents, onCheckedChange = { checked ->
-                            if (checked && !advancedBlocking) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(advancedBlockingRequiredMsg)
-                                }
-                                return@Switch
-                            }
-                            recoveryGate.changeForFeature(PermanentRestrictionsManager.KEY_BLOCK_TORRENTS, loosening = !checked) {
-                                blockTorrents = checked
-                                SecurityManager.setBlockTorrentsEnabled(context, checked)
-                            }
-                        })
                     }
                 )
             }
@@ -627,30 +524,6 @@ fun ConfigTab(
                 )
             }
         }
-        val calTitle = stringResource(R.string.calendar_disguise)
-        val calDesc = stringResource(R.string.calendar_disguise_desc)
-        if (matches(calTitle, calDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.CalendarMonth,
-                    headline = { SettingsItemTitle(calTitle) },
-                    supportingText = calDesc,
-                    trailingContent = {
-                        Switch(
-                            checked = calendarDisguise,
-                            onCheckedChange = { checked ->
-                                if (checked) {
-                                    showEnableCalendarDisguiseDialog = true
-                                } else {
-                                    calendarDisguise = false
-                                    CalendarDisguiseManager.setEnabled(context, false)
-                                }
-                            }
-                        )
-                    }
-                )
-            }
-        }
         val textsTitle = stringResource(R.string.device_owner_texts)
         val textsDesc = stringResource(R.string.device_owner_texts_desc)
         if (matches(textsTitle, textsDesc)) {
@@ -688,35 +561,6 @@ fun ConfigTab(
                 )
             }
         }
-        val langTitle = stringResource(R.string.language_settings)
-        val langDesc = stringResource(R.string.language_description)
-        if (matches(langTitle, langDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Language,
-                    headline = { SettingsItemTitle(langTitle) },
-                    supportingText = langDesc,
-                    trailingContent = chevron,
-                    onClick = { showLanguageDialog = true }
-                )
-            }
-        }
-        val kbTitle = stringResource(R.string.keyboard_type)
-        val kbLabel = if (shuffleKeyboard)
-            stringResource(R.string.keyboard_shuffle)
-        else
-            stringResource(R.string.keyboard_normal)
-        if (matches(kbTitle, kbLabel)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Keyboard,
-                    headline = { SettingsItemTitle(kbTitle) },
-                    supportingText = kbLabel,
-                    trailingContent = chevron,
-                    onClick = { showKeyboardDialog = true }
-                )
-            }
-        }
         if (!batteryExempt) {
             val battTitle = stringResource(R.string.battery_optimization)
             val battDesc = stringResource(R.string.battery_optimization_desc)
@@ -735,21 +579,6 @@ fun ConfigTab(
     }
 
     val securityDiagnosticsItems = buildList<@Composable () -> Unit> {
-        val recTitle = stringResource(R.string.change_recovery_code)
-        val recDesc = stringResource(R.string.change_recovery_code_desc)
-        if (matches(recTitle, recDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.VpnKey,
-                    headline = { SettingsItemTitle(recTitle) },
-                    supportingText = recDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        recoveryGate.run { showRecoveryDialog = true }
-                    }
-                )
-            }
-        }
         val backupTitle = stringResource(R.string.config_backup_title)
         val backupDesc = stringResource(R.string.config_backup_desc)
         if (matches(backupTitle, backupDesc)) {
@@ -864,19 +693,6 @@ fun ConfigTab(
                             showCrashLogsDialog = true
                         }
                     }
-                )
-            }
-        }
-        val updateTitle = stringResource(R.string.app_update_check)
-        val updateDesc = stringResource(R.string.app_update_current_version, BuildConfig.VERSION_NAME)
-        if (matches(updateTitle, updateDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.SystemUpdate,
-                    headline = { SettingsItemTitle(updateTitle) },
-                    supportingText = updateDesc,
-                    trailingContent = chevron,
-                    onClick = { showGitHubUpdateDialog = true }
                 )
             }
         }
@@ -1090,46 +906,6 @@ fun ConfigTab(
         )
     }
 
-    if (showLanguageDialog) {
-        LanguageSelectionDialog(
-            onDismiss = { showLanguageDialog = false },
-            onApply = { languageCode ->
-                LocaleUtils.setLocale(context, languageCode)
-                showLanguageDialog = false
-            }
-        )
-    }
-
-    if (showKeyboardDialog) {
-        KeyboardTypeDialog(
-            currentShuffle = shuffleKeyboard,
-            onDismiss = { showKeyboardDialog = false },
-            onApply = { isShuffle ->
-                val loosening = shuffleKeyboard && !isShuffle
-                recoveryGate.change(loosening) {
-                    shuffleKeyboard = isShuffle
-                    SecurityManager.setShuffleKeyboardEnabled(context, isShuffle)
-                    showKeyboardDialog = false
-                }
-                if (!loosening) showKeyboardDialog = false
-            }
-        )
-    }
-
-    if (showRecoveryDialog) {
-        RecoveryGenerateDialog(
-            onDismiss = { showRecoveryDialog = false },
-            onConfirm = { code ->
-                SecurityManager.saveRecoveryCode(context, code)
-                showRecoveryDialog = false
-            }
-        )
-    }
-
-    if (showGitHubUpdateDialog) {
-        GitHubUpdateDialog(onDismiss = { showGitHubUpdateDialog = false })
-    }
-
     if (showCrashLogsDialog) {
         CrashLogsDialog(
             crashCount = crashLogCount,
@@ -1182,30 +958,6 @@ fun ConfigTab(
                     refreshCrashLogState()
                     showCrashLogsDialog = false
                     snackbarHostState.showSnackbar(crashLogsClearedMsg)
-                }
-            }
-        )
-    }
-
-    if (showEnableCalendarDisguiseDialog) {
-        AlertDialog(
-            onDismissRequest = { showEnableCalendarDisguiseDialog = false },
-            title = { Text(stringResource(R.string.calendar_disguise_enable_title)) },
-            text = { Text(stringResource(R.string.calendar_disguise_enable_text)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        calendarDisguise = true
-                        CalendarDisguiseManager.setEnabled(context, true)
-                        showEnableCalendarDisguiseDialog = false
-                    }
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEnableCalendarDisguiseDialog = false }) {
-                    Text(stringResource(R.string.cancel))
                 }
             }
         )
@@ -1330,121 +1082,6 @@ fun DnsSelectionDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isLoading) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-@Composable
-fun LanguageSelectionDialog(
-    onDismiss: () -> Unit,
-    onApply: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val currentLocale = LocaleUtils.getLocale(context)
-    val options = listOf(
-        "en" to "English",
-        "pt" to "Português",
-        "es" to "Español",
-        "fr" to "Français",
-        "de" to "Deutsch",
-        "ar" to "العربية"
-    )
-    
-    var selectedOption by remember { 
-        mutableStateOf(options.firstOrNull { currentLocale.startsWith(it.first) }?.first ?: "en")
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.language_settings)) },
-        text = {
-            Column {
-                options.forEach { (code, name) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedOption = code }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = selectedOption == code, onClick = { selectedOption = code })
-                        Text(name, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onApply(selectedOption) }
-            ) {
-                Text(stringResource(R.string.apply))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-@Composable
-fun KeyboardTypeDialog(
-    currentShuffle: Boolean,
-    onDismiss: () -> Unit,
-    onApply: (Boolean) -> Unit
-) {
-    var selectedShuffle by remember { mutableStateOf(currentShuffle) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.keyboard_type)) },
-        text = {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selectedShuffle = false }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = !selectedShuffle, onClick = { selectedShuffle = false })
-                    Column(Modifier.padding(start = 8.dp)) {
-                        Text(stringResource(R.string.keyboard_normal), fontWeight = FontWeight.Bold)
-                        Text(
-                            stringResource(R.string.keyboard_normal_desc),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selectedShuffle = true }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = selectedShuffle, onClick = { selectedShuffle = true })
-                    Column(Modifier.padding(start = 8.dp)) {
-                        Text(stringResource(R.string.keyboard_shuffle), fontWeight = FontWeight.Bold)
-                        Text(
-                            stringResource(R.string.keyboard_shuffle_desc),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                onApply(selectedShuffle) }) {
-                Text(stringResource(R.string.apply))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.cancel))
             }
         }

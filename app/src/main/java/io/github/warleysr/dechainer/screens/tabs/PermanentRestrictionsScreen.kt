@@ -32,11 +32,9 @@ import io.github.warleysr.dechainer.data.ColorFilterSettings
 import io.github.warleysr.dechainer.data.DeviceAdmin
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
-import io.github.warleysr.dechainer.data.VisualBlockingSettings
 import io.github.warleysr.dechainer.screens.common.PermanentBadge
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
-import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -588,17 +586,6 @@ private fun activateFeatureIfDisabled(
                 (DechainerAccessibilityService.hasSecureSettingsPermission(context) || Shizuku.pingBinder())
             ) {
                 deviceOwnerViewModel.changeAccessibilityPermission(true)
-            }
-        }
-        PermanentRestrictionsManager.KEY_VISUAL_BLOCKING -> {
-            val prefs = context.getSharedPreferences(VisualBlockingSettings.PREFS_NAME, Context.MODE_PRIVATE)
-            if (!prefs.getBoolean(VisualBlockingSettings.KEY_ENABLED, false)) {
-                prefs.edit { putBoolean(VisualBlockingSettings.KEY_ENABLED, true) }
-            }
-        }
-        PermanentRestrictionsManager.KEY_BLOCK_TORRENTS -> {
-            if (!SecurityManager.isBlockTorrentsEnabled(context)) {
-                SecurityManager.setBlockTorrentsEnabled(context, true)
             }
         }
         PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS -> {

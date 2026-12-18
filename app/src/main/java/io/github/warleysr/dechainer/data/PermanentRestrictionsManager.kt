@@ -20,10 +20,7 @@ object PermanentRestrictionsManager {
 
     const val KEY_REMOVE_DEVICE_OWNER = "remove_device_owner"
     const val KEY_ACTIVITY_BLOCKER = "activity_blocker"
-    const val KEY_VISUAL_BLOCKING = "visual_blocking"
-    const val KEY_BLOCKED_WORDS = "blocked_words"
     const val KEY_BLOCKED_ACTIVITIES = "blocked_activities"
-    const val KEY_BLOCK_TORRENTS = "block_torrents"
     const val KEY_BROWSER_RESTRICTIONS = "browser_restrictions"
     const val KEY_DNS_SETTINGS = "dns_settings"
     const val KEY_IMPULSE_LOCK = "impulse_lock"
@@ -66,21 +63,6 @@ object PermanentRestrictionsManager {
             key = KEY_BLOCKED_ACTIVITIES,
             titleRes = R.string.blocked_activities,
             descRes = R.string.blocked_activities_desc
-        ),
-        FeatureOption(
-            key = KEY_VISUAL_BLOCKING,
-            titleRes = R.string.visual_blocking,
-            descRes = R.string.visual_blocking_desc
-        ),
-        FeatureOption(
-            key = KEY_BLOCKED_WORDS,
-            titleRes = R.string.blocked_words_feat,
-            descRes = R.string.blocked_words_feat_description
-        ),
-        FeatureOption(
-            key = KEY_BLOCK_TORRENTS,
-            titleRes = R.string.block_torrents,
-            descRes = R.string.block_torrents_desc
         ),
         FeatureOption(
             key = KEY_IMPULSE_LOCK,
@@ -277,17 +259,6 @@ object PermanentRestrictionsManager {
             isDeviceOwner = isDo,
             onActivateFeature = { key ->
                 when (key) {
-                    KEY_VISUAL_BLOCKING -> {
-                        val p = context.getSharedPreferences(VisualBlockingSettings.PREFS_NAME, Context.MODE_PRIVATE)
-                        if (!p.getBoolean(VisualBlockingSettings.KEY_ENABLED, false)) {
-                            p.edit { putBoolean(VisualBlockingSettings.KEY_ENABLED, true) }
-                        }
-                    }
-                    KEY_BLOCK_TORRENTS -> {
-                        if (!io.github.warleysr.dechainer.security.SecurityManager.isBlockTorrentsEnabled(context)) {
-                            io.github.warleysr.dechainer.security.SecurityManager.setBlockTorrentsEnabled(context, true)
-                        }
-                    }
                     KEY_COLOR_FILTER_SETTINGS -> {
                         val p = context.getSharedPreferences(ColorFilterSettings.PREFS_NAME, Context.MODE_PRIVATE)
                         if (!ColorFilterSettings.isEnabled(p)) {

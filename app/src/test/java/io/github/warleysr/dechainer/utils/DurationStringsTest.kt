@@ -27,13 +27,4 @@ class DurationStringsTest {
         assertEquals("1h05", c.getString(R.string.time_hours_minutes_compact, 1, 5))
         assertEquals("45m", c.getString(R.string.time_minutes_short, 45))
     }
-
-    @Test
-    fun `Arabic uses its own units with Western digits`() {
-        val c = inLocale(LocaleUtils.appLocaleTag("ar"))
-        assertEquals("1 س 30 د", c.getString(R.string.time_hours_minutes, 1, 30))
-        assertEquals("1 س 30 د", c.getString(R.string.time_hours_minutes_short, 1, 30))
-        assertEquals("1:05", c.getString(R.string.time_hours_minutes_compact, 1, 5))
-        assertEquals("45 د", c.getString(R.string.time_minutes_short, 45))
-    }
 }

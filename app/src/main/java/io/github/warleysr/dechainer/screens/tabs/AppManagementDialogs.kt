@@ -104,10 +104,9 @@ fun AppManagementDialogs(
         TimeLimitDialog(
             app = app,
             onDismiss = { showTimeLimitDialog = null },
-            onConfirm = { limit, reopeningSeconds ->
-                recoveryGate.change(isLooserLimit(app.timeLimit, limit) || reopeningSeconds < app.reopeningSeconds) {
+            onConfirm = { limit ->
+                recoveryGate.change(isLooserLimit(app.timeLimit, limit)) {
                     viewModel.setAppTimeLimit(app.packageName, limit)
-                    viewModel.setAppReopenTime(app.packageName, reopeningSeconds)
                 }
                 showTimeLimitDialog = null
             }
