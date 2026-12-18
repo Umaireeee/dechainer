@@ -23,8 +23,8 @@ android {
         applicationId = "io.github.umaireeee.focusguard"
         minSdk = 30
         targetSdk = 36
-        versionCode = 31
-        versionName = "2.0.0-alpha1"
+        versionCode = 32
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

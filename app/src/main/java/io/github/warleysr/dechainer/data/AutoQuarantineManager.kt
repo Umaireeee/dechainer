@@ -171,7 +171,6 @@ object AutoQuarantineManager {
             is DelayLockManager.QueueResult.Queued -> ToggleResult.Queued(q.entry)
             is DelayLockManager.QueueResult.AlreadyPending -> ToggleResult.AlreadyPending(q.entry)
             is DelayLockManager.QueueResult.AlreadyUnlocked -> {
-                DelayLockManager.consumeUnlock(app, DelayLockManager.KEY_AUTO_QUARANTINE)
                 setEnabled(app, false)
             }
         }
@@ -412,7 +411,6 @@ object AutoQuarantineManager {
             is DelayLockManager.QueueResult.Queued -> ToggleResult.Queued(q.entry)
             is DelayLockManager.QueueResult.AlreadyPending -> ToggleResult.AlreadyPending(q.entry)
             is DelayLockManager.QueueResult.AlreadyUnlocked -> {
-                DelayLockManager.consumeUnlock(app, key)
                 requestEarlyRelease(app, packageName)
             }
         }
@@ -468,7 +466,6 @@ object AutoQuarantineManager {
             is DelayLockManager.QueueResult.Queued -> ToggleResult.Queued(q.entry)
             is DelayLockManager.QueueResult.AlreadyPending -> ToggleResult.AlreadyPending(q.entry)
             is DelayLockManager.QueueResult.AlreadyUnlocked -> {
-                DelayLockManager.consumeUnlock(app, DelayLockManager.KEY_AUTO_QUARANTINE)
                 setSuspendOemStores(app, false)
             }
         }

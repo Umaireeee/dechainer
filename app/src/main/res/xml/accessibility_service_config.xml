@@ -4,7 +4,7 @@
     android:accessibilityFeedbackType="feedbackSpoken"
     android:accessibilityFlags="flagIncludeNotImportantViews|flagRetrieveInteractiveWindows|flagReportViewIds"
     android:notificationTimeout="0"
-    android:settingsActivity="io.github.warleysr.dechainer.MainActivity"
+    android:settingsActivity="io.github.warleysr.dechainer.activities.MainActivity"
     android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_description"
     />

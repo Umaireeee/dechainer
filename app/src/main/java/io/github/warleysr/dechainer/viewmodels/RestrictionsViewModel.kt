@@ -106,20 +106,6 @@ class RestrictionsViewModel : ViewModel() {
         return queued
     }
 
-    fun applyChanges() {
-        val currentlyAppliedRestrictions = dpm.getUserRestrictions(adminName)
-        val allTrackedKeys = (allKeys + draftRestrictions.keys).distinct()
-        allTrackedKeys.forEach { key ->
-            val shouldEnable = draftRestrictions[key] ?: false
-            if (shouldEnable) {
-                dpm.addUserRestriction(adminName, key)
-            } else if (currentlyAppliedRestrictions.containsKey(key)) {
-                dpm.clearUserRestriction(adminName, key)
-            }
-        }
-        loadRestrictions()
-    }
-
     fun isAllDraftsEnabled(keys: List<String>): Boolean = keys.all { draftRestrictions[it] == true }
 
     fun hasPendingChanges(): Boolean {

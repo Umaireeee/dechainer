@@ -98,10 +98,10 @@ fun isLooserRestrictions(current: android.os.Bundle, new: android.os.Bundle): Bo
                 if (oldVal && newVal != true) return true
             }
             is String -> {
-                if (oldVal.isNotEmpty() && (newVal as? String).isNullOrEmpty()) return true
+                if (oldVal.isNotEmpty() && newVal != oldVal) return true
             }
             is Number -> {
-                if (oldVal.toLong() != 0L && (newVal == null || (newVal as? Number)?.toLong() == 0L)) return true
+                if (oldVal.toLong() != 0L && (newVal as? Number)?.toLong() != oldVal.toLong()) return true
             }
             is Array<*> -> {
                 val newSet = (newVal as? Array<*>)?.toSet() ?: emptySet()

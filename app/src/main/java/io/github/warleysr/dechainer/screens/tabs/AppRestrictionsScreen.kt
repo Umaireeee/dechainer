@@ -201,12 +201,20 @@ fun AppRestrictionsScreen(
     var showResetDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val browserManager = remember(context) { BrowserRestrictionsManager(context) }
+    val isBraveManagedPolicy = remember(app.packageName) {
+        app.packageName == BrowserRestrictionsManager.BRAVE_PACKAGE && browserManager.isBravePolicyEnabled()
+    }
     val permanentKey = remember(app.packageName) {
-        if (BrowserRestrictionsManager(context).supportsRestrictions(app.packageName))
+        if (browserManager.supportsRestrictions(app.packageName))
             PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS
         else null
     }
-    val gateKey = permanentKey ?: DelayLockManager.appRestrictionsKey(app.packageName)
+    val gateKey = if (isBraveManagedPolicy) {
+        DelayLockManager.KEY_BRAVE_POLICY
+    } else {
+        permanentKey ?: DelayLockManager.appRestrictionsKey(app.packageName)
+    }
     val recoveryGate = rememberRecoveryGate(gateKey)
 
     val activeCount = states.count { it.isManaged }
@@ -434,7 +442,15 @@ fun AppRestrictionsScreen(
                 }
                 states.filter { it.isManaged }.forEach { it.writeToBundle(bundle) }
 
-                recoveryGate.change(isLooserRestrictions(currentRestrictions, bundle)) {
+                val loosening = isLooserRestrictions(currentRestrictions, bundle)
+                if (loosening &&
+                    permanentKey != null &&
+                    PermanentRestrictionsManager.isPermanent(context, permanentKey)
+                ) {
+                    recoveryGate.showPermanentBlockedDialog()
+                    return@Button
+                }
+                recoveryGate.change(loosening) {
                     viewModel.setApplicationRestrictions(app.packageName, bundle, merge = false)
                     onBack()
                 }

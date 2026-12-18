@@ -18,3 +18,5 @@ app/release/
 brag-output/
 .idea/
 *.apk
+*.jks
+*.keystore

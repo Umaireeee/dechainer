@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -74,7 +75,13 @@ fun ImpulseLockScreen(viewModel: ImpulseLockViewModel = viewModel()) {
                         SecurityManager.ImpulseAction.TIMER_AND_SUSPEND ->
                             stringResource(R.string.impulse_action_suspend_apps_desc)
                     },
-                    onClick = { viewModel.updateAction(action) }
+                    onClick = {
+                        if (action != viewModel.action) {
+                            val loosening = viewModel.action == SecurityManager.ImpulseAction.TIMER_AND_SUSPEND &&
+                                action == SecurityManager.ImpulseAction.TIMER_ONLY
+                            recoveryGate.change(loosening = loosening) { viewModel.updateAction(action) }
+                        }
+                    }
                 )
             }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -86,16 +93,33 @@ fun ImpulseLockScreen(viewModel: ImpulseLockViewModel = viewModel()) {
                 title = stringResource(R.string.impulse_duration_section),
                 description = stringResource(R.string.impulse_duration_desc)
             )
+            var draftDuration by remember(viewModel.durationMinutes) {
+                mutableFloatStateOf(viewModel.durationMinutes.toFloat())
+            }
             Text(
-                formatDuration(viewModel.durationMinutes),
+                formatDuration(draftDuration.toInt()),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
             Slider(
-                value = viewModel.durationMinutes.toFloat(),
+                value = draftDuration,
                 enabled = canEdit,
-                onValueChange = { viewModel.updateDurationMinutes(it.toInt()) },
+                onValueChange = { draftDuration = it },
+                onValueChangeFinished = {
+                    val target = draftDuration.toInt().coerceIn(
+                        SecurityManager.IMPULSE_MIN_DURATION_MINUTES,
+                        SecurityManager.IMPULSE_MAX_DURATION_MINUTES
+                    )
+                    if (target != viewModel.durationMinutes) {
+                        recoveryGate.change(
+                            loosening = target < viewModel.durationMinutes,
+                            onCancel = { draftDuration = viewModel.durationMinutes.toFloat() }
+                        ) {
+                            viewModel.updateDurationMinutes(target)
+                        }
+                    }
+                },
                 valueRange = SecurityManager.IMPULSE_MIN_DURATION_MINUTES.toFloat()..
                     SecurityManager.IMPULSE_MAX_DURATION_MINUTES.toFloat(),
                 // 15-minute increments between the two bounds.
@@ -162,7 +186,10 @@ fun ImpulseLockScreen(viewModel: ImpulseLockViewModel = viewModel()) {
             apps = viewModel.apps,
             isLoading = viewModel.isLoadingApps,
             isSelected = { viewModel.suspendedApps.contains(it) },
-            onToggle = { viewModel.toggleAppSelection(it) },
+            onToggle = {
+                val removing = viewModel.suspendedApps.contains(it)
+                recoveryGate.change(loosening = removing) { viewModel.toggleAppSelection(it) }
+            },
             onDismiss = { showAppSelectionDialog = false }
         )
     }

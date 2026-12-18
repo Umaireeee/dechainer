@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,9 +19,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Accessibility
 import androidx.compose.material.icons.outlined.Adb
 import androidx.compose.material.icons.outlined.Badge
-import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.BatterySaver
-import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.Dns
@@ -31,12 +30,11 @@ import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Pattern
-import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.Web
 import androidx.core.content.FileProvider
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -65,6 +63,9 @@ import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
+import io.github.warleysr.dechainer.notifications.MediaSessionMonitorService
+import io.github.warleysr.dechainer.screens.common.ApkUpdateDialog
+import io.github.warleysr.dechainer.screens.common.ApkUpdateIntroDialog
 import io.github.warleysr.dechainer.screens.common.PermanentBadge
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
@@ -139,18 +140,21 @@ fun ConfigTab(
     }
     var permanentKeys by remember { mutableStateOf(PermanentRestrictionsManager.getPermanentKeys(context)) }
     var pendingImportRemaining by remember { mutableLongStateOf(PermanentRestrictionsManager.getPendingImportRemainingTime(context)) }
-    var delayQueueCount by remember { mutableIntStateOf(DelayLockManager.getAllEntries(context).size) }
     var patternEnabled by remember { mutableStateOf(PatternAuthManager.isPatternSet(context)) }
-    var nuclearEntry by remember { mutableStateOf(DelayLockManager.getNuclearRemovalEntry(context)) }
+    var mediaAccessEnabled by remember { mutableStateOf(MediaSessionMonitorService.isEnabled(context)) }
+    var showingApkIntro by remember { mutableStateOf(false) }
+    var pickedApk by remember { mutableStateOf<Uri?>(null) }
+    val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        pickedApk = uri
+    }
     LifecycleResumeEffect(Unit) {
         batteryExempt = BatteryOptimization.isExempt(context)
         refreshCrashLogState()
         PermanentRestrictionsManager.applyPendingImportWithDefaults(context)
         permanentKeys = PermanentRestrictionsManager.getPermanentKeys(context)
         pendingImportRemaining = PermanentRestrictionsManager.getPendingImportRemainingTime(context)
-        delayQueueCount = DelayLockManager.getAllEntries(context).size
         patternEnabled = PatternAuthManager.isPatternSet(context)
-        nuclearEntry = DelayLockManager.getNuclearRemovalEntry(context)
+        mediaAccessEnabled = MediaSessionMonitorService.isEnabled(context)
         onPauseOrDispose { }
     }
 
@@ -164,14 +168,6 @@ fun ConfigTab(
     ) { granted ->
         if (granted) {
             AccessibilityKeepAliveService.start(context)
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            delayQueueCount = DelayLockManager.getAllEntries(context).size
-            nuclearEntry = DelayLockManager.getNuclearRemovalEntry(context)
-            kotlinx.coroutines.delay(60000.milliseconds)
         }
     }
 
@@ -301,35 +297,6 @@ fun ConfigTab(
                 )
             }
         }
-        val delayTitle = stringResource(R.string.delay_queue_title)
-        val delayDesc = stringResource(
-            R.string.delay_queue_config_desc,
-            DelayLockManager.formatDurationDhm(DelayLockManager.getGlobalDelayMs(context))
-        )
-        if (matches(delayTitle, delayDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Schedule,
-                    headline = { SettingsItemTitle(delayTitle) },
-                    supportingText = delayDesc,
-                    trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (delayQueueCount > 0) {
-                                Badge(
-                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                                ) {
-                                    Text(delayQueueCount.toString())
-                                }
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
-                            chevron()
-                        }
-                    },
-                    onClick = { navViewModel.navigateTo("delay_queue") }
-                )
-            }
-        }
         val patternTitle = stringResource(R.string.pattern_lock_title)
         val patternDesc = stringResource(R.string.pattern_lock_config_desc)
         if (matches(patternTitle, patternDesc)) {
@@ -413,50 +380,6 @@ fun ConfigTab(
                 )
             }
         }
-        val browserTitle = stringResource(R.string.browser_restrictions)
-        val browserDesc = stringResource(R.string.browser_restrictions_desc)
-        if (matches(browserTitle, browserDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Web,
-                    headline = {
-                        ConfigHeadline(
-                            browserTitle,
-                            PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS in permanentKeys
-                        )
-                    },
-                    supportingText = browserDesc,
-                    trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("browser_restrictions") }
-                )
-            }
-        }
-        val actTitle = stringResource(R.string.blocked_activities)
-        val actDesc = stringResource(R.string.blocked_activities_desc)
-        if (matches(actTitle, actDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Block,
-                    headline = {
-                        ConfigHeadline(
-                            actTitle,
-                            PermanentRestrictionsManager.KEY_BLOCKED_ACTIVITIES in permanentKeys
-                        )
-                    },
-                    supportingText = actDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        if (!advancedBlocking) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(advancedBlockingRequiredMsg)
-                            }
-                            return@SettingsGroupItem
-                        }
-                        navViewModel.navigateTo("activity_blocker")
-                    }
-                )
-            }
-        }
     }
 
     val wellbeingItems = buildList<@Composable () -> Unit> {
@@ -475,24 +398,6 @@ fun ConfigTab(
                     supportingText = impulseDesc,
                     trailingContent = chevron,
                     onClick = { navViewModel.navigateTo("impulse_lock") }
-                )
-            }
-        }
-        val focusTitle = stringResource(R.string.focus_mode)
-        val focusDesc = stringResource(R.string.focus_mode_desc)
-        if (matches(focusTitle, focusDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Timer,
-                    headline = {
-                        ConfigHeadline(
-                            focusTitle,
-                            PermanentRestrictionsManager.KEY_FOCUS_MODE in permanentKeys
-                        )
-                    },
-                    supportingText = focusDesc,
-                    trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("focus_mode") }
                 )
             }
         }
@@ -527,16 +432,17 @@ fun ConfigTab(
                 )
             }
         }
-        val statsTitle = stringResource(R.string.stats_dashboard)
-        val statsDesc = stringResource(R.string.stats_dashboard_desc)
-        if (matches(statsTitle, statsDesc)) {
+        val bgMediaTitle = stringResource(R.string.background_media_title)
+        val bgMediaStatus = stringResource(if (mediaAccessEnabled) R.string.shield_status_on else R.string.shield_status_off)
+        val bgMediaDesc = stringResource(R.string.background_media_desc, bgMediaStatus)
+        if (matches(bgMediaTitle, bgMediaDesc)) {
             add {
                 SettingsGroupItem(
-                    icon = Icons.Outlined.BarChart,
-                    headline = { SettingsItemTitle(statsTitle) },
-                    supportingText = statsDesc,
+                    icon = Icons.Outlined.PlayArrow,
+                    headline = { SettingsItemTitle(bgMediaTitle) },
+                    supportingText = bgMediaDesc,
                     trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("stats_dashboard") }
+                    onClick = { MediaSessionMonitorService.openSettings(context) }
                 )
             }
         }
@@ -673,37 +579,24 @@ fun ConfigTab(
                 )
             }
         }
-        val forcedTitle = stringResource(R.string.nuclear_removal_title)
-        val forcedDesc = stringResource(
-            R.string.nuclear_removal_desc,
-            DelayLockManager.formatDurationDhm(DelayLockManager.nuclearRemovalDurationMs(context))
-        )
-        if (matches(forcedTitle, forcedDesc)) {
+        val apkTitle = stringResource(R.string.apk_update_button)
+        val apkDesc = stringResource(R.string.apk_update_settings_desc)
+        if (matches(apkTitle, apkDesc)) {
             add {
-                val entry = nuclearEntry
-                val forcedRemovalText = when {
-                    entry == null -> null
-                    entry.status == DelayLockManager.EntryStatus.UNLOCKED -> stringResource(R.string.active)
-                    else -> DelayLockManager.formatDurationDhm(entry.countdownRemainingMs)
-                }
                 SettingsGroupItem(
-                    icon = Icons.Outlined.LockClock,
-                    headline = { SettingsItemTitle(forcedTitle) },
-                    supportingText = forcedDesc,
-                    trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (forcedRemovalText != null) {
-                                Text(
-                                    text = forcedRemovalText,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
+                    icon = Icons.Outlined.SystemUpdate,
+                    headline = { SettingsItemTitle(apkTitle) },
+                    supportingText = apkDesc,
+                    trailingContent = chevron,
+                    onClick = {
+                        if (!viewModel.isDeviceOwner()) {
+                            scope.launch {
+                                snackbarHostState.showSnackbar(ownerPrivilegesFirstMsg)
                             }
-                            chevron()
+                            return@SettingsGroupItem
                         }
-                    },
-                    onClick = { navViewModel.navigateTo("delay_queue") }
+                        showingApkIntro = true
+                    }
                 )
             }
         }
@@ -919,6 +812,20 @@ fun ConfigTab(
                 }
             }
         )
+    }
+
+    if (showingApkIntro) {
+        ApkUpdateIntroDialog(
+            onSelect = {
+                showingApkIntro = false
+                apkPicker.launch(arrayOf("application/vnd.android.package-archive"))
+            },
+            onDismiss = { showingApkIntro = false }
+        )
+    }
+
+    pickedApk?.let { uri ->
+        key(uri) { ApkUpdateDialog(uri = uri, onFinish = { pickedApk = null }) }
     }
 
     RecoveryGateDialog(recoveryGate)

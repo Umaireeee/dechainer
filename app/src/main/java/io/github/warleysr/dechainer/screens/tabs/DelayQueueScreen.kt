@@ -629,6 +629,12 @@ fun DelayQueueScreen(
                 TextButton(
                     enabled = confirmNuclearChecked,
                     onClick = {
+                        if (!DelayLockManager.isNuclearRemovalUnlocked(context)) {
+                            showFinishNuclearDialog = false
+                            confirmNuclearChecked = false
+                            refreshState()
+                            return@TextButton
+                        }
                         PermanentRestrictionsManager.clearAll(context)
                         DelayLockManager.cancelAll(context)
                         deviceOwnerViewModel.removeDeviceOwner()

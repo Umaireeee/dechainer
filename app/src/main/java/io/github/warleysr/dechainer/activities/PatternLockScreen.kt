@@ -294,7 +294,7 @@ fun PatternLockScreen(
                                         stage = PatternStage.DRAW_NEW
                                         flashError(context.getString(R.string.pattern_mismatch))
                                     } else {
-                                        val saved = if (mode == PatternMode.CHANGE) {
+                                        val saved = if (mode != PatternMode.CREATE) {
                                             PatternAuthManager.changePattern(
                                                 context,
                                                 verifiedCurrentDots,
@@ -359,8 +359,17 @@ fun PatternLockScreen(
                                 onClick = {
                                     when (mode) {
                                         PatternMode.DISABLE -> {
-                                            PatternAuthManager.disablePattern(context, null)
-                                            onSuccess()
+                                            if (PatternAuthManager.disablePattern(context, null) ==
+                                                PatternAuthManager.ChangeResult.Success
+                                            ) {
+                                                onSuccess()
+                                            } else {
+                                                resetEntry = DelayLockManager.getEntry(
+                                                    context,
+                                                    DelayLockManager.KEY_PATTERN_RESET
+                                                )
+                                                flashError(context.getString(R.string.pattern_incorrect))
+                                            }
                                         }
                                         else -> {
                                             verifiedCurrentDots = null

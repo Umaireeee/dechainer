@@ -93,4 +93,28 @@ class PendingChangeTest {
         assertTrue(isLooserRestrictions(current, loosened))
         assertFalse(isLooserRestrictions(current, tightened))
     }
+
+    @Test
+    fun `isLooserRestrictions detects changing non-empty string or non-zero int values`() {
+        val current = Bundle().apply {
+            putString("DnsOverHttpsMode", "secure")
+            putInt("IncognitoModeAvailability", 1)
+        }
+        val changedString = Bundle().apply {
+            putString("DnsOverHttpsMode", "off")
+            putInt("IncognitoModeAvailability", 1)
+        }
+        val changedInt = Bundle().apply {
+            putString("DnsOverHttpsMode", "secure")
+            putInt("IncognitoModeAvailability", 2)
+        }
+        val unchanged = Bundle().apply {
+            putString("DnsOverHttpsMode", "secure")
+            putInt("IncognitoModeAvailability", 1)
+        }
+
+        assertTrue(isLooserRestrictions(current, changedString))
+        assertTrue(isLooserRestrictions(current, changedInt))
+        assertFalse(isLooserRestrictions(current, unchanged))
+    }
 }

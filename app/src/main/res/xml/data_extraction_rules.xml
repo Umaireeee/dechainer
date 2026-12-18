@@ -4,10 +4,18 @@
         <exclude domain="sharedpref" path="delay_lock_prefs.xml" />
         <exclude domain="sharedpref" path="pattern_auth_prefs.xml" />
         <exclude domain="sharedpref" path="security_prefs.xml" />
+        <exclude domain="sharedpref" path="auto_quarantine_prefs.xml" />
+        <exclude domain="sharedpref" path="permanent_restrictions_prefs.xml" />
+        <exclude domain="sharedpref" path="accessibility_boot_protection.xml" />
+        <exclude domain="sharedpref" path="notification_listener_watchdog.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="delay_lock_prefs.xml" />
         <exclude domain="sharedpref" path="pattern_auth_prefs.xml" />
         <exclude domain="sharedpref" path="security_prefs.xml" />
+        <exclude domain="sharedpref" path="auto_quarantine_prefs.xml" />
+        <exclude domain="sharedpref" path="permanent_restrictions_prefs.xml" />
+        <exclude domain="sharedpref" path="accessibility_boot_protection.xml" />
+        <exclude domain="sharedpref" path="notification_listener_watchdog.xml" />
     </device-transfer>
 </data-extraction-rules>

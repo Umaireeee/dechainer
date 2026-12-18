@@ -256,7 +256,7 @@ class BrowserRestrictionsManager(
         return when (val q = DelayLockManager.queueUnlock(app, DelayLockManager.KEY_BRAVE_POLICY, label)) {
             is DelayLockManager.QueueResult.Queued -> PolicyChangeResult.Queued(q.entry)
             is DelayLockManager.QueueResult.AlreadyPending -> PolicyChangeResult.AlreadyPending(q.entry)
-            is DelayLockManager.QueueResult.AlreadyUnlocked -> PolicyChangeResult.Applied
+            is DelayLockManager.QueueResult.AlreadyUnlocked -> PolicyChangeResult.AlreadyPending(q.entry)
         }
     }
 

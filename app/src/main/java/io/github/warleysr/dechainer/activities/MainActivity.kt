@@ -26,13 +26,17 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
@@ -97,7 +101,7 @@ class MainActivity : ComponentActivity() {
                 val seenScreens = rememberSaveable(saver = listSaver({ it.toList() }, { it.toMutableSet() })) {
                     mutableSetOf<String>()
                 }
-                val isRoot = currentScreen in listOf("restrictions", "apps", "config")
+                val isRoot = currentScreen in NavigationViewModel.ROOT_TABS
 
                 BackHandler(enabled = !isRoot) {
                     navViewModel.goBack()
@@ -118,9 +122,15 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(authenticated.value) {
                     if (!authenticated.value) return@LaunchedEffect
                     val openScreen = intent?.getStringExtra(EXTRA_OPEN_SCREEN)
-                    if (openScreen == "delay_queue" || openScreen == "focus_mode") {
+                    if (openScreen != null) {
                         intent?.removeExtra(EXTRA_OPEN_SCREEN)
-                        navViewModel.navigateTo(openScreen)
+                        when (openScreen) {
+                            "delay_queue", "auto_quarantine" -> {
+                                navViewModel.navigateTo("shield")
+                                navViewModel.navigateTo(openScreen)
+                            }
+                            "focus_mode", "focus" -> navViewModel.navigateTo("focus")
+                        }
                     }
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@LaunchedEffect
 
@@ -266,16 +276,20 @@ class MainActivity : ComponentActivity() {
                         if (!authenticated.value) return@Scaffold
 
                         val tabs = listOf(
-                            Pair("restrictions", stringResource(R.string.restrictions)),
+                            Pair("focus", stringResource(R.string.nav_focus)),
+                            Pair("analytics", stringResource(R.string.nav_analytics)),
                             Pair("apps", stringResource(R.string.apps)),
-                            Pair("config", stringResource(R.string.config))
+                            Pair("shield", stringResource(R.string.nav_shield)),
+                            Pair("config", stringResource(R.string.nav_settings))
                         )
 
                         val selectedBaseTab = when (currentScreen) {
-                            "restrictions" -> "restrictions"
-                            "apps", "app_restrictions" -> "apps"
-                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "impulse_lock", "focus_mode", "usage_warning", "color_filters", "suspension_logs", "stats_dashboard", "profile_detail", "permanent_restrictions", "hide_apps", "trusted_apps", "appearance", "config_backup", "delay_queue", "pattern_lock" -> "config"
-                            else -> "restrictions"
+                            "focus", "focus_mode" -> "focus"
+                            "analytics", "stats_dashboard", "profile_detail" -> "analytics"
+                            "apps", "app_restrictions", "activity_blocker" -> "apps"
+                            "shield", "restrictions", "browser_restrictions", "auto_quarantine", "delay_queue" -> "shield"
+                            "config", "setup_device_owner", "device_owner_texts", "impulse_lock", "usage_warning", "color_filters", "suspension_logs", "permanent_restrictions", "hide_apps", "trusted_apps", "appearance", "config_backup", "pattern_lock" -> "config"
+                            else -> "focus"
                         }
 
                         Column {
@@ -292,14 +306,19 @@ class MainActivity : ComponentActivity() {
                                         label = {
                                             Text(
                                                 text = pair.second,
-                                                style = MaterialTheme.typography.labelMedium
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         },
                                         icon = {
                                             Icon(
                                                 when (pair.first) {
-                                                    "restrictions" -> if (selected) Icons.Filled.Shield else Icons.Outlined.Shield
+                                                    "focus" -> if (selected) Icons.Filled.Timer else Icons.Outlined.Timer
+                                                    "analytics" -> if (selected) Icons.Filled.BarChart else Icons.Outlined.BarChart
                                                     "apps" -> if (selected) Icons.Filled.Apps else Icons.Outlined.Apps
+                                                    "shield" -> if (selected) Icons.Filled.Shield else Icons.Outlined.Shield
                                                     else -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
                                                 },
                                                 contentDescription = null
@@ -334,7 +353,13 @@ class MainActivity : ComponentActivity() {
                             }
                             screenStates.SaveableStateProvider(currentScreen) {
                                 when (currentScreen) {
+                                    "focus", "focus_mode" -> FocusProfilesTab()
+                                    "analytics", "stats_dashboard" -> ProfileAnalyticsTab(
+                                        onOpenProfile = { profileId -> navViewModel.navigateToProfileDetail(profileId) }
+                                    )
+                                    "shield" -> ShieldTab()
                                     "restrictions" -> RestrictionsTab()
+                                    "auto_quarantine" -> AutoQuarantineScreen()
                                     "apps" -> AppsTab()
                                     "config" -> ConfigTab()
                                     "setup_device_owner" -> SetupDeviceOwnerPrivileges()
@@ -342,13 +367,9 @@ class MainActivity : ComponentActivity() {
                                     "activity_blocker" -> ActivityBlockerScreen()
                                     "browser_restrictions" -> BrowserRestrictionsScreen()
                                     "impulse_lock" -> ImpulseLockScreen()
-                                    "focus_mode" -> FocusProfilesTab()
                                     "usage_warning" -> UsageWarningScreen()
                                     "color_filters" -> ColorFilterScreen()
                                     "suspension_logs" -> SuspensionLogsScreen()
-                                    "stats_dashboard" -> ProfileAnalyticsTab(
-                                        onOpenProfile = { profileId -> navViewModel.navigateToProfileDetail(profileId) }
-                                    )
                                     "profile_detail" -> {
                                         navViewModel.selectedProfileId?.let { profileId ->
                                             ProfileDetailScreen(
@@ -396,9 +417,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun resolveScreenTitle(currentScreen: String, navViewModel: NavigationViewModel): String =
     when (currentScreen) {
-        "restrictions" -> stringResource(R.string.restrictions)
+        "focus", "focus_mode" -> stringResource(R.string.nav_focus)
+        "analytics", "stats_dashboard" -> stringResource(R.string.nav_analytics)
+        "shield" -> stringResource(R.string.nav_shield)
+        "restrictions" -> stringResource(R.string.os_armor_title)
+        "auto_quarantine" -> stringResource(R.string.auto_quarantine_title)
         "apps" -> stringResource(R.string.apps)
-        "config" -> stringResource(R.string.config)
+        "config" -> stringResource(R.string.nav_settings)
         "setup_device_owner" -> stringResource(R.string.device_owner_state)
         "device_owner_texts" -> stringResource(R.string.device_owner_texts)
         "activity_blocker" -> stringResource(R.string.blocked_activities)

@@ -918,6 +918,38 @@
 
     <string name="config_backup_setting_focus_profiles">Focus profiles</string>
     <string name="config_backup_setting_focus_logs">Focus session logs</string>
+
+    <!-- Milestone 5: 5-Tab Navigation & Shield Hub -->
+    <string name="nav_focus">Focus</string>
+    <string name="nav_analytics">Analytics</string>
+    <string name="nav_shield">Shield</string>
+    <string name="nav_settings">Settings</string>
+
+    <string name="shield_section_protection">Protection</string>
+    <string name="shield_section_controls">Delay &amp; Recovery</string>
+    <string name="shield_os_armor_desc">Lock down Android system restrictions as Device Owner</string>
+    <string name="shield_auto_quarantine_title">Auto-Quarantine</string>
+    <string name="shield_auto_quarantine_desc">Automatically suspend newly installed apps for the global delay</string>
+    <string name="shield_status_on">On</string>
+    <string name="shield_status_off">Off</string>
+    <string name="shield_active_windows_banner">%1$d unlocked edit window(s) ready</string>
+
+    <string name="auto_quarantine_title">Auto-Quarantine</string>
+    <string name="auto_quarantine_settings_section">Protection Rules</string>
+    <string name="auto_quarantine_enable_title">Quarantine new apps</string>
+    <string name="auto_quarantine_enable_desc">New user-installed apps stay suspended for %1$s. Updates, system apps, and Google Play Store pass through.</string>
+    <string name="auto_quarantine_oem_title">Suspend OEM app stores</string>
+    <string name="auto_quarantine_oem_desc">Keep secondary manufacturer app stores suspended while allowing Google Play Store</string>
+    <string name="auto_quarantine_queue_section">Quarantined Apps</string>
+    <string name="auto_quarantine_scan_now">Scan now</string>
+    <string name="auto_quarantine_empty">No apps are currently quarantined.</string>
+    <string name="auto_quarantine_release_early">Release early</string>
+    <string name="auto_quarantine_apply_release">Release now</string>
+    <string name="auto_quarantine_release_queued">Queued (%1$s)</string>
+
+    <string name="background_media_title">Background media</string>
+    <string name="background_media_desc">Per-app &amp; group toggle in Apps tab · Notification access: %1$s</string>
+    <string name="apk_update_settings_desc">Install an APK update for an already-installed app (self-updates are delay-locked)</string>
 </resources>
 
 

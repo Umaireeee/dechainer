@@ -13,10 +13,12 @@ import io.github.warleysr.dechainer.data.AppRepository
 import io.github.warleysr.dechainer.data.AppTimeWindows
 import io.github.warleysr.dechainer.data.ColorFilterController
 import io.github.warleysr.dechainer.data.ColorFilterSettings
+import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.models.AppItem
 import io.github.warleysr.dechainer.models.ColorFilterMode
 import io.github.warleysr.dechainer.models.ColorFilterScope
 import io.github.warleysr.dechainer.models.TimeWindow
+import io.github.warleysr.dechainer.security.DelayLockManager
 import io.github.warleysr.dechainer.security.SecurityManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -75,7 +77,9 @@ class ColorFilterViewModel : ViewModel() {
         if (enabled && mode in modes) ColorFilterSettings.activeWindows(windows(mode), minuteOfDay) else emptyList()
 
     fun isLocked(mode: ColorFilterMode): Boolean =
-        activeWindows(mode).isNotEmpty() && !SecurityManager.isSessionActive()
+        activeWindows(mode).isNotEmpty() &&
+            !SecurityManager.isSessionActive() &&
+            !DelayLockManager.isUnlocked(context, PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS)
 
     fun lockedWindows(mode: ColorFilterMode): Set<TimeWindow> =
         if (isLocked(mode)) activeWindows(mode).toSet() else emptySet()

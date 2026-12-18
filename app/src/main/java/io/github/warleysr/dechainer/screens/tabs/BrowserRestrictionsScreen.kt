@@ -95,6 +95,10 @@ fun BrowserRestrictionsScreen(
                             Switch(
                                 checked = viewModel.bravePolicyEnabled,
                                 onCheckedChange = { checked ->
+                                    if (!checked && isPermanent) {
+                                        recoveryGate.showPermanentBlockedDialog()
+                                        return@Switch
+                                    }
                                     when (val res = viewModel.toggleBravePolicy(checked)) {
                                         is BrowserRestrictionsManager.PolicyChangeResult.Applied -> braveFeedback = null
                                         is BrowserRestrictionsManager.PolicyChangeResult.Queued,
@@ -133,6 +137,14 @@ fun BrowserRestrictionsScreen(
                             horizontalArrangement = Arrangement.End
                         ) {
                             TextButton(onClick = {
+                                if (isPermanent &&
+                                    viewModel.bravePolicyEnabled &&
+                                    viewModel.dohTemplateUrl.isNotEmpty() &&
+                                    dohInput.trim() != viewModel.dohTemplateUrl
+                                ) {
+                                    recoveryGate.showPermanentBlockedDialog()
+                                    return@TextButton
+                                }
                                 when (val res = viewModel.saveDohTemplate(dohInput)) {
                                     is BrowserRestrictionsManager.PolicyChangeResult.Applied -> braveFeedback = null
                                     is BrowserRestrictionsManager.PolicyChangeResult.InvalidTemplate -> {

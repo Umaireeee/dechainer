@@ -19,6 +19,7 @@ import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
 import io.github.warleysr.dechainer.screens.common.isLooserWindows
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.security.DelayLockManager
+import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.viewmodels.AppsViewModel
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
@@ -201,16 +202,27 @@ fun AppManagementDialogs(
             allApps = viewModel.apps,
             onDismiss = { showEditGroupDialog = null },
             onSave = { name, limit, windows, packageNames, trackBackgroundMedia ->
-                val loosening = isLooserLimit(group.timeLimit, limit) ||
-                    isLooserWindows(group.timeWindows, windows) ||
-                    !packageNames.containsAll(group.packageNames) ||
-                    (group.trackBackgroundMedia && !trackBackgroundMedia)
-                recoveryGate.changeForFeature(DelayLockManager.appGroupKey(group.id), loosening) {
-                    if (name != group.name) viewModel.renameGroup(group.id, name)
-                    viewModel.setGroupTimeLimit(group.id, limit)
-                    viewModel.setGroupTimeWindows(group.id, windows)
-                    viewModel.setGroupPackages(group.id, packageNames)
-                    viewModel.setGroupTrackBackgroundMedia(group.id, trackBackgroundMedia)
+                val addedPackages = packageNames - group.packageNames
+                val lockedSourceGroup = viewModel.groups.firstOrNull { other ->
+                    other.id != group.id &&
+                        addedPackages.any { it in other.packageNames } &&
+                        !SecurityManager.isSessionActive() &&
+                        !DelayLockManager.isUnlocked(context, DelayLockManager.appGroupKey(other.id))
+                }
+                if (lockedSourceGroup != null) {
+                    recoveryGate.runForFeature(DelayLockManager.appGroupKey(lockedSourceGroup.id)) {}
+                } else {
+                    val loosening = isLooserLimit(group.timeLimit, limit) ||
+                        isLooserWindows(group.timeWindows, windows) ||
+                        !packageNames.containsAll(group.packageNames) ||
+                        (group.trackBackgroundMedia && !trackBackgroundMedia)
+                    recoveryGate.changeForFeature(DelayLockManager.appGroupKey(group.id), loosening) {
+                        if (name != group.name) viewModel.renameGroup(group.id, name)
+                        viewModel.setGroupTimeLimit(group.id, limit)
+                        viewModel.setGroupTimeWindows(group.id, windows)
+                        viewModel.setGroupPackages(group.id, packageNames)
+                        viewModel.setGroupTrackBackgroundMedia(group.id, trackBackgroundMedia)
+                    }
                 }
                 showEditGroupDialog = null
             },
