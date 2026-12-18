@@ -75,6 +75,7 @@ object DelayLockManager {
     fun appRestrictionsKey(pkg: String): String = "app_restrictions:$pkg"
     fun sysRestrictionKey(key: String): String = "sys_restriction:$key"
     fun permanentKey(key: String): String = "permanent:$key"
+    fun quarantineKey(pkg: String): String = "quarantine:$pkg"
 
     private const val KEY_GLOBAL_DELAY_MS = "global_delay_ms"
     private const val KEY_LAST_ELAPSED_MS = "last_elapsed_ms"

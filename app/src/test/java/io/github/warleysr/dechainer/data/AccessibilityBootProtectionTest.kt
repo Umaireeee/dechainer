@@ -140,11 +140,29 @@ class AccessibilityBootProtectionTest {
     @Test
     fun `enforceIfUnexpectedlyDisabled does nothing when service is already enabled`() {
         Settings.Secure.putString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, selfService)
+        Settings.Secure.putInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
         AccessibilityBootProtection.recordExpectedEnabled(context, true)
 
         val outcome = AccessibilityBootProtection.enforceIfUnexpectedlyDisabled(context)
 
         assertEquals(Outcome.NO_ACTION, outcome)
+    }
+
+    @Test
+    fun `ACCESSIBILITY_ENABLED turned off while service listed triggers re-enable or penalty`() {
+        shadowOf(context as Application).grantPermissions(Manifest.permission.WRITE_SECURE_SETTINGS)
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, selfService)
+        Settings.Secure.putInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+        AccessibilityBootProtection.recordExpectedEnabled(context, true)
+        AccessibilityBootProtection.updateControlledPackages(context, setOf(controlledApp))
+
+        assertEquals(Outcome.REENABLED, AccessibilityBootProtection.enforceIfUnexpectedlyDisabled(context))
+        assertTrue(DechainerAccessibilityService.isAccessibilityMasterEnabled(context))
+
+        shadowOf(context as Application).denyPermissions(Manifest.permission.WRITE_SECURE_SETTINGS)
+        Settings.Secure.putInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+        assertEquals(Outcome.PENALTY_APPLIED, AccessibilityBootProtection.enforceIfUnexpectedlyDisabled(context))
+        assertTrue(dpm.isPackageSuspended(admin, controlledApp))
     }
 
     @Test

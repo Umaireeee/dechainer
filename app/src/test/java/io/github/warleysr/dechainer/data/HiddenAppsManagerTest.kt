@@ -1,5 +1,6 @@
 package io.github.warleysr.dechainer.data
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
@@ -222,5 +223,43 @@ class HiddenAppsManagerTest {
         // Showing apps again restores the persistent notification
         HiddenAppsManager.setHidingActive(context, false)
         assertTrue(shadowNm.getNotification(HiddenAppsNotifier.NOTIFICATION_ID) != null)
+    }
+
+    @Test
+    fun `hiding and unhiding preserves granted runtime permissions via DevicePolicyManager`() {
+        val permPkg = "com.perm.app"
+        shadowPm.installPackage(PackageInfo().apply {
+            packageName = permPkg
+            applicationInfo = ApplicationInfo().apply { packageName = permPkg }
+            requestedPermissions = arrayOf(
+                Manifest.permission.CAMERA,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.RECORD_AUDIO
+            )
+            requestedPermissionsFlags = intArrayOf(
+                PackageInfo.REQUESTED_PERMISSION_GRANTED,
+                PackageInfo.REQUESTED_PERMISSION_GRANTED,
+                0
+            )
+        })
+
+        HiddenAppsManager.setSelectedPackages(context, setOf(permPkg))
+        HiddenAppsManager.setHidingActive(context, true)
+        assertTrue(dpm.isApplicationHidden(DeviceAdmin.component, permPkg))
+
+        HiddenAppsManager.setHidingActive(context, false)
+        assertFalse(dpm.isApplicationHidden(DeviceAdmin.component, permPkg))
+        assertEquals(
+            DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
+            dpm.getPermissionGrantState(DeviceAdmin.component, permPkg, Manifest.permission.CAMERA)
+        )
+        assertEquals(
+            DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
+            dpm.getPermissionGrantState(DeviceAdmin.component, permPkg, Manifest.permission.ACCESS_FINE_LOCATION)
+        )
+        assertEquals(
+            DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT,
+            dpm.getPermissionGrantState(DeviceAdmin.component, permPkg, Manifest.permission.RECORD_AUDIO)
+        )
     }
 }

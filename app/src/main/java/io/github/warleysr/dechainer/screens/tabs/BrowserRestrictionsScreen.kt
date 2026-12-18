@@ -28,6 +28,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
+import io.github.warleysr.dechainer.security.DelayLockManager
 import io.github.warleysr.dechainer.screens.common.PermanentRestrictionBanner
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
@@ -55,6 +56,8 @@ fun BrowserRestrictionsScreen(
         PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS)
     }
     val recoveryGate = rememberRecoveryGate(PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS)
+    var dohInput by remember(viewModel.dohTemplateUrl) { mutableStateOf(viewModel.dohTemplateUrl) }
+    var braveFeedback by remember { mutableStateOf<String?>(null) }
 
     Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent) { padding ->
         LazyColumn(
@@ -65,6 +68,104 @@ fun BrowserRestrictionsScreen(
             if (isPermanent) {
                 item {
                     PermanentRestrictionBanner()
+                }
+            }
+            item {
+                DechainerCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    stringResource(R.string.brave_doh_hardening_title),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    stringResource(R.string.brave_doh_hardening_desc),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            Switch(
+                                checked = viewModel.bravePolicyEnabled,
+                                onCheckedChange = { checked ->
+                                    when (val res = viewModel.toggleBravePolicy(checked)) {
+                                        is BrowserRestrictionsManager.PolicyChangeResult.Applied -> braveFeedback = null
+                                        is BrowserRestrictionsManager.PolicyChangeResult.Queued,
+                                        is BrowserRestrictionsManager.PolicyChangeResult.AlreadyPending -> {
+                                            val entry = when (res) {
+                                                is BrowserRestrictionsManager.PolicyChangeResult.Queued -> res.entry
+                                                is BrowserRestrictionsManager.PolicyChangeResult.AlreadyPending -> res.entry
+                                                else -> null
+                                            }
+                                            braveFeedback = entry?.let {
+                                                context.getString(
+                                                    R.string.delay_queued_text,
+                                                    it.label,
+                                                    DelayLockManager.formatDurationDhm(it.countdownRemainingMs)
+                                                )
+                                            }
+                                        }
+                                        is BrowserRestrictionsManager.PolicyChangeResult.InvalidTemplate -> {
+                                            braveFeedback = res.reason
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = dohInput,
+                            onValueChange = { dohInput = it },
+                            label = { Text(stringResource(R.string.brave_doh_template_label)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = {
+                                when (val res = viewModel.saveDohTemplate(dohInput)) {
+                                    is BrowserRestrictionsManager.PolicyChangeResult.Applied -> braveFeedback = null
+                                    is BrowserRestrictionsManager.PolicyChangeResult.InvalidTemplate -> {
+                                        braveFeedback = context.getString(R.string.brave_doh_template_invalid)
+                                    }
+                                    is BrowserRestrictionsManager.PolicyChangeResult.Queued -> {
+                                        braveFeedback = context.getString(
+                                            R.string.delay_queued_text,
+                                            res.entry.label,
+                                            DelayLockManager.formatDurationDhm(res.entry.countdownRemainingMs)
+                                        )
+                                    }
+                                    is BrowserRestrictionsManager.PolicyChangeResult.AlreadyPending -> {
+                                        braveFeedback = context.getString(
+                                            R.string.delay_already_pending_text,
+                                            res.entry.label,
+                                            DelayLockManager.formatDurationDhm(res.entry.countdownRemainingMs)
+                                        )
+                                    }
+                                }
+                            }) {
+                                Text(stringResource(R.string.brave_doh_template_save))
+                            }
+                        }
+                        braveFeedback?.let { msg ->
+                            Text(
+                                text = msg,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
                 }
             }
             item {

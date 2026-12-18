@@ -1,7 +1,10 @@
 package io.github.warleysr.dechainer.viewmodels
 
 import android.content.Context
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import io.github.warleysr.dechainer.DechainerApplication
 import androidx.core.content.edit
@@ -22,9 +25,34 @@ class BrowserRestrictionsViewModel : ViewModel() {
     var blockedLists = mutableStateListOf<BlockedList>()
         private set
 
+    var bravePolicyEnabled by mutableStateOf(false)
+        private set
+
+    var dohTemplateUrl by mutableStateOf("")
+        private set
+
     init {
         loadBrowsers()
         loadBlockedLists()
+        refreshBravePolicy()
+    }
+
+    fun refreshBravePolicy() {
+        bravePolicyEnabled = manager.isBravePolicyEnabled()
+        dohTemplateUrl = manager.getDohTemplateUrl()
+    }
+
+    fun toggleBravePolicy(enabled: Boolean): BrowserRestrictionsManager.PolicyChangeResult {
+        val result = manager.setBravePolicyEnabled(enabled)
+        refreshBravePolicy()
+        loadBrowsers()
+        return result
+    }
+
+    fun saveDohTemplate(url: String): BrowserRestrictionsManager.PolicyChangeResult {
+        val result = manager.setDohTemplateUrl(url)
+        refreshBravePolicy()
+        return result
     }
 
     fun loadBrowsers() {

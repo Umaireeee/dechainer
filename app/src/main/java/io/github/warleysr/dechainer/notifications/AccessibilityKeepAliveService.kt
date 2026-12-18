@@ -9,21 +9,54 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.activities.MainActivity
+import io.github.warleysr.dechainer.data.AccessibilityBootProtection
+import io.github.warleysr.dechainer.data.AutoQuarantineManager
+import io.github.warleysr.dechainer.security.NotificationListenerWatchdog
+import io.github.warleysr.dechainer.security.ShortcutScrubber
 import io.github.warleysr.dechainer.utils.LocaleUtils
 import timber.log.Timber
 import java.util.Locale
 
 class AccessibilityKeepAliveService : Service() {
 
+    private val handler = Handler(Looper.getMainLooper())
+    private var shortcutObserver: ContentObserver? = null
+    private var accessibilityObserver: ContentObserver? = null
+    private var notificationListenerObserver: ContentObserver? = null
+
     override fun onCreate() {
         super.onCreate()
         instance = this
+        shortcutObserver = ShortcutScrubber.register(this, handler)
+        notificationListenerObserver = NotificationListenerWatchdog.register(this, handler)
+        val a11yObserver = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                AccessibilityBootProtection.enforceIfUnexpectedlyDisabled(this@AccessibilityKeepAliveService)
+            }
+        }
+        accessibilityObserver = a11yObserver
+        runCatching {
+            contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+                false,
+                a11yObserver
+            )
+            contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.ACCESSIBILITY_ENABLED),
+                false,
+                a11yObserver
+            )
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -48,10 +81,23 @@ class AccessibilityKeepAliveService : Service() {
             return START_NOT_STICKY
         }
 
+        AccessibilityBootProtection.enforceIfUnexpectedlyDisabled(this)
+        NotificationListenerWatchdog.enforceIfUnexpectedlyDisabled(this)
+        ShortcutScrubber.scrubAll(this)
+        AutoQuarantineManager.syncAndScan(this)
+
         return START_STICKY
     }
 
     override fun onDestroy() {
+        shortcutObserver?.let { ShortcutScrubber.unregister(this, it) }
+        shortcutObserver = null
+        notificationListenerObserver?.let { NotificationListenerWatchdog.unregister(this, it) }
+        notificationListenerObserver = null
+        accessibilityObserver?.let { observer ->
+            runCatching { contentResolver.unregisterContentObserver(observer) }
+        }
+        accessibilityObserver = null
         instance = null
         super.onDestroy()
     }

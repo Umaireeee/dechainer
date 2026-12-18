@@ -7,7 +7,12 @@ enum class SuspensionReason(val titleResId: Int) {
     IMPULSE_LOCK(R.string.suspension_reason_impulse),
     FOCUS_MODE(R.string.suspension_reason_focus),
     ACCESSIBILITY_DISABLED(R.string.suspension_reason_accessibility_disabled),
-    MANUAL(R.string.suspension_reason_manual);
+    MANUAL(R.string.suspension_reason_manual),
+    AUTO_QUARANTINE(R.string.suspension_reason_auto_quarantine),
+    OEM_APP_STORE(R.string.suspension_reason_oem_app_store),
+    NOTIFICATION_LISTENER_DISABLED(R.string.suspension_reason_notification_listener_disabled),
+    TIME_LIMIT(R.string.suspension_reason_time_limit),
+    OUTSIDE_TIME_WINDOW(R.string.suspension_reason_outside_time_window);
 
     val isInstallationBlock: Boolean
         get() = this == UNSUPPORTED_BROWSER

@@ -76,7 +76,8 @@ object AccessibilityBootProtection {
 
     /**
      * True when Accessibility should be active (not legitimately disabled and not in an active
-     * [TrustedAppsPause]) yet is missing from `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES`.
+     * [TrustedAppsPause]) yet is missing from `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES`
+     * or `Settings.Secure.ACCESSIBILITY_ENABLED` was turned off.
      */
     fun shouldEnforceProtection(context: Context): Boolean {
         if (!isExpectedEnabled(context)) return false
@@ -84,16 +85,20 @@ object AccessibilityBootProtection {
         if (TrustedAppsPause.isPaused(context) && TrustedAppsPause.remainingMillis(context) > 0L) {
             return false
         }
-        return !DechainerAccessibilityService.isEnabledInSettings(context)
+        return !DechainerAccessibilityService.isEnabledInSettings(context) ||
+            !DechainerAccessibilityService.isAccessibilityMasterEnabled(context)
     }
 
     /**
-     * Attempts to turn the Accessibility Service back on directly using `WRITE_SECURE_SETTINGS`.
+     * Attempts to turn the Accessibility Service back on directly using `WRITE_SECURE_SETTINGS`,
+     * verifying both `ENABLED_ACCESSIBILITY_SERVICES` and `ACCESSIBILITY_ENABLED == 1`.
      * Returns false when the permission is missing or writing fails.
      */
     fun tryAutoReenable(context: Context): Boolean {
         if (!DechainerAccessibilityService.hasSecureSettingsPermission(context)) return false
-        return DechainerAccessibilityService.setEnabledInSettings(context, true)
+        if (!DechainerAccessibilityService.setEnabledInSettings(context, true)) return false
+        return DechainerAccessibilityService.isEnabledInSettings(context) &&
+            DechainerAccessibilityService.isAccessibilityMasterEnabled(context)
     }
 
     /**

@@ -135,6 +135,13 @@ object AppRepository {
             return
         }
 
+        if (hidden) {
+            val wasHidden = runCatching { dpm.isApplicationHidden(adminName, packageName) }.getOrDefault(false)
+            if (!wasHidden) {
+                HiddenAppsManager.snapshotGrantedPermissions(context, packageName)
+            }
+        }
+
         var success = dpm.setApplicationHidden(adminName, packageName, hidden)
         if (!success && hidden) {
             // In Android 14+, DevicePolicyEngine may retain an old 'true' entry if the app
@@ -156,6 +163,8 @@ object AppRepository {
 
         if (hidden) {
             HiddenAppsManager.releaseClaimOnly(context, packageName)
+        } else {
+            HiddenAppsManager.restoreGrantedPermissions(context, packageName)
         }
         updateCachedApp(packageName) { it.copy(isHidden = hidden, isQuickHidden = false) }
 
@@ -179,6 +188,11 @@ object AppRepository {
         val shouldQuickHide = !wasBlocked && HiddenAppsManager.shouldRemainHidden(context, packageName)
         Log.d("DechainerPolicyUpdate", "reapplyHiddenIfNeeded: package=$packageName wasBlocked=$wasBlocked shouldQuickHide=$shouldQuickHide")
         if (!wasBlocked && !shouldQuickHide) return
+
+        val wasHidden = runCatching { dpm.isApplicationHidden(adminName, packageName) }.getOrDefault(false)
+        if (!wasHidden) {
+            HiddenAppsManager.snapshotGrantedPermissions(context, packageName)
+        }
 
         var success = dpm.setApplicationHidden(adminName, packageName, true)
         if (!success) {

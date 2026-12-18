@@ -15,6 +15,8 @@ import android.provider.Settings
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
 import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.AppRepository
+import io.github.warleysr.dechainer.data.AutoQuarantineManager
+import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.ColorFilterController
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
@@ -24,6 +26,8 @@ import io.github.warleysr.dechainer.data.TrustedApps
 import io.github.warleysr.dechainer.data.TrustedAppsPause
 import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
 import io.github.warleysr.dechainer.notifications.HiddenAppsNotifier
+import io.github.warleysr.dechainer.security.NotificationListenerWatchdog
+import io.github.warleysr.dechainer.security.ShortcutScrubber
 import io.github.warleysr.dechainer.utils.LocaleUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,10 +68,23 @@ class DechainerApplication : Application() {
 
     private val packageChangeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_PACKAGE_FULLY_REMOVED) {
-                val packageName = intent.data?.encodedSchemeSpecificPart
-                if (packageName != null) {
-                    AppRepository.clearManualSuspension(packageName)
+            val pkg = intent?.data?.encodedSchemeSpecificPart
+            when (intent?.action) {
+                Intent.ACTION_PACKAGE_ADDED -> {
+                    if (pkg != null) {
+                        val isReplacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                        AutoQuarantineManager.onPackageAdded(this@DechainerApplication, pkg, isReplacing)
+                        val browserManager = BrowserRestrictionsManager(this@DechainerApplication)
+                        if (browserManager.isBravePolicyEnabled()) {
+                            browserManager.applyBraveHardening()
+                        }
+                    }
+                }
+                Intent.ACTION_PACKAGE_FULLY_REMOVED -> {
+                    if (pkg != null) {
+                        AppRepository.clearManualSuspension(pkg)
+                        AutoQuarantineManager.onPackageFullyRemoved(this@DechainerApplication, pkg)
+                    }
                 }
             }
             AppRepository.invalidateCache()
@@ -134,6 +151,10 @@ class DechainerApplication : Application() {
             false,
             accessibilitySettingObserver
         )
+        ShortcutScrubber.register(this)
+        NotificationListenerWatchdog.register(this)
+        NotificationListenerWatchdog.enforceIfUnexpectedlyDisabled(this)
+        AutoQuarantineManager.syncAndScan(this)
 
         applicationScope.launch {
             CrashLogRepository.captureHistoricalProcessExits(this@DechainerApplication)

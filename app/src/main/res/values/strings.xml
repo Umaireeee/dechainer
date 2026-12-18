@@ -475,6 +475,16 @@
     <string name="suspension_reason_focus">Focus mode active</string>
     <string name="suspension_reason_accessibility_disabled">Accessibility service was disabled</string>
     <string name="suspension_reason_manual">Manual suspension</string>
+    <string name="suspension_reason_auto_quarantine">Auto-quarantined new app</string>
+    <string name="suspension_reason_oem_app_store">Secondary OEM app store blocked</string>
+    <string name="suspension_reason_notification_listener_disabled">Notification listener access disabled</string>
+    <string name="suspension_reason_time_limit">Daily time limit reached</string>
+    <string name="suspension_reason_outside_time_window">Outside allowed time window</string>
+    <string name="brave_doh_hardening_title">Brave DoH Hardening</string>
+    <string name="brave_doh_hardening_desc">Enforce DNS-over-HTTPS (HTTPS port 443), SafeSearch, and blocklist policies on Brave while suspending other browsers.</string>
+    <string name="brave_doh_template_label">Custom DoH template URL (https://…)</string>
+    <string name="brave_doh_template_save">Save DoH URL</string>
+    <string name="brave_doh_template_invalid">Enter a valid https:// DoH template URL.</string>
     <string name="ensure_verify_apps">Enforce app verification (Play Protect)</string>
     <string name="add_item">Add item</string>
     <string name="remove_item">Remove item</string>

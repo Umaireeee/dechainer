@@ -5,6 +5,7 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
+import io.github.warleysr.dechainer.security.NotificationListenerWatchdog
 import timber.log.Timber
 
 /**
@@ -35,15 +36,30 @@ class BackgroundMediaMonitor(
     fun start(): Boolean {
         if (started) return true
         val manager = mediaSessionManager ?: return false
-        if (!MediaSessionMonitorService.isEnabled(context)) return false
+        NotificationListenerWatchdog.recordExpectedEnabled(context, true)
+        if (!MediaSessionMonitorService.isEnabled(context)) {
+            val outcome = NotificationListenerWatchdog.enforceIfUnexpectedlyDisabled(context)
+            if (outcome != NotificationListenerWatchdog.Outcome.REENABLED) {
+                return false
+            }
+        }
         return try {
             manager.addOnActiveSessionsChangedListener(sessionsChangedListener, componentName, handler)
             started = true
             updateControllers(manager.getActiveSessions(componentName))
             true
         } catch (e: SecurityException) {
-            Timber.w(e, "Notification access not granted; cannot monitor background media")
+            Timber.w(e, "Notification access not granted; enforcing notification listener watchdog")
             started = false
+            val outcome = NotificationListenerWatchdog.enforceIfUnexpectedlyDisabled(context)
+            if (outcome == NotificationListenerWatchdog.Outcome.REENABLED) {
+                return runCatching {
+                    manager.addOnActiveSessionsChangedListener(sessionsChangedListener, componentName, handler)
+                    started = true
+                    updateControllers(manager.getActiveSessions(componentName))
+                    true
+                }.getOrDefault(false)
+            }
             false
         } catch (e: Exception) {
             Timber.w(e, "Failed to start BackgroundMediaMonitor")

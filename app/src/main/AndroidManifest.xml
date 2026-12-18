@@ -150,6 +150,14 @@
             android:name=".notifications.DelayLockReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".notifications.AutoQuarantineReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".notifications.UsageDeadlineReceiver"
+            android:exported="false" />
+
         <service
             android:name=".notifications.MediaSessionMonitorService"
             android:exported="true"

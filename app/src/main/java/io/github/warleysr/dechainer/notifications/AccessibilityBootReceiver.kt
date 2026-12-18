@@ -7,7 +7,11 @@ import android.os.UserManager
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.DechainerApplication
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
+import io.github.warleysr.dechainer.data.AutoQuarantineManager
+import io.github.warleysr.dechainer.data.UsageLimitEngine
 import io.github.warleysr.dechainer.security.DelayLockManager
+import io.github.warleysr.dechainer.security.NotificationListenerWatchdog
+import io.github.warleysr.dechainer.security.ShortcutScrubber
 
 /**
  * Direct-boot-aware receiver that:
@@ -36,6 +40,10 @@ class AccessibilityBootReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED -> {
                 (context.applicationContext as? DechainerApplication)?.ensureUnlockedInitialized()
                 AccessibilityBootProtection.enforceIfUnexpectedlyDisabled(context)
+                NotificationListenerWatchdog.enforceIfUnexpectedlyDisabled(context)
+                ShortcutScrubber.scrubAll(context)
+                AutoQuarantineManager.syncAndScan(context)
+                UsageLimitEngine.onDeadlineAlarm(context)
             }
         }
     }

@@ -3,8 +3,12 @@ package io.github.warleysr.dechainer.data
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.PermissionInfo
 import android.util.Log
 import androidx.core.content.edit
+import io.github.warleysr.dechainer.DechainerDeviceAdminReceiver
 import io.github.warleysr.dechainer.notifications.HiddenAppsNotifier
 
 /**
@@ -21,6 +25,7 @@ import io.github.warleysr.dechainer.notifications.HiddenAppsNotifier
 object HiddenAppsManager {
 
     private const val PREFS_NAME = "quick_hidden_apps_prefs"
+    private const val PERMISSIONS_SNAPSHOT_PREFS = "hidden_app_permissions_snapshot"
     private const val KEY_SELECTED_PACKAGES = "selected_packages"
     private const val KEY_HIDING_ACTIVE = "hiding_active"
     private const val KEY_CLAIMED_PACKAGES = "claimed_packages"
@@ -29,6 +34,72 @@ object HiddenAppsManager {
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun snapshotPrefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PERMISSIONS_SNAPSHOT_PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * Snapshots all currently granted runtime (dangerous) permissions for [packageName] before
+     * calling `setApplicationHidden(true)`, so unhiding can restore them without wiping grants.
+     */
+    fun snapshotGrantedPermissions(context: Context, packageName: String) {
+        val app = context.applicationContext
+        val pkgInfo = runCatching {
+            app.packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+        }.getOrNull() ?: return
+
+        val requested = pkgInfo.requestedPermissions ?: return
+        val flags = pkgInfo.requestedPermissionsFlags ?: return
+        val granted = mutableSetOf<String>()
+
+        for (i in requested.indices) {
+            if (i >= flags.size) break
+            if ((flags[i] and PackageInfo.REQUESTED_PERMISSION_GRANTED) == 0) continue
+            val perm = requested[i]
+            val permInfo = runCatching { app.packageManager.getPermissionInfo(perm, 0) }.getOrNull()
+            if (permInfo != null && permInfo.protection != PermissionInfo.PROTECTION_DANGEROUS) {
+                continue
+            }
+            granted.add(perm)
+        }
+
+        snapshotPrefs(app).edit(commit = true) {
+            if (granted.isNotEmpty()) {
+                putStringSet(packageName, granted)
+            } else {
+                remove(packageName)
+            }
+        }
+    }
+
+    /**
+     * Restores previously snapshotted runtime permissions for [packageName] after unhiding via
+     * `DevicePolicyManager.setPermissionGrantState(..., PERMISSION_GRANT_STATE_GRANTED)`.
+     */
+    fun restoreGrantedPermissions(context: Context, packageName: String) {
+        val app = context.applicationContext
+        val sp = snapshotPrefs(app)
+        val granted = sp.getStringSet(packageName, null)?.toSet()
+        sp.edit(commit = true) { remove(packageName) }
+        if (granted.isNullOrEmpty()) return
+
+        val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return
+        val admin = ComponentName(app, DechainerDeviceAdminReceiver::class.java)
+        if (!dpm.isDeviceOwnerApp(app.packageName)) return
+
+        granted.forEach { perm ->
+            runCatching {
+                dpm.setPermissionGrantState(
+                    admin,
+                    packageName,
+                    perm,
+                    DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+                )
+            }.onFailure { e ->
+                Log.w(TAG, "Failed to restore permission $perm for $packageName", e)
+            }
+        }
+    }
 
     fun getSelectedPackages(context: Context): Set<String> {
         val selfPkg = context.packageName
@@ -137,9 +208,13 @@ object HiddenAppsManager {
         if (dropped.isNotEmpty()) {
             dropped.forEach { pkg ->
                 if (!AppRepository.isAppBlocked(pkg)) {
-                    runCatching { dpm.setApplicationHidden(admin, pkg, false) }
+                    val ok = runCatching { dpm.setApplicationHidden(admin, pkg, false) }
                         .onFailure { Log.w(TAG, "Failed to unhide removed package $pkg", it) }
-                    cacheDirty = true
+                        .getOrDefault(false)
+                    if (ok) {
+                        restoreGrantedPermissions(context, pkg)
+                        cacheDirty = true
+                    }
                 }
             }
         }
@@ -156,7 +231,7 @@ object HiddenAppsManager {
             if (pkg in nextClaimed) {
                 // Already owned by us; ensure it is hidden.
                 if (!isDpmHidden(dpm, admin, pkg)) {
-                    if (applyDpmHidden(dpm, admin, pkg)) {
+                    if (applyDpmHidden(context, dpm, admin, pkg)) {
                         cacheDirty = true
                     } else {
                         nextClaimed.remove(pkg)
@@ -168,7 +243,7 @@ object HiddenAppsManager {
                 if (isDpmHidden(dpm, admin, pkg)) {
                     return@forEach
                 }
-                if (applyDpmHidden(dpm, admin, pkg)) {
+                if (applyDpmHidden(context, dpm, admin, pkg)) {
                     nextClaimed.add(pkg)
                     cacheDirty = true
                 }
@@ -201,7 +276,10 @@ object HiddenAppsManager {
             val ok = runCatching { dpm.setApplicationHidden(admin, pkg, false) }
                 .onFailure { Log.w(TAG, "Failed to unhide package $pkg", it) }
                 .getOrDefault(false)
-            if (ok) cacheDirty = true
+            if (ok) {
+                restoreGrantedPermissions(context, pkg)
+                cacheDirty = true
+            }
         }
 
         if (cacheDirty) {
@@ -216,8 +294,14 @@ object HiddenAppsManager {
             false
         }
 
-    private fun applyDpmHidden(dpm: DevicePolicyManager, admin: ComponentName, packageName: String): Boolean {
+    private fun applyDpmHidden(
+        context: Context,
+        dpm: DevicePolicyManager,
+        admin: ComponentName,
+        packageName: String
+    ): Boolean {
         return try {
+            snapshotGrantedPermissions(context, packageName)
             var success = dpm.setApplicationHidden(admin, packageName, true)
             if (!success) {
                 // Android 14+ DevicePolicyEngine workaround (matches AppRepository.setAppHidden).

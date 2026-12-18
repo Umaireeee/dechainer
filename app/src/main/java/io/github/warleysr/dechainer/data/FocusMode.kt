@@ -480,7 +480,10 @@ object FocusMode {
 
     private fun isTrackedElsewhere(context: Context, pkg: String) =
         pkg in SecurityManager.getActiveImpulseSuspension(context) ||
-            AppRepository.isManuallySuspended(pkg)
+            AppRepository.isManuallySuspended(pkg) ||
+            AutoQuarantineManager.isQuarantined(context, pkg) ||
+            AutoQuarantineManager.isOemStoreSuspended(context, pkg) ||
+            UsageLimitEngine.isLimitOrWindowSuspended(context, pkg)
 
     private fun alarmIntent(context: Context) = PendingIntent.getBroadcast(
         context, 0,

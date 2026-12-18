@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import io.github.warleysr.dechainer.security.NotificationListenerWatchdog
 import io.github.warleysr.dechainer.utils.ShizukuRunner
 import timber.log.Timber
 
@@ -20,6 +21,7 @@ class MediaSessionMonitorService : NotificationListenerService() {
         super.onListenerConnected()
         Timber.d("MediaSessionMonitorService connected")
         isConnected = true
+        runCatching { NotificationListenerWatchdog.clearPenaltyIfNeeded(applicationContext) }
         onConnectionChanged?.invoke(true)
     }
 
@@ -27,11 +29,12 @@ class MediaSessionMonitorService : NotificationListenerService() {
         super.onListenerDisconnected()
         Timber.d("MediaSessionMonitorService disconnected")
         isConnected = false
+        runCatching { NotificationListenerWatchdog.enforceIfUnexpectedlyDisabled(applicationContext) }
         onConnectionChanged?.invoke(false)
     }
 
     companion object {
-        private const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
+        const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
 
         @Volatile
         var isConnected: Boolean = false
@@ -42,6 +45,37 @@ class MediaSessionMonitorService : NotificationListenerService() {
 
         fun componentName(context: Context): ComponentName =
             ComponentName(context.applicationContext, MediaSessionMonitorService::class.java)
+
+        private fun enabledListeners(context: Context): List<String> =
+            Settings.Secure.getString(context.contentResolver, ENABLED_NOTIFICATION_LISTENERS)
+                .orEmpty().split(':').filter { it.isNotBlank() }
+
+        /** Whether this service is listed in `Settings.Secure.enabled_notification_listeners`. */
+        fun isEnabledInSettings(context: Context): Boolean {
+            val target = componentName(context)
+            return enabledListeners(context).any { ComponentName.unflattenFromString(it) == target }
+        }
+
+        /**
+         * Adds or removes this listener in `enabled_notification_listeners`, keeping all others.
+         * Needs `WRITE_SECURE_SETTINGS`; returns false without it.
+         */
+        fun setEnabledInSettings(context: Context, enabled: Boolean): Boolean {
+            val target = componentName(context)
+            val others = enabledListeners(context).filter { ComponentName.unflattenFromString(it) != target }
+            val listeners = if (enabled) others + target.flattenToString() else others
+            return try {
+                Settings.Secure.putString(
+                    context.contentResolver,
+                    ENABLED_NOTIFICATION_LISTENERS,
+                    listeners.joinToString(":")
+                )
+                true
+            } catch (e: SecurityException) {
+                Timber.w(e, "WRITE_SECURE_SETTINGS missing; can't change notification listener")
+                false
+            }
+        }
 
         fun isEnabled(context: Context): Boolean {
             val target = componentName(context)
