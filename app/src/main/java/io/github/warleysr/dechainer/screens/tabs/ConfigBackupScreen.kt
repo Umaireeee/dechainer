@@ -586,6 +586,8 @@ private fun resolveSettingLabel(context: Context, setting: ConfigBackupManager.S
         ConfigBackupManager.SettingKey.IMPULSE_LOCK -> context.getString(R.string.impulse_lock)
         ConfigBackupManager.SettingKey.FOCUS_MODE -> context.getString(R.string.focus_mode)
         ConfigBackupManager.SettingKey.FOCUS_SCHEDULES -> context.getString(R.string.config_backup_setting_focus_schedules)
+        ConfigBackupManager.SettingKey.FOCUS_PROFILES -> context.getString(R.string.config_backup_setting_focus_profiles)
+        ConfigBackupManager.SettingKey.FOCUS_LOGS -> context.getString(R.string.config_backup_setting_focus_logs)
         ConfigBackupManager.SettingKey.COLOR_FILTERS -> context.getString(R.string.color_filter_settings)
         ConfigBackupManager.SettingKey.USAGE_WARNINGS -> context.getString(R.string.usage_warning_settings)
         ConfigBackupManager.SettingKey.TRUSTED_APPS -> context.getString(R.string.trusted_apps)

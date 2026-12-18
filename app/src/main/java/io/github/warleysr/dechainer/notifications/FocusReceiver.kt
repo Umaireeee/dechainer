@@ -10,7 +10,8 @@ import io.github.warleysr.dechainer.data.FocusMode
 class FocusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            ACTION_PHASE_END -> {
+            ACTION_PHASE_END,
+            ACTION_SESSION_END -> {
                 // Keeps the process alive long enough for the alert sound to finish playing.
                 val pending = goAsync()
                 FocusMode.sync(context)
@@ -21,8 +22,10 @@ class FocusReceiver : BroadcastReceiver() {
             }
             ACTION_SKIP_BREAK -> FocusMode.skipBreak(context)
             ACTION_RESUME -> FocusMode.resume(context)
-            // Anywhere but WAITING, ending needs the recovery code.
-            ACTION_STOP -> if (FocusMode.getStatus(context)?.phase == FocusMode.Phase.WAITING) {
+            // Anywhere but WAITING (or when early cancel is locked), ending is blocked here.
+            ACTION_STOP -> if (FocusMode.getStatus(context)?.phase == FocusMode.Phase.WAITING &&
+                FocusMode.canStopEarly(context)
+            ) {
                 FocusMode.stop(context)
             }
             ACTION_REPOST -> FocusMode.sync(context)
@@ -31,6 +34,7 @@ class FocusReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_PHASE_END = "io.github.warleysr.dechainer.focus.PHASE_END"
+        const val ACTION_SESSION_END = "io.github.warleysr.dechainer.focus.SESSION_END"
         const val ACTION_START_FOCUS = "io.github.warleysr.dechainer.focus.START_FOCUS"
         const val ACTION_SKIP_BREAK = "io.github.warleysr.dechainer.focus.SKIP_BREAK"
         const val ACTION_STOP = "io.github.warleysr.dechainer.focus.STOP"

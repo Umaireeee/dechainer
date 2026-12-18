@@ -83,6 +83,8 @@ object ConfigBackupManager {
         IMPULSE_LOCK,
         FOCUS_MODE,
         FOCUS_SCHEDULES,
+        FOCUS_PROFILES,
+        FOCUS_LOGS,
         COLOR_FILTERS,
         USAGE_WARNINGS,
         TRUSTED_APPS,
@@ -326,6 +328,8 @@ object ConfigBackupManager {
                 put("impulseLock", exportImpulseLock(context))
                 put("focusMode", exportFocusMode(context))
                 put("focusSchedules", JSONArray(FocusScheduleStorage.encode(FocusScheduleStorage.getSchedules(context))))
+                put("focusProfiles", JSONArray(FocusProfileRepository.encode(FocusProfileRepository.getProfiles(context))))
+                put("focusLogs", JSONArray(FocusSessionLogger.encode(FocusSessionLogger.getAllLogs(context))))
                 put("colorFilters", exportColorFilters(context))
                 put("usageWarnings", exportUsageWarnings(context))
                 put("trustedApps", exportTrustedApps(context))
@@ -394,6 +398,12 @@ object ConfigBackupManager {
             }
             root.optJSONArray("focusSchedules")?.let {
                 importFocusSchedules(context, it, env, applied, skipped, queued)
+            }
+            root.optJSONArray("focusProfiles")?.let {
+                importFocusProfiles(context, it, env, applied, skipped, queued)
+            }
+            root.optJSONArray("focusLogs")?.let {
+                importFocusLogs(context, it, applied)
             }
             root.optJSONObject("colorFilters")?.let {
                 importColorFilters(context, it, env, applied, skipped, queued)
@@ -1371,6 +1381,100 @@ object ConfigBackupManager {
                     if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.QUEUED_FOR_DELAY
                 )
             )
+        }
+    }
+
+    private fun importFocusProfiles(
+        context: Context,
+        arr: JSONArray,
+        env: Environment,
+        applied: MutableSet<SettingKey>,
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
+    ) {
+        if (FocusMode.isProfileSessionActive(context)) {
+            skipped.add(
+                SkippedItem(
+                    SettingKey.FOCUS_PROFILES,
+                    SkipReason.APPLY_FAILED,
+                    "Active focus session"
+                )
+            )
+            return
+        }
+
+        val current = FocusProfileRepository.getProfiles(context)
+        val imported = FocusProfileRepository.decode(arr.toString())
+        if (current.isEmpty() && imported.isEmpty()) return
+
+        val key = PermanentRestrictionsManager.KEY_FOCUS_MODE
+        val isPermanent = PermanentRestrictionsManager.isPermanent(context, key)
+        val canLoosen = !isPermanent && env.isRuleUnlocked(context, key)
+
+        if (canLoosen) {
+            if (imported != current) {
+                FocusProfileRepository.saveAllForImport(context, imported)
+                applied.add(SettingKey.FOCUS_PROFILES)
+            }
+            return
+        }
+
+        val importedById = imported.associateBy { it.id }
+        val merged = mutableListOf<io.github.warleysr.dechainer.models.FocusProfile>()
+        var anyApplied = false
+        var anyBlocked = false
+
+        current.forEach { cur ->
+            val imp = importedById[cur.id]
+            if (imp == null) {
+                anyBlocked = true
+                merged.add(cur)
+            } else if (FocusProfileRepository.isLoosening(cur, imp)) {
+                anyBlocked = true
+                merged.add(cur)
+            } else {
+                if (imp != cur) anyApplied = true
+                merged.add(imp)
+            }
+        }
+
+        val existingIds = merged.mapTo(mutableSetOf()) { it.id }
+        imported.forEach { imp ->
+            if (imp.id !in existingIds) {
+                merged.add(imp)
+                existingIds.add(imp.id)
+                anyApplied = true
+            }
+        }
+
+        if (anyApplied) {
+            FocusProfileRepository.saveAllForImport(context, merged)
+            applied.add(SettingKey.FOCUS_PROFILES)
+        }
+        if (anyBlocked) {
+            if (!isPermanent) {
+                env.queueRuleUnlock(context, key, "Focus mode")
+                queued.add(key)
+            }
+            skipped.add(
+                SkippedItem(
+                    SettingKey.FOCUS_PROFILES,
+                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.QUEUED_FOR_DELAY
+                )
+            )
+        }
+    }
+
+    private fun importFocusLogs(
+        context: Context,
+        arr: JSONArray,
+        applied: MutableSet<SettingKey>
+    ) {
+        val imported = FocusSessionLogger.decode(arr.toString())
+        if (imported.isEmpty()) return
+        val added = FocusSessionLogger.mergeLogs(context, imported)
+        if (added > 0) {
+            applied.add(SettingKey.FOCUS_LOGS)
         }
     }
 

@@ -9,6 +9,8 @@ import io.github.warleysr.dechainer.models.ColorFilterScope
 import io.github.warleysr.dechainer.models.FocusSchedule
 import io.github.warleysr.dechainer.models.ScreenBlockMode
 import io.github.warleysr.dechainer.models.ScreenBlockRule
+import io.github.warleysr.dechainer.models.FocusLogEntry
+import io.github.warleysr.dechainer.models.FocusProfile
 import io.github.warleysr.dechainer.models.TimeLimit
 import io.github.warleysr.dechainer.models.TimeWindow
 import io.github.warleysr.dechainer.models.TimeWindows
@@ -154,6 +156,8 @@ class ConfigBackupManagerTest {
             ScreenBlockerRepository.PREFS_NAME,
             FocusMode.PREFS_NAME,
             FocusScheduleStorage.PREFS_NAME,
+            FocusProfileRepository.PREFS_NAME,
+            FocusSessionLogger.PREFS_NAME,
             ColorFilterSettings.PREFS_NAME,
             UsageWarningSettings.PREFS_NAME,
             "trusted_apps_prefs",
@@ -518,5 +522,61 @@ class ConfigBackupManagerTest {
             """{"app":"dechainer","schemaVersion":999}""",
             fakeEnv
         ) shouldBe ConfigBackupManager.ImportOutcome.UnsupportedVersion(999)
+    }
+
+    @Test
+    fun focusProfilesAndLogsExportAndImportSafely() {
+        FocusProfileRepository.resetForTest(context, markSeeded = true)
+        val profile = FocusProfile(
+            id = "p_study",
+            name = "Study",
+            colorHex = 0xFF3B82F6L,
+            iconName = "school",
+            whitelistedPackages = setOf("com.anki.app"),
+            defaultWorkMinutes = 50,
+            defaultBreakMinutes = 10,
+            blockEarlyCancel = true
+        )
+        FocusProfileRepository.saveProfile(context, profile, isSessionActive = false)
+        FocusSessionLogger.recordEntry(
+            context,
+            FocusLogEntry(
+                id = "l1",
+                profileId = "p_study",
+                startEpochMs = 1_700_000_000_000L,
+                endEpochMs = 1_700_003_000_000L,
+                focusedMinutes = 50,
+                completedPomodoros = 1,
+                localDate = "2023-11-14"
+            )
+        )
+
+        val exported = ConfigBackupManager.exportConfig(context, fakeEnv)
+            .shouldBeInstanceOf<ConfigBackupManager.ExportOutcome.Success>()
+            .json
+
+        // Wipe profiles & logs, keep one existing log to verify additive merge
+        FocusProfileRepository.resetForTest(context, markSeeded = true)
+        FocusSessionLogger.resetForTest(context)
+        FocusSessionLogger.recordEntry(
+            context,
+            FocusLogEntry(
+                id = "l_local",
+                profileId = "p_study",
+                startEpochMs = 1_700_100_000_000L,
+                endEpochMs = 1_700_101_500_000L,
+                focusedMinutes = 25,
+                completedPomodoros = 1,
+                localDate = "2023-11-15"
+            )
+        )
+
+        val imported = ConfigBackupManager.importConfig(context, exported, fakeEnv)
+            .shouldBeInstanceOf<ConfigBackupManager.ImportOutcome.Success>()
+
+        imported.appliedSettings shouldContain ConfigBackupManager.SettingKey.FOCUS_PROFILES
+        imported.appliedSettings shouldContain ConfigBackupManager.SettingKey.FOCUS_LOGS
+        FocusProfileRepository.getProfiles(context) shouldBe listOf(profile)
+        FocusSessionLogger.getAllLogs(context).size shouldBe 2
     }
 }

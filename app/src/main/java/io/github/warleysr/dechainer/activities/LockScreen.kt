@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.*
@@ -31,12 +32,18 @@ import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.ApkUpdateInstaller
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
 import io.github.warleysr.dechainer.data.FocusMode
+import io.github.warleysr.dechainer.data.FocusProfileRepository
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
+import io.github.warleysr.dechainer.models.FocusProfile
 import io.github.warleysr.dechainer.screens.common.ApkUpdateDialog
 import io.github.warleysr.dechainer.screens.common.ApkUpdateIntroDialog
-import io.github.warleysr.dechainer.screens.common.UsageLimitsOverview
+import io.github.warleysr.dechainer.screens.common.CompactActiveProfileCard
+import io.github.warleysr.dechainer.screens.common.ExtendFocusSessionDialog
 import io.github.warleysr.dechainer.screens.common.FocusSessionCard
+import io.github.warleysr.dechainer.screens.common.QuickFocusProfilePickerSheet
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
+import io.github.warleysr.dechainer.screens.common.StartFocusProfileSheet
+import io.github.warleysr.dechainer.screens.common.UsageLimitsOverview
 import io.github.warleysr.dechainer.screens.common.durationText
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.security.PatternAuthManager
@@ -61,6 +68,10 @@ fun LockScreen(onAuthenticated: () -> Unit) {
     val context = LocalContext.current
     var focusStatus by remember { mutableStateOf(FocusMode.getStatus(context)) }
     val recoveryGate = rememberRecoveryGate(PermanentRestrictionsManager.KEY_FOCUS_MODE)
+    var profiles by remember { mutableStateOf(FocusProfileRepository.getProfiles(context)) }
+    var showingProfilePicker by remember { mutableStateOf(false) }
+    var profileToStart by remember { mutableStateOf<FocusProfile?>(null) }
+    var showingExtendDialog by remember { mutableStateOf(false) }
 
     // Updating apps needs no authentication: only APKs of other already-installed apps go through
     // (FocusGuard self-updates are gated by DelayLockManager).
@@ -148,12 +159,38 @@ fun LockScreen(onAuthenticated: () -> Unit) {
 
         // Works before authentication, like the panic button.
         val focusSection: @Composable () -> Unit = {
-            FocusSessionCard(
-                status = focusStatus,
-                gate = recoveryGate,
-                onChanged = { focusStatus = FocusMode.getStatus(context) },
-                compact = true
-            )
+            val active = focusStatus
+            when {
+                active == null -> {
+                    BigActionButton(
+                        icon = Icons.Outlined.PlayArrow,
+                        title = stringResource(R.string.focus_start),
+                        subtitle = stringResource(R.string.focus_pick_profile_subtitle),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        height = 84.dp,
+                        onClick = {
+                            profiles = FocusProfileRepository.getProfiles(context)
+                            showingProfilePicker = true
+                        }
+                    )
+                }
+                active.isProfileSession -> {
+                    CompactActiveProfileCard(
+                        status = active,
+                        onChanged = { focusStatus = FocusMode.getStatus(context) },
+                        onRequestExtend = { showingExtendDialog = true }
+                    )
+                }
+                else -> {
+                    FocusSessionCard(
+                        status = active,
+                        gate = recoveryGate,
+                        onChanged = { focusStatus = FocusMode.getStatus(context) },
+                        compact = true
+                    )
+                }
+            }
         }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -253,6 +290,41 @@ fun LockScreen(onAuthenticated: () -> Unit) {
 
         pickedApk?.let { uri ->
             key(uri) { ApkUpdateDialog(uri = uri, onFinish = { pickedApk = null }) }
+        }
+
+        if (showingProfilePicker) {
+            QuickFocusProfilePickerSheet(
+                profiles = profiles,
+                onSelect = { selected ->
+                    showingProfilePicker = false
+                    profileToStart = selected
+                },
+                onDismiss = { showingProfilePicker = false }
+            )
+        }
+
+        profileToStart?.let { selected ->
+            StartFocusProfileSheet(
+                profile = selected,
+                onDismiss = { profileToStart = null },
+                onStarted = {
+                    profileToStart = null
+                    focusStatus = FocusMode.getStatus(context)
+                }
+            )
+        }
+
+        val currentStatus = focusStatus
+        if (showingExtendDialog && currentStatus != null && currentStatus.isProfileSession) {
+            ExtendFocusSessionDialog(
+                currentEndsAtWall = currentStatus.sessionEndsAtWall,
+                onDismiss = { showingExtendDialog = false },
+                onExtend = { extraMs ->
+                    FocusMode.extendSession(context, extraMs)
+                    showingExtendDialog = false
+                    focusStatus = FocusMode.getStatus(context)
+                }
+            )
         }
 
         RecoveryGateDialog(recoveryGate)

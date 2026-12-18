@@ -845,6 +845,79 @@
         <item quantity="one">Incorrect pattern. %1$d attempt left before cooldown.</item>
         <item quantity="other">Incorrect pattern. %1$d attempts left before cooldown.</item>
     </plurals>
+
+    <!-- Focus Profiles & Analytics (Milestone 4) -->
+    <string name="focus_profiles_title">Focus Profiles</string>
+    <string name="focus_profile_new_button">New Profile</string>
+    <string name="focus_profile_new_title">New Focus Profile</string>
+    <string name="focus_profile_edit_title">Edit Focus Profile</string>
+    <string name="focus_profile_edit_button">Edit</string>
+    <string name="focus_profile_start_button">Start</string>
+    <string name="focus_profile_name_label">Profile name</string>
+    <string name="focus_profile_name_hint">e.g. Study, Deep Work, Reading</string>
+    <string name="focus_profile_color_label">Accent color</string>
+    <string name="focus_profile_icon_label">Icon</string>
+    <string name="focus_profile_work_label">Work</string>
+    <string name="focus_profile_break_label">Break</string>
+    <string name="focus_profile_whitelist_button">Allowed apps (%1$d)</string>
+    <string name="focus_profile_break_whitelist_button">Break-only allowed apps (%1$d)</string>
+    <string name="focus_profile_break_whitelist_hint">Empty = stay strictly on the main allowed list during breaks</string>
+    <string name="focus_profile_block_early_cancel">Block early cancel</string>
+    <string name="focus_profile_block_early_cancel_desc">Cannot stop an active session before the scheduled end time</string>
+    <string name="focus_profile_delete">Delete profile</string>
+    <string name="focus_profile_delete_confirm_title">Delete profile?</string>
+    <string name="focus_profile_delete_confirm_text">Delete \"%1$s\"? Past focus logs will remain in analytics.</string>
+    <string name="focus_profile_allowed_count">%1$d apps allowed during focus</string>
+    <string name="focus_profile_ratio_and_apps">%1$dm / %2$dm · %3$d allowed</string>
+    <string name="focus_profiles_empty">No focus profiles yet. Tap New Profile to create one in seconds.</string>
+    <string name="focus_start_mode_duration">Duration</string>
+    <string name="focus_start_mode_end_time">End Time</string>
+    <string name="focus_start_pomodoro_tweak">Pomodoro intervals for this run</string>
+    <string name="focus_until_time">Until %1$s</string>
+    <string name="focus_until_today_summary">Until %1$s (%2$s)</string>
+    <string name="focus_until_tomorrow_summary">Until %1$s tomorrow (%2$s)</string>
+    <string name="focus_notification_until_format">Until %1$s · %2$s</string>
+    <string name="focus_extend_time">Extend Time</string>
+    <string name="focus_extend_confirm">Extend</string>
+    <string name="focus_extend_preview">New end time: %1$s</string>
+    <string name="focus_phase_work_num">Work #%1$d</string>
+    <string name="focus_session_left">%1$s left in session</string>
+    <string name="focus_completed_pomodoros_count">%1$d Pomodoros</string>
+    <string name="focus_start_next_cycle">Start next cycle</string>
+    <string name="focus_early_cancel_locked_hint">Session locked until %1$s (you can still extend)</string>
+    <string name="focus_pick_profile_title">Choose a Focus Profile</string>
+    <string name="focus_pick_profile_subtitle">Start a locked focus session without unlocking settings</string>
+
+    <string name="focus_profile_analytics_detail">Profile Analytics</string>
+    <string name="focus_analytics_overall_title">Focus Overview</string>
+    <string name="focus_analytics_today">Today</string>
+    <string name="focus_analytics_yesterday">Yesterday</string>
+    <string name="focus_analytics_this_week">This Week</string>
+    <string name="focus_analytics_all_time">All-Time</string>
+    <string name="focus_analytics_sort_recent">Recent</string>
+    <string name="focus_analytics_sort_total">Most Time</string>
+    <string name="focus_analytics_deleted_profile">Deleted Profile</string>
+    <string name="focus_analytics_empty_hint">Complete a Pomodoro focus block to see per-profile hours, streaks, and heatmaps here.</string>
+    <string name="focus_analytics_profile_subtitle">%1$d Pomodoros · %2$dd streak</string>
+    <string name="focus_analytics_total_time">Total Time</string>
+    <string name="focus_analytics_pomodoros">Pomodoros</string>
+    <string name="focus_analytics_avg_session">Avg Block</string>
+    <string name="focus_analytics_streak">Streak</string>
+    <string name="focus_analytics_streak_days">%1$dd</string>
+    <string name="focus_analytics_activity_title">Focus Activity</string>
+    <string name="focus_analytics_tap_bar_hint">Tap a bar to inspect</string>
+    <string name="focus_analytics_range_7d">7D</string>
+    <string name="focus_analytics_range_30d">30D</string>
+    <string name="focus_analytics_range_12m">12M</string>
+    <string name="focus_analytics_heatmap_title">Consistency (12 weeks)</string>
+    <string name="focus_analytics_heatmap_less">Less</string>
+    <string name="focus_analytics_heatmap_more">More</string>
+    <string name="focus_analytics_recent_sessions">Recent Sessions</string>
+    <string name="focus_analytics_no_sessions">No focus work blocks recorded for this profile yet.</string>
+    <string name="focus_analytics_partial_block">Partial work block</string>
+
+    <string name="config_backup_setting_focus_profiles">Focus profiles</string>
+    <string name="config_backup_setting_focus_logs">Focus session logs</string>
 </resources>
 
 

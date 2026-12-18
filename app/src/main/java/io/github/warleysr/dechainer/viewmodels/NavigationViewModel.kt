@@ -8,6 +8,7 @@ import io.github.warleysr.dechainer.models.AppItem
 class NavigationViewModel : ViewModel() {
     private val stack = mutableStateListOf("restrictions")
     var selectedAppForRestrictions: AppItem? = null
+    var selectedProfileId: String? = null
 
     fun selectedTab() = stack.lastOrNull() ?: "restrictions"
 
@@ -24,6 +25,11 @@ class NavigationViewModel : ViewModel() {
     fun navigateToAppRestrictions(app: AppItem) {
         selectedAppForRestrictions = app
         navigateTo("app_restrictions")
+    }
+
+    fun navigateToProfileDetail(profileId: String) {
+        selectedProfileId = profileId
+        navigateTo("profile_detail")
     }
 
     companion object {

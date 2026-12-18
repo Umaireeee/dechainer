@@ -24,6 +24,10 @@ import io.github.warleysr.dechainer.activities.MainActivity
 import io.github.warleysr.dechainer.data.FocusMode
 import io.github.warleysr.dechainer.utils.LocaleUtils
 import timber.log.Timber
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 
 object FocusNotifier {
@@ -74,15 +78,26 @@ object FocusNotifier {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private fun phaseTitle(context: Context, status: FocusMode.Status): String = when (status.phase) {
-        FocusMode.Phase.FOCUS -> context.getString(
-            R.string.focus_phase_focus_count,
-            (status.completedFocus + 1).coerceAtMost(status.cyclesBeforeLongBreak),
-            status.cyclesBeforeLongBreak
-        )
-        FocusMode.Phase.SHORT_BREAK -> context.getString(R.string.focus_phase_short_break)
-        FocusMode.Phase.LONG_BREAK -> context.getString(R.string.focus_phase_long_break)
-        FocusMode.Phase.WAITING -> context.getString(R.string.focus_phase_waiting)
+    private fun phaseTitle(context: Context, status: FocusMode.Status): String {
+        if (status.isProfileSession) {
+            val phasePart = when (status.phase) {
+                FocusMode.Phase.FOCUS -> "Focus #${status.completedFocus + 1}"
+                FocusMode.Phase.SHORT_BREAK, FocusMode.Phase.LONG_BREAK ->
+                    context.getString(R.string.focus_phase_short_break)
+                FocusMode.Phase.WAITING -> context.getString(R.string.focus_phase_waiting)
+            }
+            return "${status.profileName.orEmpty()} · $phasePart"
+        }
+        return when (status.phase) {
+            FocusMode.Phase.FOCUS -> context.getString(
+                R.string.focus_phase_focus_count,
+                (status.completedFocus + 1).coerceAtMost(status.cyclesBeforeLongBreak),
+                status.cyclesBeforeLongBreak
+            )
+            FocusMode.Phase.SHORT_BREAK -> context.getString(R.string.focus_phase_short_break)
+            FocusMode.Phase.LONG_BREAK -> context.getString(R.string.focus_phase_long_break)
+            FocusMode.Phase.WAITING -> context.getString(R.string.focus_phase_waiting)
+        }
     }
 
     /** Also makes sure [FocusService] is running to keep the progress bar moving. */
@@ -125,7 +140,7 @@ object FocusNotifier {
         val title = phaseTitle(localizedContext, status).let {
             if (status.paused) localizedContext.getString(R.string.focus_phase_paused, it) else it
         }
-        val message = when {
+        val baseMessage = when {
             status.phase == FocusMode.Phase.WAITING -> localizedContext.getString(R.string.focus_waiting_text)
             status.paused && !status.releasedApps && FocusMode.getActiveSuspension(context).isNotEmpty() ->
                 localizedContext.getString(R.string.focus_paused_blocked_text)
@@ -136,6 +151,15 @@ object FocusNotifier {
                 else localizedContext.getString(R.string.focus_focus_text)
             }
             else -> localizedContext.getString(R.string.focus_break_text)
+        }
+        val message = if (status.isProfileSession && status.sessionEndsAtWall > 0L) {
+            val endStr = Instant.ofEpochMilli(status.sessionEndsAtWall)
+                .atZone(ZoneId.systemDefault())
+                .toLocalTime()
+                .format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+            localizedContext.getString(R.string.focus_notification_until_format, endStr, baseMessage)
+        } else {
+            baseMessage
         }
 
         // A custom view so the bar is the same green as the usage warning's, whatever the system accent.
@@ -156,9 +180,12 @@ object FocusNotifier {
             }
         }
 
+        val accentColor = status.profileColorHex?.toInt()
+            ?: ContextCompat.getColor(context, R.color.usage_warning_green)
+
         val builder = NotificationCompat.Builder(context, CHANNEL_TIMER)
             .setSmallIcon(R.drawable.ic_notification_focus)
-            .setColor(ContextCompat.getColor(context, R.color.usage_warning_green))
+            .setColor(accentColor)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(views)
             .setContentTitle(title)
@@ -180,7 +207,9 @@ object FocusNotifier {
         if (status.phase == FocusMode.Phase.WAITING) {
             builder
                 .addAction(0, localizedContext.getString(R.string.focus_start), actionIntent(context, FocusReceiver.ACTION_START_FOCUS))
-                .addAction(0, localizedContext.getString(R.string.focus_end_session), actionIntent(context, FocusReceiver.ACTION_STOP))
+            if (!status.blockEarlyCancel) {
+                builder.addAction(0, localizedContext.getString(R.string.focus_end_session), actionIntent(context, FocusReceiver.ACTION_STOP))
+            }
         }
         if (status.paused) {
             builder.addAction(0, localizedContext.getString(R.string.focus_resume), actionIntent(context, FocusReceiver.ACTION_RESUME))

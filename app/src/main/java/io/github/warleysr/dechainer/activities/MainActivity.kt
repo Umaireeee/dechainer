@@ -118,9 +118,9 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(authenticated.value) {
                     if (!authenticated.value) return@LaunchedEffect
                     val openScreen = intent?.getStringExtra(EXTRA_OPEN_SCREEN)
-                    if (openScreen == "delay_queue") {
+                    if (openScreen == "delay_queue" || openScreen == "focus_mode") {
                         intent?.removeExtra(EXTRA_OPEN_SCREEN)
-                        navViewModel.navigateTo("delay_queue")
+                        navViewModel.navigateTo(openScreen)
                     }
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@LaunchedEffect
 
@@ -274,7 +274,7 @@ class MainActivity : ComponentActivity() {
                         val selectedBaseTab = when (currentScreen) {
                             "restrictions" -> "restrictions"
                             "apps", "app_restrictions" -> "apps"
-                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "impulse_lock", "focus_mode", "usage_warning", "color_filters", "suspension_logs", "stats_dashboard", "permanent_restrictions", "hide_apps", "trusted_apps", "appearance", "config_backup", "delay_queue", "pattern_lock" -> "config"
+                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "impulse_lock", "focus_mode", "usage_warning", "color_filters", "suspension_logs", "stats_dashboard", "profile_detail", "permanent_restrictions", "hide_apps", "trusted_apps", "appearance", "config_backup", "delay_queue", "pattern_lock" -> "config"
                             else -> "restrictions"
                         }
 
@@ -342,11 +342,23 @@ class MainActivity : ComponentActivity() {
                                     "activity_blocker" -> ActivityBlockerScreen()
                                     "browser_restrictions" -> BrowserRestrictionsScreen()
                                     "impulse_lock" -> ImpulseLockScreen()
-                                    "focus_mode" -> FocusModeScreen()
+                                    "focus_mode" -> FocusProfilesTab()
                                     "usage_warning" -> UsageWarningScreen()
                                     "color_filters" -> ColorFilterScreen()
                                     "suspension_logs" -> SuspensionLogsScreen()
-                                    "stats_dashboard" -> StatsDashboardScreen()
+                                    "stats_dashboard" -> ProfileAnalyticsTab(
+                                        onOpenProfile = { profileId -> navViewModel.navigateToProfileDetail(profileId) }
+                                    )
+                                    "profile_detail" -> {
+                                        navViewModel.selectedProfileId?.let { profileId ->
+                                            ProfileDetailScreen(
+                                                profileId = profileId,
+                                                onBack = { navViewModel.goBack() }
+                                            )
+                                        } ?: run {
+                                            LaunchedEffect(Unit) { navViewModel.goBack() }
+                                        }
+                                    }
                                     "permanent_restrictions" -> PermanentRestrictionsScreen()
                                     "hide_apps" -> HideAppsScreen()
                                     "trusted_apps" -> TrustedAppsScreen()
@@ -397,6 +409,7 @@ private fun resolveScreenTitle(currentScreen: String, navViewModel: NavigationVi
         "color_filters" -> stringResource(R.string.color_filter_settings)
         "suspension_logs" -> stringResource(R.string.suspension_logs)
         "stats_dashboard" -> stringResource(R.string.stats_dashboard)
+        "profile_detail" -> stringResource(R.string.focus_profile_analytics_detail)
         "permanent_restrictions" -> stringResource(R.string.permanent_restrictions)
         "hide_apps" -> stringResource(R.string.hide_apps)
         "trusted_apps" -> stringResource(R.string.trusted_apps)
