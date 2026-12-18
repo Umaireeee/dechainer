@@ -14,6 +14,7 @@ import android.os.UserManager
 import androidx.core.content.edit
 import io.github.warleysr.dechainer.models.SuspensionReason
 import io.github.warleysr.dechainer.notifications.ApkUpdateResultReceiver
+import io.github.warleysr.dechainer.security.DelayLockManager
 import java.io.File
 
 /**
@@ -55,6 +56,7 @@ object ApkUpdateInstaller {
             val isDowngrade: Boolean = false
         ) : Inspection
 
+        data class SelfUpdateLocked(val entry: DelayLockManager.DelayEntry?) : Inspection
         data object NewApp : Inspection
         data object Invalid : Inspection
     }
@@ -92,6 +94,12 @@ object ApkUpdateInstaller {
         val pm = context.packageManager
         val archive = pm.getPackageArchiveInfo(file.path, 0)
             ?: return Inspection.Invalid.also { file.delete() }
+        if (archive.packageName == context.packageName && !DelayLockManager.isSelfUpdateUnlocked(context)) {
+            file.delete()
+            return Inspection.SelfUpdateLocked(
+                DelayLockManager.getEntry(context, DelayLockManager.KEY_SELF_UPDATE)
+            )
+        }
         val installed = installedInfo(context, archive.packageName)
             ?: return Inspection.NewApp.also { file.delete() }
 
@@ -130,6 +138,9 @@ object ApkUpdateInstaller {
         var sessionId: Int? = null
 
         return try {
+            if (update.packageName == context.packageName && !DelayLockManager.isSelfUpdateUnlocked(context)) {
+                return false
+            }
             if (installedInfo(context, update.packageName) == null) {
                 return false
             }
@@ -192,6 +203,10 @@ object ApkUpdateInstaller {
 
     /** Commits a staged downgrade session once the older version's predecessor has been uninstalled. */
     fun commitDowngradeSession(context: Context, sessionId: Int, packageName: String): Boolean {
+        if (packageName == context.packageName && !DelayLockManager.isSelfUpdateUnlocked(context)) {
+            abortDowngradeSession(context, sessionId, packageName)
+            return false
+        }
         val installer = context.packageManager.packageInstaller
         return try {
             installer.openSession(sessionId).use { session ->

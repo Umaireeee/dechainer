@@ -32,6 +32,7 @@ import androidx.core.graphics.drawable.toBitmap
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.ApkUpdateInstaller
 import io.github.warleysr.dechainer.data.ApkUpdateInstaller.Inspection
+import io.github.warleysr.dechainer.security.DelayLockManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,6 +69,56 @@ fun ApkUpdateDialog(uri: Uri, onFinish: () -> Unit) {
     }
 
     if (current !is Inspection.Update) {
+        if (current is Inspection.SelfUpdateLocked) {
+            var entry by remember(current) { mutableStateOf(current.entry) }
+            val durationText = remember {
+                DelayLockManager.formatDurationDhm(DelayLockManager.selfUpdateDurationMs(context))
+            }
+            AlertDialog(
+                onDismissRequest = onFinish,
+                icon = { Icon(Icons.Outlined.SystemUpdate, contentDescription = null) },
+                title = { Text(stringResource(R.string.apk_self_update_locked_title)) },
+                text = {
+                    val activeEntry = entry
+                    Text(
+                        if (activeEntry != null) {
+                            stringResource(
+                                R.string.apk_self_update_locked_pending,
+                                DelayLockManager.formatDurationDhm(activeEntry.countdownRemainingMs)
+                            )
+                        } else {
+                            stringResource(R.string.apk_self_update_locked_text, durationText)
+                        }
+                    )
+                },
+                confirmButton = {
+                    if (entry == null) {
+                        TextButton(
+                            onClick = {
+                                DelayLockManager.startSelfUpdateUnlock(
+                                    context.applicationContext,
+                                    label = context.getString(R.string.delay_queue_self_update_title)
+                                )
+                                entry = DelayLockManager.getEntry(
+                                    context.applicationContext,
+                                    DelayLockManager.KEY_SELF_UPDATE
+                                )
+                            }
+                        ) {
+                            Text(stringResource(R.string.delay_queue_self_update_request))
+                        }
+                    } else {
+                        TextButton(onClick = onFinish) { Text(stringResource(R.string.close)) }
+                    }
+                },
+                dismissButton = if (entry == null) {
+                    {
+                        TextButton(onClick = onFinish) { Text(stringResource(R.string.close)) }
+                    }
+                } else null
+            )
+            return
+        }
         val message = when (current) {
             Inspection.NewApp -> R.string.apk_update_new_app
             else -> R.string.apk_update_invalid

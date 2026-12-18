@@ -44,6 +44,7 @@ import io.github.warleysr.dechainer.models.AppItem
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
+import io.github.warleysr.dechainer.security.DelayLockManager
 import io.github.warleysr.dechainer.utils.westernDigits
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import org.json.JSONArray
@@ -205,7 +206,8 @@ fun AppRestrictionsScreen(
             PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS
         else null
     }
-    val recoveryGate = rememberRecoveryGate(permanentKey)
+    val gateKey = permanentKey ?: DelayLockManager.appRestrictionsKey(app.packageName)
+    val recoveryGate = rememberRecoveryGate(gateKey)
 
     val activeCount = states.count { it.isManaged }
 

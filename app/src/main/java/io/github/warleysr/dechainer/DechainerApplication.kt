@@ -159,6 +159,11 @@ class DechainerApplication : Application() {
         // Applies any imported permanent restrictions whose 48-hour waiting period has elapsed.
         io.github.warleysr.dechainer.data.PermanentRestrictionsManager.applyPendingImportWithDefaults(this)
 
+        // Syncs granular delay lock countdowns, nuclear removal notification, and alarm boundary.
+        io.github.warleysr.dechainer.security.DelayLockManager.sync(this)
+        io.github.warleysr.dechainer.notifications.DelayLockNotifier.sync(this)
+        io.github.warleysr.dechainer.security.DelayLockManager.scheduleNextAlarm(this)
+
         // Keeps the persistent notification visible if Hide Apps has unhidden apps.
         HiddenAppsNotifier.sync(this)
 

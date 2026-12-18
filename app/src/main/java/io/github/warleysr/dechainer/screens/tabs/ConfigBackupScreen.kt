@@ -30,6 +30,7 @@ import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
+import io.github.warleysr.dechainer.security.DelayLockManager
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -121,10 +122,7 @@ fun ConfigBackupScreen() {
                     importResult = outcome
                 }
                 ConfigBackupManager.ImportOutcome.SessionRequired -> {
-                    // Only ask for recovery code when the imported config loosens restrictions.
-                    recoveryGate.run {
-                        runImportJson(rawJson)
-                    }
+                    snackbarHostState.showSnackbar(importErrorMsg)
                 }
                 ConfigBackupManager.ImportOutcome.InvalidFormat -> {
                     snackbarHostState.showSnackbar(invalidFileMsg)
@@ -347,7 +345,7 @@ fun ConfigBackupScreen() {
                         }
                         if (cancelsAdditions) {
                             showCancelPendingDialog = false
-                            recoveryGate.run { doCancel() }
+                            recoveryGate.runForFeature(DelayLockManager.KEY_PERMANENT_IMPORT_CANCEL) { doCancel() }
                         } else {
                             doCancel()
                         }
@@ -514,6 +512,19 @@ private fun ImportReportDialog(
                     }
                 }
 
+                if (result.queuedDelayKeys.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        text = stringResource(
+                            R.string.config_backup_import_queued_summary,
+                            result.queuedDelayKeys.size
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+
                 if (result.skippedItems.isNotEmpty()) {
                     HorizontalDivider()
                     Text(
@@ -588,6 +599,8 @@ private fun resolveSkipReasonLabel(context: Context, reason: ConfigBackupManager
     when (reason) {
         ConfigBackupManager.SkipReason.LOOSER_THAN_CURRENT ->
             context.getString(R.string.config_backup_reason_looser)
+        ConfigBackupManager.SkipReason.QUEUED_FOR_DELAY ->
+            context.getString(R.string.config_backup_reason_queued_for_delay)
         ConfigBackupManager.SkipReason.PROTECTED_BY_PERMANENT ->
             context.getString(R.string.config_backup_reason_permanent)
         ConfigBackupManager.SkipReason.REQUIRES_DEVICE_OWNER ->

@@ -3,9 +3,11 @@ package io.github.warleysr.dechainer.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.UserManager
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.DechainerApplication
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
+import io.github.warleysr.dechainer.security.DelayLockManager
 
 /**
  * Direct-boot-aware receiver that:
@@ -26,6 +28,10 @@ class AccessibilityBootReceiver : BroadcastReceiver() {
             ACTION_QUICKBOOT_POWEROFF,
             ACTION_HTC_QUICKBOOT_POWEROFF -> {
                 AccessibilityBootProtection.suspendControlledForBoot(context)
+                val um = context.getSystemService(UserManager::class.java)
+                if (um == null || um.isUserUnlocked) {
+                    runCatching { DelayLockManager.sync(context) }
+                }
             }
             Intent.ACTION_BOOT_COMPLETED -> {
                 (context.applicationContext as? DechainerApplication)?.ensureUnlockedInitialized()

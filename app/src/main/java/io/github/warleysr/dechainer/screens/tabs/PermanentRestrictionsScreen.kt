@@ -35,6 +35,7 @@ import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.screens.common.PermanentBadge
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
+import io.github.warleysr.dechainer.security.DelayLockManager
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -111,7 +112,7 @@ fun PermanentRestrictionsScreen(
             PermanentRestrictionsManager.setPermanent(context, key, false)
             permanentKeys = PermanentRestrictionsManager.getPermanentKeys(context)
         } else {
-            recoveryGate.run {
+            recoveryGate.runForFeature(DelayLockManager.permanentKey(key)) {
                 confirmAddChecked = false
                 pendingAdd = PendingPermanentAdd(key = key, label = label, isDpc = isDpc, dpcKey = dpcKey)
             }
@@ -127,7 +128,7 @@ fun PermanentRestrictionsScreen(
                 EditModeCard(
                     editRemaining = editRemaining,
                     onStartEdit = {
-                        recoveryGate.run { showStartEditDialog = true }
+                        recoveryGate.runForFeature(DelayLockManager.KEY_PERMANENT_EDIT) { showStartEditDialog = true }
                     },
                     onCancelTimer = { showCancelEditDialog = true },
                     onLockAgain = {

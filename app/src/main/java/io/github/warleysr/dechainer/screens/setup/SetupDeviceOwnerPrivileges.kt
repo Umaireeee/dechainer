@@ -11,6 +11,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
+import io.github.warleysr.dechainer.security.DelayLockManager
 import io.github.warleysr.dechainer.screens.common.PermanentRestrictionBanner
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
@@ -53,7 +54,9 @@ fun SetupDeviceOwnerPrivileges(viewModel: DeviceOwnerViewModel = viewModel()) {
                 }
                 DeviceOwnerRemoveContent(
                     onRemoveAction = {
-                        recoveryGate.run { viewModel.processDeviceOwnerPrivileges(remove = true) }
+                        recoveryGate.runForFeature(DelayLockManager.KEY_NUCLEAR_REMOVAL) {
+                            viewModel.processDeviceOwnerPrivileges(remove = true)
+                        }
                     }
                 )
             }

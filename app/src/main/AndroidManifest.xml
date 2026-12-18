@@ -146,6 +146,10 @@
             android:name=".notifications.BackgroundMediaDeadlineReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".notifications.DelayLockReceiver"
+            android:exported="false" />
+
         <service
             android:name=".notifications.MediaSessionMonitorService"
             android:exported="true"

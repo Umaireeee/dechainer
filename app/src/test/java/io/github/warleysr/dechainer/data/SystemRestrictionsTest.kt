@@ -25,6 +25,29 @@ class SystemRestrictionsTest {
     }
 
     @Test
+    fun `osArmorKeys exposes the 10 OS Armor policies with string resources`() {
+        val expected = listOf(
+            UserManager.DISALLOW_CONFIG_DATE_TIME,
+            UserManager.DISALLOW_CONFIG_VPN,
+            UserManager.DISALLOW_DEBUGGING_FEATURES,
+            UserManager.DISALLOW_SAFE_BOOT,
+            UserManager.DISALLOW_FACTORY_RESET,
+            UserManager.DISALLOW_ADD_USER,
+            UserManager.DISALLOW_ADD_MANAGED_PROFILE,
+            SystemRestrictions.DISALLOW_ADD_CLONE_PROFILE,
+            UserManager.DISALLOW_USER_SWITCH,
+            UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY
+        )
+        assertEquals(expected, SystemRestrictions.osArmorKeys)
+        assertEquals(SystemRestrictions.osArmorKeys, SystemRestrictions.recommendedKeys)
+        expected.forEach { key ->
+            val resId = SystemRestrictions.resolveStringRes(context, key)
+            assertNotNull("Failed to resolve string resource for $key", resId)
+            assertTrue("Resource ID must be > 0 for $key", resId!! > 0)
+        }
+    }
+
+    @Test
     fun `restrictionFieldNames contains all boolean restrictions not only DISALLOW and ALLOW`() {
         val names = SystemRestrictions.restrictionFieldNames
         assertTrue(names.containsKey(UserManager.DISALLOW_CONFIG_VPN))

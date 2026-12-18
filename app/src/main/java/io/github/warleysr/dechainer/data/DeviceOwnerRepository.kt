@@ -16,6 +16,8 @@ import androidx.core.net.toUri
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.DechainerApplication
 import io.github.warleysr.dechainer.notifications.MediaSessionMonitorService
+import io.github.warleysr.dechainer.security.DelayLockManager
+import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.utils.ShizukuRunner
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
@@ -31,7 +33,68 @@ object DeviceOwnerRepository {
     private val packageName = context.packageName
     private val serviceComponent = "$packageName/.DechainerAccessibilityService"
 
+    sealed interface RestrictionDisableResult {
+        data object Disabled : RestrictionDisableResult
+        data class Queued(val result: DelayLockManager.QueueResult) : RestrictionDisableResult
+        data object NotDeviceOwner : RestrictionDisableResult
+        data object ProtectedByPermanent : RestrictionDisableResult
+        data object Failed : RestrictionDisableResult
+    }
+
     fun isDeviceOwner(): Boolean = dpm.isDeviceOwnerApp(packageName)
+
+    fun getActiveOsArmorKeys(): Set<String> {
+        if (!isDeviceOwner()) return emptySet()
+        return runCatching {
+            val bundle = dpm.getUserRestrictions(adminName)
+            SystemRestrictions.osArmorKeys.filterTo(mutableSetOf()) { bundle.getBoolean(it, false) }
+        }.getOrDefault(emptySet())
+    }
+
+    /** Enabling any OS Armor or user restriction applies immediately. */
+    fun enableUserRestriction(key: String): Boolean {
+        if (!isDeviceOwner()) return false
+        return runCatching {
+            dpm.addUserRestriction(adminName, key)
+            true
+        }.getOrElse {
+            Timber.w(it, "Failed to add user restriction %s", key)
+            false
+        }
+    }
+
+    /**
+     * Disabling any single user restriction requires an active session or an unlocked
+     * `sys_restriction:<key>` window in [DelayLockManager]; otherwise only that policy key is queued.
+     */
+    fun disableUserRestriction(
+        context: Context,
+        key: String,
+        label: String = key
+    ): RestrictionDisableResult {
+        if (!isDeviceOwner()) return RestrictionDisableResult.NotDeviceOwner
+        if (PermanentRestrictionsManager.isDpcPermanent(context, key)) {
+            return RestrictionDisableResult.ProtectedByPermanent
+        }
+        val delayKey = DelayLockManager.sysRestrictionKey(key)
+        if (SecurityManager.isSessionActive() || DelayLockManager.isUnlocked(context, delayKey)) {
+            val ok = runCatching {
+                dpm.clearUserRestriction(adminName, key)
+                true
+            }.getOrElse {
+                Timber.w(it, "Failed to clear user restriction %s", key)
+                false
+            }
+            return if (ok) RestrictionDisableResult.Disabled else RestrictionDisableResult.Failed
+        }
+        val result = DelayLockManager.queueUnlock(context, delayKey, label = label)
+        return RestrictionDisableResult.Queued(result)
+    }
+
+    fun enableAllOsArmor(): Set<String> {
+        if (!isDeviceOwner()) return emptySet()
+        return SystemRestrictions.osArmorKeys.filterTo(mutableSetOf()) { enableUserRestriction(it) }
+    }
 
     fun isShizukuInstalled(): Boolean {
         return try {

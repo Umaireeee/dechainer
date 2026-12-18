@@ -18,6 +18,7 @@ import io.github.warleysr.dechainer.screens.common.isLooserLimit
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
 import io.github.warleysr.dechainer.screens.common.isLooserWindows
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
+import io.github.warleysr.dechainer.security.DelayLockManager
 import io.github.warleysr.dechainer.viewmodels.AppsViewModel
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
@@ -48,15 +49,21 @@ fun AppManagementDialogs(
             app = app,
             onDismiss = onDismissSelectedApp,
             onBlock = {
-                recoveryGate.change(loosening = app.isHidden) { viewModel.blockApp(app.packageName, !app.isHidden) }
+                recoveryGate.changeForFeature(DelayLockManager.appBlockKey(app.packageName), loosening = app.isHidden) {
+                    viewModel.blockApp(app.packageName, !app.isHidden)
+                }
                 onDismissSelectedApp()
             },
             onToggleUninstall = {
-                recoveryGate.change(loosening = app.isUninstallBlocked) { viewModel.setUninstallBlocked(app.packageName, !app.isUninstallBlocked) }
+                recoveryGate.changeForFeature(DelayLockManager.appUninstallKey(app.packageName), loosening = app.isUninstallBlocked) {
+                    viewModel.setUninstallBlocked(app.packageName, !app.isUninstallBlocked)
+                }
                 onDismissSelectedApp()
             },
             onSuspend = {
-                recoveryGate.change(loosening = app.isSuspended) { viewModel.suspendApp(app.packageName, !app.isSuspended) }
+                recoveryGate.changeForFeature(DelayLockManager.appSuspendKey(app.packageName), loosening = app.isSuspended) {
+                    viewModel.suspendApp(app.packageName, !app.isSuspended)
+                }
                 onDismissSelectedApp()
             },
             onSetTimeLimit = {
@@ -66,7 +73,7 @@ fun AppManagementDialogs(
                 showTimeWindowsDialog = app
             },
             onToggleBackgroundMedia = { enabled ->
-                recoveryGate.change(loosening = app.trackBackgroundMedia && !enabled) {
+                recoveryGate.changeForFeature(DelayLockManager.appBgMediaKey(app.packageName), loosening = app.trackBackgroundMedia && !enabled) {
                     viewModel.setAppTrackBackgroundMedia(app.packageName, enabled)
                 }
                 if (enabled && !MediaSessionMonitorService.isEnabled(context)) {
@@ -105,7 +112,7 @@ fun AppManagementDialogs(
             app = app,
             onDismiss = { showTimeLimitDialog = null },
             onConfirm = { limit ->
-                recoveryGate.change(isLooserLimit(app.timeLimit, limit)) {
+                recoveryGate.changeForFeature(DelayLockManager.appLimitKey(app.packageName), isLooserLimit(app.timeLimit, limit)) {
                     viewModel.setAppTimeLimit(app.packageName, limit)
                 }
                 showTimeLimitDialog = null
@@ -120,7 +127,7 @@ fun AppManagementDialogs(
             initialWindows = app.timeWindows,
             onDismiss = { showTimeWindowsDialog = null },
             onConfirm = { windows ->
-                recoveryGate.change(isLooserWindows(app.timeWindows, windows)) {
+                recoveryGate.changeForFeature(DelayLockManager.appWindowKey(app.packageName), isLooserWindows(app.timeWindows, windows)) {
                     viewModel.setAppTimeWindows(app.packageName, windows)
                 }
                 showTimeWindowsDialog = null
@@ -150,8 +157,10 @@ fun AppManagementDialogs(
             currentGroupId = viewModel.groupFor(app.packageName)?.id,
             onDismiss = { showGroupPickerDialog = null },
             onSelect = { groupId ->
-                val leaving = viewModel.groupFor(app.packageName)?.id.let { it != null && it != groupId }
-                recoveryGate.change(leaving) { viewModel.setPackageGroup(app.packageName, groupId) }
+                val currentGroupId = viewModel.groupFor(app.packageName)?.id
+                val leaving = currentGroupId != null && currentGroupId != groupId
+                val key = currentGroupId?.let { DelayLockManager.appGroupKey(it) } ?: DelayLockManager.appLimitKey(app.packageName)
+                recoveryGate.changeForFeature(key, leaving) { viewModel.setPackageGroup(app.packageName, groupId) }
                 showGroupPickerDialog = null
             },
             onCreateNew = {
@@ -196,7 +205,7 @@ fun AppManagementDialogs(
                     isLooserWindows(group.timeWindows, windows) ||
                     !packageNames.containsAll(group.packageNames) ||
                     (group.trackBackgroundMedia && !trackBackgroundMedia)
-                recoveryGate.change(loosening) {
+                recoveryGate.changeForFeature(DelayLockManager.appGroupKey(group.id), loosening) {
                     if (name != group.name) viewModel.renameGroup(group.id, name)
                     viewModel.setGroupTimeLimit(group.id, limit)
                     viewModel.setGroupTimeWindows(group.id, windows)
@@ -206,7 +215,7 @@ fun AppManagementDialogs(
                 showEditGroupDialog = null
             },
             onDelete = {
-                recoveryGate.run { viewModel.deleteGroup(group.id) }
+                recoveryGate.runForFeature(DelayLockManager.appGroupKey(group.id)) { viewModel.deleteGroup(group.id) }
                 showEditGroupDialog = null
             }
         )

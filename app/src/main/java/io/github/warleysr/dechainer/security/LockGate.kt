@@ -3,11 +3,10 @@ package io.github.warleysr.dechainer.security
 import android.content.Context
 
 /**
- * Gate for sensitive loosening actions. Temporarily implemented as [PassThroughLockGate]
- * until Milestone 2 backs it with `DelayLockManager`.
+ * Gate for sensitive loosening actions, backed by [DelayLockManager].
  */
 interface LockGate {
-    fun isUnlocked(context: Context): Boolean
+    fun isUnlocked(context: Context, featureKey: String? = null): Boolean
     fun requestUnlock(
         context: Context,
         featureKey: String?,
@@ -16,8 +15,13 @@ interface LockGate {
     )
 }
 
-object PassThroughLockGate : LockGate {
-    override fun isUnlocked(context: Context): Boolean = false
+object DelayLockGate : LockGate {
+    const val DEFAULT_KEY = "general_settings"
+
+    override fun isUnlocked(context: Context, featureKey: String?): Boolean {
+        val key = featureKey ?: return false
+        return DelayLockManager.isUnlocked(context, key)
+    }
 
     override fun requestUnlock(
         context: Context,
@@ -25,6 +29,12 @@ object PassThroughLockGate : LockGate {
         onCancel: (() -> Unit)?,
         onGranted: () -> Unit
     ) {
-        onGranted()
+        val key = featureKey ?: DEFAULT_KEY
+        if (DelayLockManager.isUnlocked(context, key)) {
+            onGranted()
+            return
+        }
+        DelayLockManager.queueUnlock(context, key, label = key)
+        onCancel?.invoke()
     }
 }

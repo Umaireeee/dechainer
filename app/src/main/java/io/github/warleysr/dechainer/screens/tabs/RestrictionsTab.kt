@@ -8,7 +8,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
@@ -24,14 +23,18 @@ import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.screens.common.NoDeviceOwnerPrivileges
+import io.github.warleysr.dechainer.screens.common.PendingChange
 import io.github.warleysr.dechainer.screens.common.PermanentBadge
 import io.github.warleysr.dechainer.screens.common.RecoveryGate
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
+import io.github.warleysr.dechainer.security.DelayLockManager
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
 import io.github.warleysr.dechainer.viewmodels.RestrictionsViewModel
+import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.seconds
 
 @Composable
 fun RestrictionsTab(
@@ -39,7 +42,19 @@ fun RestrictionsTab(
     restrictionsViewModel: RestrictionsViewModel = viewModel(),
     navViewModel: NavigationViewModel = viewModel()
 ) {
+    val context = LocalContext.current
     val recoveryGate = rememberRecoveryGate()
+    var delayEntries by remember {
+        mutableStateOf(DelayLockManager.getAllEntries(context).associateBy { it.key })
+    }
+    var queuedResults by remember { mutableStateOf<List<DelayLockManager.QueueResult>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delayEntries = DelayLockManager.getAllEntries(context).associateBy { it.key }
+            delay(1.seconds)
+        }
+    }
 
     if (!deviceOwnerViewModel.isDeviceOwner()) {
         NoDeviceOwnerPrivileges(navViewModel)
@@ -55,10 +70,11 @@ fun RestrictionsTab(
                     .verticalScroll(rememberScrollState())
             ) {
                 RestrictionAccordion(
-                    title = stringResource(R.string.recommended_configs),
+                    title = stringResource(R.string.os_armor_title),
                     keys = restrictionsViewModel.recommendedKeys,
                     viewModel = restrictionsViewModel,
                     recoveryGate = recoveryGate,
+                    delayEntries = delayEntries,
                     defaultExpanded = true
                 )
 
@@ -69,16 +85,35 @@ fun RestrictionsTab(
                     keys = restrictionsViewModel.otherKeys,
                     viewModel = restrictionsViewModel,
                     recoveryGate = recoveryGate,
+                    delayEntries = delayEntries,
                     defaultExpanded = false,
                     showSearch = true
                 )
             }
-            
+
             Spacer(modifier = Modifier.height(16.dp))
 
             Button(
                 onClick = {
-                    recoveryGate.change(restrictionsViewModel.isLoosening()) { restrictionsViewModel.applyChanges() }
+                    val enables = restrictionsViewModel.pendingEnables()
+                    val disables = restrictionsViewModel.pendingDisables()
+                    if (disables.isNotEmpty()) {
+                        val results = restrictionsViewModel.applyDisables(context, disables)
+                        delayEntries = DelayLockManager.getAllEntries(context).associateBy { it.key }
+                        if (results.isNotEmpty()) {
+                            queuedResults = results
+                        }
+                    }
+                    if (enables.isNotEmpty()) {
+                        PendingChange.schedule(
+                            messageForSeconds = { seconds ->
+                                context.resources.getQuantityString(R.plurals.restriction_pending, seconds, seconds)
+                            },
+                            undoLabel = context.getString(R.string.undo),
+                            onUndo = { restrictionsViewModel.rollbackEnableDrafts(enables) },
+                            action = { restrictionsViewModel.applyEnables(enables) }
+                        )
+                    }
                 },
                 enabled = restrictionsViewModel.hasPendingChanges(),
                 shape = RoundedCornerShape(16.dp),
@@ -100,9 +135,36 @@ fun RestrictionsTab(
         }
     }
 
+    if (queuedResults.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { queuedResults = emptyList() },
+            title = { Text(stringResource(R.string.os_armor_queued_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.os_armor_queued_dialog_intro))
+                    queuedResults.forEach { result ->
+                        val entry = when (result) {
+                            is DelayLockManager.QueueResult.Queued -> result.entry
+                            is DelayLockManager.QueueResult.AlreadyPending -> result.entry
+                            is DelayLockManager.QueueResult.AlreadyUnlocked -> result.entry
+                        }
+                        Text(
+                            text = "• ${entry.label} (${DelayLockManager.formatDurationDhm(entry.countdownRemainingMs)})",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { queuedResults = emptyList() }) {
+                    Text(stringResource(R.string.close))
+                }
+            }
+        )
+    }
+
     RecoveryGateDialog(recoveryGate)
 }
-
 
 @Composable
 private fun RestrictionAccordion(
@@ -110,6 +172,7 @@ private fun RestrictionAccordion(
     keys: List<String>,
     viewModel: RestrictionsViewModel,
     recoveryGate: RecoveryGate,
+    delayEntries: Map<String, DelayLockManager.DelayEntry>,
     defaultExpanded: Boolean,
     showSearch: Boolean = false
 ) {
@@ -134,7 +197,7 @@ private fun RestrictionAccordion(
             keys.filter { key ->
                 val label = labelMap[key]?.let { context.getString(it) } ?: key
                 SystemRestrictions.normalizeForSearch(label).contains(queryNorm) ||
-                        SystemRestrictions.normalizeForSearch(key).contains(queryNorm)
+                    SystemRestrictions.normalizeForSearch(key).contains(queryNorm)
             }
         }
     }
@@ -195,7 +258,7 @@ private fun RestrictionAccordion(
                         modifier = Modifier.padding(bottom = 10.dp),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                     )
-                    
+
                     if (showSearch) {
                         OutlinedTextField(
                             value = searchQuery,
@@ -212,12 +275,14 @@ private fun RestrictionAccordion(
 
                     filteredKeys.forEach { key ->
                         val isPermanent = key in permanentDpcKeys
+                        val delayEntry = delayEntries[DelayLockManager.sysRestrictionKey(key)]
                         RestrictionItem(
                             label = labelMap[key]?.let { stringResource(it) } ?: key,
                             value = key,
                             checked = viewModel.draftRestrictions[key] == true,
                             isApplied = viewModel.appliedRestrictions[key] == true,
                             isPermanent = isPermanent,
+                            delayEntry = delayEntry,
                             onCheckedChange = { checked ->
                                 if (!checked && isPermanent) {
                                     recoveryGate.showPermanentBlockedDialog()
@@ -240,6 +305,7 @@ fun RestrictionItem(
     checked: Boolean,
     isApplied: Boolean,
     isPermanent: Boolean = false,
+    delayEntry: DelayLockManager.DelayEntry? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -266,6 +332,26 @@ fun RestrictionItem(
         }
         if (isPermanent) {
             PermanentBadge(modifier = Modifier.padding(start = 8.dp))
+        } else if (delayEntry != null) {
+            val isUnlocked = delayEntry.status == DelayLockManager.EntryStatus.UNLOCKED
+            Surface(
+                color = if (isUnlocked) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.tertiaryContainer,
+                shape = MaterialTheme.shapes.extraSmall,
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Text(
+                    text = if (isUnlocked) {
+                        stringResource(R.string.os_armor_badge_unlocked)
+                    } else {
+                        stringResource(R.string.os_armor_badge_queued)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    color = if (isUnlocked) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
         } else if (isApplied) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,

@@ -12,7 +12,10 @@ import io.github.warleysr.dechainer.models.ScreenBlockRule
 import io.github.warleysr.dechainer.models.TimeLimit
 import io.github.warleysr.dechainer.models.TimeWindow
 import io.github.warleysr.dechainer.models.TimeWindows
+import io.github.warleysr.dechainer.security.DelayLockManager
+import io.github.warleysr.dechainer.security.PatternAuthManager
 import io.github.warleysr.dechainer.security.SecurityManager
+import io.github.warleysr.dechainer.security.TimeSource
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotContain
@@ -22,6 +25,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,8 +36,19 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class ConfigBackupManagerTest {
 
+    private class FakeTimeSource(
+        var elapsedMs: Long = 10_000L,
+        var wallMs: Long = 1_700_000_000_000L,
+        var bootCountValue: Int = 1
+    ) : TimeSource {
+        override fun elapsedRealtime(): Long = elapsedMs
+        override fun wallClockMillis(): Long = wallMs
+        override fun bootCount(context: Context): Int = bootCountValue
+    }
+
     private lateinit var context: Context
     private lateinit var fakeEnv: FakeEnvironment
+    private lateinit var clock: FakeTimeSource
 
     private class FakeEnvironment(
         var sessionActive: Boolean = false,
@@ -152,13 +167,23 @@ class ConfigBackupManagerTest {
         }
         ThemeSettings.resetForTest()
         ScreenBlockerRepository.resetCacheForTests()
+        DelayLockManager.resetForTest(context)
+        PatternAuthManager.resetForTest(context)
     }
 
     @Before
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
         clearAllPrefs()
+        clock = FakeTimeSource()
+        DelayLockManager.timeSource = clock
         fakeEnv = FakeEnvironment(sessionActive = false)
+    }
+
+    @After
+    fun tearDown() {
+        DelayLockManager.resetForTest(context)
+        PatternAuthManager.resetForTest(context)
     }
 
     @Test
@@ -246,7 +271,7 @@ class ConfigBackupManagerTest {
     }
 
     @Test
-    fun looseningImportRequiresActiveSessionAndMutatesNothingWhenDenied() {
+    fun looseningImportRoutesLooseningSectionsToDelayQueueAndAppliesStricterOnes() {
         fakeEnv.sessionActive = false
         fakeEnv.dpcRestrictions.add(UserManager.DISALLOW_CONFIG_VPN)
         fakeEnv.dnsHost = "family.cloudflare-dns.com"
@@ -256,12 +281,12 @@ class ConfigBackupManagerTest {
         AppTimeLimits.write(dailyLimits, weeklyLimits, "com.example.video", TimeLimit.daily(15))
         AccessibilityKeepAliveSettings.setEnabled(context, true)
 
-        val looserJson = JSONObject().apply {
+        val mixedJson = JSONObject().apply {
             put("app", ConfigBackupManager.APP_IDENTIFIER)
             put("schemaVersion", ConfigBackupManager.SCHEMA_VERSION)
             put("systemRestrictions", JSONObject().apply {
-                put("dpcRestrictions", JSONArray()) // removes DISALLOW_CONFIG_VPN
-                put("privateDns", "dns.google") // replaces DNS
+                put("dpcRestrictions", JSONArray(listOf(UserManager.DISALLOW_SAFE_BOOT))) // adds SAFE_BOOT, removes VPN
+                put("privateDns", "dns.google") // replaces DNS (loosening)
             })
             put("appPolicies", JSONObject().apply {
                 put("timeLimits", JSONObject().apply {
@@ -273,14 +298,39 @@ class ConfigBackupManagerTest {
             })
         }.toString()
 
-        // Without active session -> SessionRequired and nothing changed
-        ConfigBackupManager.importConfig(context, looserJson, fakeEnv) shouldBe
-            ConfigBackupManager.ImportOutcome.SessionRequired
+        // Without active session -> stricter parts apply immediately; loosening parts are queued in DelayLockManager
+        val result = ConfigBackupManager.importConfig(context, mixedJson, fakeEnv)
+            .shouldBeInstanceOf<ConfigBackupManager.ImportOutcome.Success>()
 
+        fakeEnv.dpcRestrictions shouldContain UserManager.DISALLOW_SAFE_BOOT
         fakeEnv.dpcRestrictions shouldContain UserManager.DISALLOW_CONFIG_VPN
         fakeEnv.dnsHost shouldBe "family.cloudflare-dns.com"
         AppTimeLimits.read(dailyLimits, weeklyLimits, "com.example.video") shouldBe TimeLimit.daily(15)
         AccessibilityKeepAliveSettings.isEnabled(context) shouldBe true
+
+        result.queuedDelayKeys shouldContainExactlyInAnyOrder setOf(
+            DelayLockManager.sysRestrictionKey(UserManager.DISALLOW_CONFIG_VPN),
+            PermanentRestrictionsManager.KEY_DNS_SETTINGS,
+            DelayLockManager.appLimitKey("com.example.video"),
+            DelayLockManager.KEY_KEEP_ALIVE
+        )
+        result.skippedItems.all { it.reason == ConfigBackupManager.SkipReason.QUEUED_FOR_DELAY } shouldBe true
+        DelayLockManager.getPendingEntries(context).map { it.key } shouldContainExactlyInAnyOrder result.queuedDelayKeys
+
+        // If only appLimitKey("com.example.video") finishes waiting, re-importing applies ONLY that rule
+        DelayLockManager.cancel(context, DelayLockManager.appLimitKey("com.example.video"))
+        DelayLockManager.queueUnlock(
+            context,
+            DelayLockManager.appLimitKey("com.example.video"),
+            durationMs = 60_000L
+        )
+        clock.elapsedMs += 60_000L
+
+        val reimport = ConfigBackupManager.importConfig(context, mixedJson, fakeEnv)
+            .shouldBeInstanceOf<ConfigBackupManager.ImportOutcome.Success>()
+        AppTimeLimits.read(dailyLimits, weeklyLimits, "com.example.video") shouldBe TimeLimit.daily(120)
+        reimport.queuedDelayKeys shouldNotContain DelayLockManager.appLimitKey("com.example.video")
+        fakeEnv.dpcRestrictions shouldContain UserManager.DISALLOW_CONFIG_VPN
     }
 
     @Test
@@ -351,7 +401,7 @@ class ConfigBackupManagerTest {
     }
 
     @Test
-    fun removingPermanentRestrictionsRequiresSessionAndWaits48Hours() {
+    fun removingPermanentRestrictionsQueuesForDelayWhenLockedAndWaits48HoursWhenUnlocked() {
         PermanentRestrictionsManager.setPermanent(context, PermanentRestrictionsManager.KEY_DNS_SETTINGS, true)
 
         val importJson = JSONObject().apply {
@@ -363,10 +413,13 @@ class ConfigBackupManagerTest {
             )
         }.toString()
 
-        // Removing KEY_DNS_SETTINGS without session -> SessionRequired
+        // Removing KEY_DNS_SETTINGS while locked -> queues KEY_PERMANENT_EDIT and keeps KEY_DNS_SETTINGS
         fakeEnv.sessionActive = false
-        ConfigBackupManager.importConfig(context, importJson, fakeEnv) shouldBe
-            ConfigBackupManager.ImportOutcome.SessionRequired
+        val lockedResult = ConfigBackupManager.importConfig(context, importJson, fakeEnv)
+            .shouldBeInstanceOf<ConfigBackupManager.ImportOutcome.Success>()
+        lockedResult.queuedDelayKeys shouldContain DelayLockManager.KEY_PERMANENT_EDIT
+        lockedResult.deferredPermanent.shouldNotBeNull().removedKeys shouldBe emptySet()
+        PermanentRestrictionsManager.cancelPendingImport(context)
 
         // With active session -> scheduled for 48 hours, NOT applied immediately
         fakeEnv.sessionActive = true

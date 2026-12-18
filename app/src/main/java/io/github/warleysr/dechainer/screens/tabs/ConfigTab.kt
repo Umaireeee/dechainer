@@ -30,6 +30,8 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Pattern
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -66,7 +68,8 @@ import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
 import io.github.warleysr.dechainer.screens.common.PermanentBadge
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
-import io.github.warleysr.dechainer.security.SecurityManager
+import io.github.warleysr.dechainer.security.DelayLockManager
+import io.github.warleysr.dechainer.security.PatternAuthManager
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -90,10 +93,6 @@ fun ConfigTab(
     var dnsErrorRes by remember { mutableStateOf<Int?>(null) }
     var isApplyingDns by remember { mutableStateOf(false) }
     val recoveryGate = rememberRecoveryGate()
-    var showStartForcedRemovalDialog by remember { mutableStateOf(false) }
-    var showCancelForcedRemovalDialog by remember { mutableStateOf(false) }
-    var showFinishForcedRemovalDialog by remember { mutableStateOf(false) }
-    var confirmForcedRemoval by remember { mutableStateOf(false) }
     var showCrashLogsDialog by remember { mutableStateOf(false) }
     var isExportingCrashLogs by remember { mutableStateOf(false) }
 
@@ -140,12 +139,18 @@ fun ConfigTab(
     }
     var permanentKeys by remember { mutableStateOf(PermanentRestrictionsManager.getPermanentKeys(context)) }
     var pendingImportRemaining by remember { mutableLongStateOf(PermanentRestrictionsManager.getPendingImportRemainingTime(context)) }
+    var delayQueueCount by remember { mutableIntStateOf(DelayLockManager.getAllEntries(context).size) }
+    var patternEnabled by remember { mutableStateOf(PatternAuthManager.isPatternSet(context)) }
+    var nuclearEntry by remember { mutableStateOf(DelayLockManager.getNuclearRemovalEntry(context)) }
     LifecycleResumeEffect(Unit) {
         batteryExempt = BatteryOptimization.isExempt(context)
         refreshCrashLogState()
         PermanentRestrictionsManager.applyPendingImportWithDefaults(context)
         permanentKeys = PermanentRestrictionsManager.getPermanentKeys(context)
         pendingImportRemaining = PermanentRestrictionsManager.getPendingImportRemainingTime(context)
+        delayQueueCount = DelayLockManager.getAllEntries(context).size
+        patternEnabled = PatternAuthManager.isPatternSet(context)
+        nuclearEntry = DelayLockManager.getNuclearRemovalEntry(context)
         onPauseOrDispose { }
     }
 
@@ -162,10 +167,10 @@ fun ConfigTab(
         }
     }
 
-    var forcedRemovalRemaining by remember { mutableLongStateOf(SecurityManager.getForcedRemovalRemainingTime(context)) }
     LaunchedEffect(Unit) {
         while (true) {
-            forcedRemovalRemaining = SecurityManager.getForcedRemovalRemainingTime(context)
+            delayQueueCount = DelayLockManager.getAllEntries(context).size
+            nuclearEntry = DelayLockManager.getNuclearRemovalEntry(context)
             kotlinx.coroutines.delay(60000.milliseconds)
         }
     }
@@ -285,7 +290,7 @@ fun ConfigTab(
                                 }
                                 AccessibilityKeepAliveService.start(context)
                             } else {
-                                recoveryGate.change(loosening = true) {
+                                recoveryGate.changeForFeature(DelayLockManager.KEY_KEEP_ALIVE, loosening = true) {
                                     persistentNotification = false
                                     AccessibilityKeepAliveSettings.setEnabled(context, false)
                                     AccessibilityKeepAliveService.stop(context)
@@ -293,6 +298,62 @@ fun ConfigTab(
                             }
                         })
                     }
+                )
+            }
+        }
+        val delayTitle = stringResource(R.string.delay_queue_title)
+        val delayDesc = stringResource(
+            R.string.delay_queue_config_desc,
+            DelayLockManager.formatDurationDhm(DelayLockManager.getGlobalDelayMs(context))
+        )
+        if (matches(delayTitle, delayDesc)) {
+            add {
+                SettingsGroupItem(
+                    icon = Icons.Outlined.Schedule,
+                    headline = { SettingsItemTitle(delayTitle) },
+                    supportingText = delayDesc,
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (delayQueueCount > 0) {
+                                Badge(
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                ) {
+                                    Text(delayQueueCount.toString())
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            chevron()
+                        }
+                    },
+                    onClick = { navViewModel.navigateTo("delay_queue") }
+                )
+            }
+        }
+        val patternTitle = stringResource(R.string.pattern_lock_title)
+        val patternDesc = stringResource(R.string.pattern_lock_config_desc)
+        if (matches(patternTitle, patternDesc)) {
+            add {
+                SettingsGroupItem(
+                    icon = Icons.Outlined.Pattern,
+                    headline = { SettingsItemTitle(patternTitle) },
+                    supportingText = patternDesc,
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = stringResource(
+                                    if (patternEnabled) R.string.pattern_badge_on
+                                    else R.string.pattern_badge_off
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (patternEnabled) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            chevron()
+                        }
+                    },
+                    onClick = { navViewModel.navigateTo("pattern_lock") }
                 )
             }
         }
@@ -612,18 +673,19 @@ fun ConfigTab(
                 )
             }
         }
-        val forcedTitle = stringResource(R.string.forced_removal)
-        val forcedDesc = stringResource(R.string.forced_removal_desc)
+        val forcedTitle = stringResource(R.string.nuclear_removal_title)
+        val forcedDesc = stringResource(
+            R.string.nuclear_removal_desc,
+            DelayLockManager.formatDurationDhm(DelayLockManager.nuclearRemovalDurationMs(context))
+        )
         if (matches(forcedTitle, forcedDesc)) {
             add {
-                val forcedRemovalText = if (forcedRemovalRemaining > 0) {
-                    val hours = (forcedRemovalRemaining / (1000 * 60 * 60)).toInt()
-                    val minutes = ((forcedRemovalRemaining / (1000 * 60)) % 60).toInt()
-                    if (hours > 0) stringResource(R.string.time_hours_minutes, hours, minutes)
-                    else stringResource(R.string.time_minutes, minutes)
-                } else if (forcedRemovalRemaining == 0L) {
-                    stringResource(R.string.active)
-                } else null
+                val entry = nuclearEntry
+                val forcedRemovalText = when {
+                    entry == null -> null
+                    entry.status == DelayLockManager.EntryStatus.UNLOCKED -> stringResource(R.string.active)
+                    else -> DelayLockManager.formatDurationDhm(entry.countdownRemainingMs)
+                }
                 SettingsGroupItem(
                     icon = Icons.Outlined.LockClock,
                     headline = { SettingsItemTitle(forcedTitle) },
@@ -641,11 +703,7 @@ fun ConfigTab(
                             chevron()
                         }
                     },
-                    onClick = {
-                        if (forcedRemovalRemaining < 0) showStartForcedRemovalDialog = true
-                        else if (forcedRemovalRemaining == 0L) showFinishForcedRemovalDialog = true
-                        else showCancelForcedRemovalDialog = true
-                    }
+                    onClick = { navViewModel.navigateTo("delay_queue") }
                 )
             }
         }
@@ -768,106 +826,6 @@ fun ConfigTab(
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter)
-        )
-    }
-
-    if (showStartForcedRemovalDialog) {
-        AlertDialog(
-            onDismissRequest = { showStartForcedRemovalDialog = false },
-            title = { Text(stringResource(R.string.forced_removal_dialog_title)) },
-            text = {
-                Column {
-                    Text(stringResource(R.string.forced_removal_dialog_text))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        SecurityManager.startForcedRemoval(context)
-                        forcedRemovalRemaining = SecurityManager.getForcedRemovalRemainingTime(context)
-                        showStartForcedRemovalDialog = false
-                        confirmForcedRemoval = false
-                    }
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStartForcedRemovalDialog = false; confirmForcedRemoval = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        )
-    }
-
-    if (showCancelForcedRemovalDialog) {
-        AlertDialog(
-            onDismissRequest = { showCancelForcedRemovalDialog = false },
-            title = { Text(stringResource(R.string.forced_removal_cancel_dialog_title)) },
-            text = { Text(stringResource(R.string.forced_removal_cancel_dialog_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    SecurityManager.cancelForcedRemoval(context)
-                    forcedRemovalRemaining = -1L
-                    showCancelForcedRemovalDialog = false
-                }) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCancelForcedRemovalDialog = false }) {
-                    Text(stringResource(R.string.close))
-                }
-            }
-        )
-    }
-
-    if (showFinishForcedRemovalDialog) {
-        AlertDialog(
-            onDismissRequest = { 
-                showFinishForcedRemovalDialog = false
-                confirmForcedRemoval = false
-            },
-            title = { Text(stringResource(R.string.forced_removal_finish_dialog_title)) },
-            text = {
-                Column {
-                    Text(stringResource(R.string.forced_removal_finish_dialog_text))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { confirmForcedRemoval = !confirmForcedRemoval }
-                            .padding(top = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(checked = confirmForcedRemoval, onCheckedChange = { confirmForcedRemoval = it })
-                        Text(stringResource(R.string.forced_removal_confirm_checkbox), modifier = Modifier.padding(start = 8.dp))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = confirmForcedRemoval,
-                    onClick = {
-                        PermanentRestrictionsManager.clearAll(context)
-                        viewModel.removeDeviceOwner()
-                        showFinishForcedRemovalDialog = false
-                        confirmForcedRemoval = false
-                        (context as? android.app.Activity)?.recreate()
-                    }
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    SecurityManager.cancelForcedRemoval(context)
-                    forcedRemovalRemaining = -1L
-                    showFinishForcedRemovalDialog = false
-                    confirmForcedRemoval = false
-                }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
         )
     }
 

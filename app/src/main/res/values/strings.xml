@@ -730,10 +730,111 @@
     <string name="config_backup_setting_app_groups">App groups</string>
     <string name="config_backup_setting_focus_schedules">Focus schedules</string>
     <string name="config_backup_reason_looser">More permissive than current setting</string>
+    <string name="config_backup_reason_queued_for_delay">Loosening queued in Delay Queue</string>
     <string name="config_backup_reason_permanent">Protected by permanent restriction</string>
     <string name="config_backup_reason_device_owner">Requires Device Owner privileges</string>
     <string name="config_backup_reason_not_installed">App not installed on this device</string>
     <string name="config_backup_reason_failed">Could not be applied</string>
+    <string name="config_backup_import_queued_summary">Queued %1$d loosening rule(s) in the Delay Queue. Re-import during their 15-minute unlock windows to apply them.</string>
+
+    <!-- Delay Queue & Global Delay Engine -->
+    <string name="delay_queue_title">Delay Lock &amp; Queue</string>
+    <string name="delay_queue_config_desc">Current global delay: %1$s</string>
+    <string name="delay_queue_global_section">Global Delay</string>
+    <string name="delay_queue_current_delay">Current delay: %1$s</string>
+    <string name="delay_queue_global_desc">Increasing the delay applies immediately. Decreasing it must wait out the current delay first.</string>
+    <string name="delay_unit_days">Days</string>
+    <string name="delay_unit_hours">Hours</string>
+    <string name="delay_unit_minutes">Minutes</string>
+    <string name="delay_queue_increase_now">Increase Delay Now</string>
+    <string name="delay_queue_queue_decrease">Queue Delay Decrease</string>
+    <string name="delay_queue_unchanged">Delay Unchanged</string>
+    <string name="delay_queue_global_increased">Global delay increased</string>
+    <string name="delay_queue_global_decrease_queued">Global delay decrease queued</string>
+    <string name="delay_queue_global_decrease_applied">Global delay decreased</string>
+    <string name="delay_label_global_decrease">Decrease global delay</string>
+    <string name="delay_queue_decrease_pending">Pending decrease to %1$s (%2$s remaining)</string>
+    <string name="delay_queue_decrease_ready">Unlocked to %1$s (%2$s left in window)</string>
+    <string name="delay_queue_apply_decrease">Apply New Delay</string>
+    <string name="delay_queue_unlocked_section">Open 15-Minute Edit Windows</string>
+    <string name="delay_queue_window_remaining">Window closes in %1$s</string>
+    <string name="delay_queue_lock_now">Lock Now</string>
+    <string name="delay_queue_pending_section">Pending Unlock Countdowns</string>
+    <string name="delay_queue_empty">No pending unlock requests.</string>
+    <string name="delay_queued_title">Unlock Queued</string>
+    <string name="delay_queued_text">Unlocking \"%1$s\" has been queued. Its 15-minute edit window will open in %2$s.</string>
+    <string name="delay_already_pending_title">Unlock Already Pending</string>
+    <string name="delay_already_pending_text">\"%1$s\" is already waiting in the Delay Queue (%2$s remaining).</string>
+
+    <!-- Self-Update Lock -->
+    <string name="delay_queue_self_update_section">Self-Update Protection</string>
+    <string name="delay_queue_self_update_title">FocusGuard Self-Update</string>
+    <string name="delay_queue_self_update_desc">Updating FocusGuard itself requires waiting max(global delay, 72h): currently %1$s.</string>
+    <string name="delay_queue_self_update_request">Queue Self-Update Unlock</string>
+    <string name="delay_queue_self_update_unlocked">Self-update unlocked (%1$s left in window)</string>
+    <string name="delay_queue_self_update_pending">Self-update unlock pending (%1$s remaining)</string>
+    <string name="apk_self_update_locked_title">Self-Update Locked</string>
+    <string name="apk_self_update_locked_text">FocusGuard cannot update itself unless the self-update delay gate (%1$s) is unlocked. Other installed apps can still be updated normally.</string>
+    <string name="apk_self_update_locked_pending">Self-update unlock is pending (%1$s remaining). Retry once the 15-minute window opens.</string>
+
+    <!-- Nuclear Removal -->
+    <string name="nuclear_removal_title">Nuclear Removal</string>
+    <string name="nuclear_removal_desc">Emergency Device Owner removal timer: %1$s (72h minimum)</string>
+    <string name="nuclear_removal_start">Start Nuclear Removal</string>
+    <string name="nuclear_removal_pending_status">Countdown active: %1$s remaining</string>
+    <string name="nuclear_removal_unlocked_status">15-minute removal window open: %1$s left</string>
+    <string name="nuclear_removal_execute">Remove Device Owner Now</string>
+    <string name="nuclear_removal_start_dialog_title">Start Nuclear Removal?</string>
+    <string name="nuclear_removal_start_dialog_text">This starts a %1$s tamper-resistant countdown before Device Owner privileges can be removed. A persistent notification will remain visible.</string>
+    <string name="nuclear_removal_finish_dialog_title">Remove Device Owner?</string>
+    <string name="nuclear_removal_finish_dialog_text">The nuclear removal window is open. Confirming will clear all restrictions and remove Device Owner privileges.</string>
+    <string name="nuclear_removal_channel_name">Nuclear Removal Countdown</string>
+    <string name="nuclear_removal_notif_pending_title">Nuclear removal timer active</string>
+    <string name="nuclear_removal_notif_pending_text">%1$s remaining before Device Owner can be removed</string>
+    <string name="nuclear_removal_notif_unlocked_title">Nuclear removal window open</string>
+    <string name="nuclear_removal_notif_unlocked_text">%1$s left in the 15-minute removal window</string>
+
+    <!-- OS Armor -->
+    <string name="os_armor_title">OS Armor (Recommended)</string>
+    <string name="os_armor_queued_dialog_title">Loosening Queued</string>
+    <string name="os_armor_queued_dialog_intro">Disabling active OS restrictions must wait out the global delay individually:</string>
+    <string name="os_armor_badge_unlocked">Unlocked</string>
+    <string name="os_armor_badge_queued">Queued</string>
+
+    <!-- Custom Pattern Lock -->
+    <string name="pattern_lock_title">Pattern Lock</string>
+    <string name="pattern_lock_config_desc">Independent in-app 3x3 pattern gate for rules and settings</string>
+    <string name="pattern_badge_on">Enabled</string>
+    <string name="pattern_badge_off">Off</string>
+    <string name="pattern_status_enabled">Pattern lock is active</string>
+    <string name="pattern_status_disabled">Pattern lock is disabled</string>
+    <string name="pattern_settings_desc">Protects settings and rules with a salted PBKDF2 pattern hash stored locally. Changing or disabling an active pattern requires your current pattern or waiting out the global delay.</string>
+    <string name="pattern_setup_button">Set Up Pattern</string>
+    <string name="pattern_change_button">Change Pattern</string>
+    <string name="pattern_disable_button">Disable Pattern</string>
+    <string name="pattern_verify_title">Draw Unlock Pattern</string>
+    <string name="pattern_verify_current_title">Verify Current Pattern</string>
+    <string name="pattern_verify_disable_title">Verify Pattern to Disable</string>
+    <string name="pattern_verify_subtitle">Connect at least 4 dots to enter FocusGuard settings.</string>
+    <string name="pattern_create_title">Create Unlock Pattern</string>
+    <string name="pattern_create_subtitle">Connect at least 4 dots to protect FocusGuard rules and settings.</string>
+    <string name="pattern_confirm_title">Confirm Unlock Pattern</string>
+    <string name="pattern_confirm_subtitle">Draw the same pattern again to confirm.</string>
+    <string name="pattern_disable_confirm_title">Disable Pattern Lock?</string>
+    <string name="pattern_disable_confirm_subtitle">Your pattern reset window is open. Confirm to disable pattern lock.</string>
+    <string name="pattern_too_short">Connect at least 4 dots.</string>
+    <string name="pattern_mismatch">Patterns did not match. Draw your new pattern again.</string>
+    <string name="pattern_incorrect">Incorrect pattern.</string>
+    <string name="pattern_locked_out">Too many failed attempts. Try again in %1$s.</string>
+    <string name="pattern_forgot">Forgot pattern?</string>
+    <string name="pattern_reset_delay_label">Reset pattern lock</string>
+    <string name="pattern_reset_pending">Pattern reset queued (%1$s remaining)</string>
+    <string name="pattern_reset_ready_button">Reset Pattern Now</string>
+    <string name="pattern_reset_unlocked_banner">Pattern reset window open (%1$s left)</string>
+    <plurals name="pattern_incorrect_attempts_left">
+        <item quantity="one">Incorrect pattern. %1$d attempt left before cooldown.</item>
+        <item quantity="other">Incorrect pattern. %1$d attempts left before cooldown.</item>
+    </plurals>
 </resources>
 
 

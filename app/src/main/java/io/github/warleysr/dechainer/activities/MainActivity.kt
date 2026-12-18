@@ -69,6 +69,10 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        const val EXTRA_OPEN_SCREEN = "io.github.warleysr.dechainer.extra.OPEN_SCREEN"
+    }
+
     private val lockViewModel: LockViewModel by viewModels()
     private val authenticated get() = lockViewModel.authenticated
 
@@ -113,6 +117,11 @@ class MainActivity : ComponentActivity() {
                 ) {}
                 LaunchedEffect(authenticated.value) {
                     if (!authenticated.value) return@LaunchedEffect
+                    val openScreen = intent?.getStringExtra(EXTRA_OPEN_SCREEN)
+                    if (openScreen == "delay_queue") {
+                        intent?.removeExtra(EXTRA_OPEN_SCREEN)
+                        navViewModel.navigateTo("delay_queue")
+                    }
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@LaunchedEffect
 
                     val warningPrefs = context.getSharedPreferences(UsageWarningSettings.PREFS_NAME, Context.MODE_PRIVATE)
@@ -265,7 +274,7 @@ class MainActivity : ComponentActivity() {
                         val selectedBaseTab = when (currentScreen) {
                             "restrictions" -> "restrictions"
                             "apps", "app_restrictions" -> "apps"
-                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "impulse_lock", "focus_mode", "usage_warning", "color_filters", "suspension_logs", "stats_dashboard", "permanent_restrictions", "hide_apps", "trusted_apps", "appearance", "config_backup" -> "config"
+                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "impulse_lock", "focus_mode", "usage_warning", "color_filters", "suspension_logs", "stats_dashboard", "permanent_restrictions", "hide_apps", "trusted_apps", "appearance", "config_backup", "delay_queue", "pattern_lock" -> "config"
                             else -> "restrictions"
                         }
 
@@ -343,6 +352,8 @@ class MainActivity : ComponentActivity() {
                                     "trusted_apps" -> TrustedAppsScreen()
                                     "appearance" -> AppearanceScreen()
                                     "config_backup" -> ConfigBackupScreen()
+                                    "delay_queue" -> DelayQueueScreen()
+                                    "pattern_lock" -> PatternSettingsScreen()
                                     "app_restrictions" -> {
                                         navViewModel.selectedAppForRestrictions?.let { app ->
                                             AppRestrictionsScreen(
@@ -391,6 +402,8 @@ private fun resolveScreenTitle(currentScreen: String, navViewModel: NavigationVi
         "trusted_apps" -> stringResource(R.string.trusted_apps)
         "appearance" -> stringResource(R.string.appearance_settings)
         "config_backup" -> stringResource(R.string.config_backup_title)
+        "delay_queue" -> stringResource(R.string.delay_queue_title)
+        "pattern_lock" -> stringResource(R.string.pattern_lock_title)
         "app_restrictions" -> navViewModel.selectedAppForRestrictions?.let {
             stringResource(R.string.manage_restrictions, it.name)
         } ?: stringResource(R.string.manage_app_restrictions)

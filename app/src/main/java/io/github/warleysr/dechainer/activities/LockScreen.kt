@@ -4,13 +4,6 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.biometric.AuthenticationRequest
-import androidx.biometric.AuthenticationResult
-import androidx.biometric.AuthenticationResultCallback
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
-import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
-import androidx.biometric.compose.rememberAuthenticationLauncher
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +31,7 @@ import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.ApkUpdateInstaller
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
 import io.github.warleysr.dechainer.data.FocusMode
+import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.screens.common.ApkUpdateDialog
 import io.github.warleysr.dechainer.screens.common.ApkUpdateIntroDialog
 import io.github.warleysr.dechainer.screens.common.UsageLimitsOverview
@@ -45,6 +39,7 @@ import io.github.warleysr.dechainer.screens.common.FocusSessionCard
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.durationText
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
+import io.github.warleysr.dechainer.security.PatternAuthManager
 import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
 import io.github.warleysr.dechainer.ui.theme.LocalDechainerThemeStyle
@@ -52,24 +47,23 @@ import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Entry gate of the app. Authentication is deliberately *not* triggered on open: the panic button
- * has to stay one tap away at all times, so the biometric prompt only runs when the user actually
- * asks to get in. Order is therefore: open -> "access app" -> biometrics. Challenges are no longer
- * part of opening the app: they run when a recovery session is started (see RecoveryGate).
+ * Entry gate of the app. Authentication is deliberately *not* triggered on open: Focus mode,
+ * usage limits, and the impulse panic button stay one tap away before unlocking, while entering
+ * rules/settings runs our custom in-app pattern lock (completely independent of system auth).
  */
 @Composable
 fun LockScreen(onAuthenticated: () -> Unit) {
-    var authError by remember { mutableStateOf<String?>(null) }
     var impulseRemaining by remember { mutableLongStateOf(-1L) }
     var confirmingImpulse by remember { mutableStateOf(false) }
     var showingLimits by remember { mutableStateOf(false) }
+    var patternMode by remember { mutableStateOf<PatternMode?>(null) }
 
     val context = LocalContext.current
     var focusStatus by remember { mutableStateOf(FocusMode.getStatus(context)) }
-    val recoveryGate = rememberRecoveryGate()
+    val recoveryGate = rememberRecoveryGate(PermanentRestrictionsManager.KEY_FOCUS_MODE)
 
-    // Updating apps needs no authentication: only APKs of apps that are already installed go through.
-    // Without the unknown sources restriction APKs install normally, so the updater is not offered.
+    // Updating apps needs no authentication: only APKs of other already-installed apps go through
+    // (FocusGuard self-updates are gated by DelayLockManager).
     val apkUpdatesAvailable = remember { ApkUpdateInstaller.isUnknownSourcesRestricted(context) }
     var showingApkIntro by remember { mutableStateOf(false) }
     var pickedApk by remember { mutableStateOf<Uri?>(null) }
@@ -77,55 +71,11 @@ fun LockScreen(onAuthenticated: () -> Unit) {
         pickedApk = uri
     }
 
-    fun proceedAfterAuthentication() {
-        authError = null
-        onAuthenticated()
-    }
-
-    val launcher = rememberAuthenticationLauncher(
-        resultCallback = object : AuthenticationResultCallback {
-            override fun onAuthResult(result: AuthenticationResult) {
-                when (result) {
-                    is AuthenticationResult.Success -> proceedAfterAuthentication()
-                    is AuthenticationResult.Error -> authError = result.errString.toString()
-                    else -> {}
-                }
-            }
-
-            override fun onAuthAttemptFailed() {
-                authError = context.getString(R.string.biometric_error)
-            }
-        }
-    )
-
     fun launchAuthentication() {
-        val biometricManager = BiometricManager.from(context)
-        val canUseBiometric = biometricManager.canAuthenticate(BIOMETRIC_STRONG) ==
-            BiometricManager.BIOMETRIC_SUCCESS
-        val canUseDeviceCredential = biometricManager.canAuthenticate(DEVICE_CREDENTIAL) ==
-            BiometricManager.BIOMETRIC_SUCCESS
-
         when {
-            canUseBiometric -> {
-                val request = AuthenticationRequest.biometricRequest(
-                    title = context.getString(R.string.biometric_title)
-                ) {
-                    setSubtitle(context.getString(R.string.biometric_subtitle))
-                }
-                launcher.launch(request)
-            }
-
-            canUseDeviceCredential -> {
-                val request = AuthenticationRequest.credentialRequest(
-                    title = context.getString(R.string.biometric_title)
-                ) {
-                    setSubtitle(context.getString(R.string.biometric_subtitle))
-                }
-                launcher.launch(request)
-            }
-
-            // No biometrics and no device credential configured: nothing to verify against.
-            else -> proceedAfterAuthentication()
+            PatternAuthManager.isPatternSet(context) -> patternMode = PatternMode.VERIFY
+            !PatternAuthManager.isExplicitlyDisabled(context) -> patternMode = PatternMode.CREATE
+            else -> onAuthenticated()
         }
     }
 
@@ -146,6 +96,19 @@ fun LockScreen(onAuthenticated: () -> Unit) {
         if (showingLimits) {
             BackHandler { showingLimits = false }
             UsageLimitsOverview(onClose = { showingLimits = false })
+            return@Surface
+        }
+
+        patternMode?.let { activePatternMode ->
+            BackHandler { patternMode = null }
+            PatternLockScreen(
+                mode = activePatternMode,
+                onSuccess = {
+                    patternMode = null
+                    onAuthenticated()
+                },
+                onCancel = { patternMode = null }
+            )
             return@Surface
         }
 
@@ -227,16 +190,6 @@ fun LockScreen(onAuthenticated: () -> Unit) {
                 focusSection()
                 Spacer(modifier = Modifier.height(16.dp))
                 secondaryButtons(true)
-
-                if (authError != null) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        authError!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center
-                    )
-                }
             }
         }
         }

@@ -14,21 +14,28 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
+import io.github.warleysr.dechainer.security.DelayLockGate
+import io.github.warleysr.dechainer.security.DelayLockManager
 import io.github.warleysr.dechainer.security.LockGate
-import io.github.warleysr.dechainer.security.PassThroughLockGate
 import io.github.warleysr.dechainer.security.SecurityManager
 import kotlinx.coroutines.delay
 
 /**
- * Gates a sensitive loosening action through [lockGate] (stubbed via [PassThroughLockGate] until
- * Milestone 2 wires `DelayLockManager`), while keeping tightening actions behind a 5s undo window.
+ * Gates a sensitive loosening action through [lockGate] (default [DelayLockGate]),
+ * while keeping tightening actions behind a 5s undo window.
  */
 class RecoveryGate(
     private val context: Context,
     private val permanentKey: String? = null,
-    private val lockGate: LockGate = PassThroughLockGate
+    private val lockGate: LockGate = DelayLockGate
 ) {
     var isPermanentBlockedDialogVisible by mutableStateOf(false)
+        private set
+
+    var queuedEntry by mutableStateOf<DelayLockManager.DelayEntry?>(null)
+        private set
+
+    var wasAlreadyPending by mutableStateOf(false)
         private set
 
     /** Whether a session is active — screens use this to enable/disable gated controls. */
@@ -50,6 +57,10 @@ class RecoveryGate(
         isPermanentBlockedDialogVisible = false
     }
 
+    fun dismissQueuedDialog() {
+        queuedEntry = null
+    }
+
     private fun checkBlocked(key: String?, onCancel: (() -> Unit)?): Boolean {
         if (key != null && PermanentRestrictionsManager.isPermanent(context, key)) {
             onCancel?.invoke()
@@ -66,10 +77,24 @@ class RecoveryGate(
 
     fun runForFeature(featureKey: String?, onCancel: (() -> Unit)? = null, action: () -> Unit) {
         if (checkBlocked(featureKey, onCancel)) return
-        if (SecurityManager.isSessionActive() || lockGate.isUnlocked(context)) {
+        if (SecurityManager.isSessionActive() || lockGate.isUnlocked(context, featureKey)) {
             action()
         } else {
-            lockGate.requestUnlock(context, featureKey, onCancel, action)
+            val effectiveKey = featureKey ?: DelayLockGate.DEFAULT_KEY
+            val wasPending = lockGate === DelayLockGate &&
+                DelayLockManager.getEntry(context, effectiveKey)?.status == DelayLockManager.EntryStatus.PENDING
+            lockGate.requestUnlock(
+                context = context,
+                featureKey = featureKey,
+                onCancel = {
+                    onCancel?.invoke()
+                    if (lockGate === DelayLockGate) {
+                        wasAlreadyPending = wasPending
+                        queuedEntry = DelayLockManager.getEntry(context, effectiveKey)
+                    }
+                },
+                onGranted = action
+            )
         }
     }
 
@@ -81,7 +106,7 @@ class RecoveryGate(
     fun changeForFeature(featureKey: String?, loosening: Boolean, onCancel: (() -> Unit)? = null, action: () -> Unit) {
         if (loosening && checkBlocked(featureKey, onCancel)) return
         if (loosening) runForFeature(featureKey, onCancel, action)
-        else if (SecurityManager.isSessionActive() || lockGate.isUnlocked(context)) action()
+        else if (SecurityManager.isSessionActive() || lockGate.isUnlocked(context, featureKey)) action()
         else PendingChange.schedule(
             messageForSeconds = { seconds ->
                 context.resources.getQuantityString(R.plurals.restriction_pending, seconds, seconds)
@@ -96,7 +121,7 @@ class RecoveryGate(
 @Composable
 fun rememberRecoveryGate(
     permanentKey: String? = null,
-    lockGate: LockGate = PassThroughLockGate
+    lockGate: LockGate = DelayLockGate
 ): RecoveryGate {
     val context = LocalContext.current
     val gate = remember(permanentKey, lockGate) { RecoveryGate(context, permanentKey, lockGate) }
@@ -126,6 +151,36 @@ fun RecoveryGateDialog(gate: RecoveryGate) {
             text = { Text(stringResource(R.string.permanent_banner_text)) },
             confirmButton = {
                 TextButton(onClick = { gate.dismissPermanentBlockedDialog() }) {
+                    Text(stringResource(R.string.close))
+                }
+            }
+        )
+    }
+
+    gate.queuedEntry?.let { entry ->
+        val remainingText = DelayLockManager.formatDurationDhm(entry.countdownRemainingMs)
+        AlertDialog(
+            onDismissRequest = { gate.dismissQueuedDialog() },
+            title = {
+                Text(
+                    stringResource(
+                        if (gate.wasAlreadyPending) R.string.delay_already_pending_title
+                        else R.string.delay_queued_title
+                    )
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        if (gate.wasAlreadyPending) R.string.delay_already_pending_text
+                        else R.string.delay_queued_text,
+                        entry.label,
+                        remainingText
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { gate.dismissQueuedDialog() }) {
                     Text(stringResource(R.string.close))
                 }
             }

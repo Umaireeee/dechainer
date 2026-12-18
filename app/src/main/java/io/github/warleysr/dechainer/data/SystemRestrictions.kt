@@ -4,12 +4,22 @@ import android.content.Context
 import android.os.UserManager
 
 object SystemRestrictions {
-    val recommendedKeys = listOf(
+    const val DISALLOW_ADD_CLONE_PROFILE = "no_add_clone_profile"
+
+    val osArmorKeys = listOf(
+        UserManager.DISALLOW_CONFIG_DATE_TIME,
         UserManager.DISALLOW_CONFIG_VPN,
-        UserManager.DISALLOW_CONFIG_PRIVATE_DNS,
+        UserManager.DISALLOW_DEBUGGING_FEATURES,
+        UserManager.DISALLOW_SAFE_BOOT,
         UserManager.DISALLOW_FACTORY_RESET,
+        UserManager.DISALLOW_ADD_USER,
+        UserManager.DISALLOW_ADD_MANAGED_PROFILE,
+        DISALLOW_ADD_CLONE_PROFILE,
+        UserManager.DISALLOW_USER_SWITCH,
         UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY
     )
+
+    val recommendedKeys: List<String> = osArmorKeys
 
     // Additional known vendor / Knox / OEM restrictions
     val additionalKeys = listOf(

@@ -17,6 +17,7 @@ import io.github.warleysr.dechainer.models.TimeWindow
 import io.github.warleysr.dechainer.models.TimeWindows
 import io.github.warleysr.dechainer.screens.common.isLooserLimit
 import io.github.warleysr.dechainer.screens.common.isLooserWindows
+import io.github.warleysr.dechainer.security.DelayLockManager
 import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.utils.LocaleUtils
 import io.github.warleysr.dechainer.utils.ScreenRuleMatcher
@@ -58,6 +59,7 @@ object ConfigBackupManager {
 
     enum class SkipReason {
         LOOSER_THAN_CURRENT,
+        QUEUED_FOR_DELAY,
         PROTECTED_BY_PERMANENT,
         REQUIRES_DEVICE_OWNER,
         APP_NOT_INSTALLED,
@@ -110,10 +112,11 @@ object ConfigBackupManager {
         data class Success(
             val appliedSettings: Set<SettingKey>,
             val skippedItems: List<SkippedItem>,
-            val deferredPermanent: DeferredPermanentChange?
+            val deferredPermanent: DeferredPermanentChange?,
+            val queuedDelayKeys: Set<String> = emptySet()
         ) : ImportOutcome {
             val hasUnappliedChanges: Boolean
-                get() = skippedItems.isNotEmpty() || deferredPermanent != null
+                get() = skippedItems.isNotEmpty() || deferredPermanent != null || queuedDelayKeys.isNotEmpty()
         }
 
         data object SessionRequired : ImportOutcome
@@ -124,6 +127,11 @@ object ConfigBackupManager {
 
     interface Environment {
         fun isSessionActive(context: Context): Boolean
+        fun isRuleUnlocked(context: Context, delayKey: String): Boolean =
+            isSessionActive(context) || DelayLockManager.isUnlocked(context, delayKey)
+        fun queueRuleUnlock(context: Context, delayKey: String, label: String) {
+            DelayLockManager.queueUnlock(context, delayKey, label)
+        }
         fun isDeviceOwner(): Boolean
         fun getActiveDpcRestrictions(): Set<String>
         fun addDpcRestriction(key: String): Boolean
@@ -150,10 +158,8 @@ object ConfigBackupManager {
     }
 
     val defaultEnvironment: Environment = object : Environment {
-        override fun isSessionActive(context: Context): Boolean {
-            // Temporary pass-through until Milestone 2 wires DelayLockManager.
-            return true
-        }
+        override fun isSessionActive(context: Context): Boolean =
+            SecurityManager.isSessionActive()
 
         override fun isDeviceOwner(): Boolean =
             runCatching { DeviceOwnerRepository.isDeviceOwner() }.getOrDefault(false)
@@ -361,56 +367,52 @@ object ConfigBackupManager {
             return ImportOutcome.UnsupportedVersion(schemaVersion)
         }
 
-        val isSessionActive = env.isSessionActive(context)
-        if (!isSessionActive && wouldLoosenAnyNonPermanentRestriction(context, root, env)) {
-            return ImportOutcome.SessionRequired
-        }
-
         return try {
             val applied = linkedSetOf<SettingKey>()
             val skipped = mutableListOf<SkippedItem>()
+            val queued = linkedSetOf<String>()
             val isDo = env.isDeviceOwner()
             val installedPackages = env.getInstalledPackages(context)
 
             root.optJSONObject("systemRestrictions")?.let {
-                importSystemRestrictions(context, it, isDo, isSessionActive, env, applied, skipped)
+                importSystemRestrictions(context, it, isDo, env, applied, skipped, queued)
             }
             root.optJSONObject("appPolicies")?.let {
-                importAppPolicies(context, it, isDo, isSessionActive, installedPackages, env, applied, skipped)
+                importAppPolicies(context, it, isDo, installedPackages, env, applied, skipped, queued)
             }
             root.optJSONObject("browserRestrictions")?.let {
-                importBrowserRestrictions(context, it, isDo, isSessionActive, env, applied, skipped)
+                importBrowserRestrictions(context, it, isDo, env, applied, skipped, queued)
             }
             root.optJSONObject("screenBlocker")?.let {
-                importScreenBlocker(context, it, isSessionActive, applied, skipped)
+                importScreenBlocker(context, it, env, applied, skipped, queued)
             }
             root.optJSONObject("impulseLock")?.let {
-                importImpulseLock(context, it, isSessionActive, applied, skipped)
+                importImpulseLock(context, it, env, applied, skipped, queued)
             }
             root.optJSONObject("focusMode")?.let {
-                importFocusMode(context, it, isSessionActive, applied, skipped)
+                importFocusMode(context, it, env, applied, skipped, queued)
             }
             root.optJSONArray("focusSchedules")?.let {
-                importFocusSchedules(context, it, isSessionActive, env, applied, skipped)
+                importFocusSchedules(context, it, env, applied, skipped, queued)
             }
             root.optJSONObject("colorFilters")?.let {
-                importColorFilters(context, it, isSessionActive, applied, skipped)
+                importColorFilters(context, it, env, applied, skipped, queued)
             }
             root.optJSONObject("usageWarnings")?.let {
                 importUsageWarnings(context, it, applied)
             }
             root.optJSONObject("trustedApps")?.let {
-                importTrustedApps(context, it, isDo, isSessionActive, env, applied, skipped)
+                importTrustedApps(context, it, isDo, env, applied, skipped, queued)
             }
             root.optJSONObject("hideApps")?.let {
                 importHideApps(context, it, isDo, applied, skipped)
             }
             root.optJSONObject("preferences")?.let {
-                importPreferences(context, it, isSessionActive, env, applied, skipped)
+                importPreferences(context, it, env, applied, skipped, queued)
             }
 
             val deferredPermanent = root.optJSONArray("permanentRestrictions")?.let {
-                importPermanentRestrictions(context, it, env)
+                importPermanentRestrictions(context, it, env, skipped, queued)
             }
 
             env.invalidateAppCache()
@@ -418,298 +420,13 @@ object ConfigBackupManager {
             ImportOutcome.Success(
                 appliedSettings = applied,
                 skippedItems = skipped,
-                deferredPermanent = deferredPermanent
+                deferredPermanent = deferredPermanent,
+                queuedDelayKeys = queued
             )
         } catch (t: Throwable) {
             Timber.e(t, "Failed to import configuration")
             ImportOutcome.Error(t.localizedMessage ?: "Import error")
         }
-    }
-
-    // -------------------------------------------------------------------------
-    // Pre-flight loosening detection (read-only)
-    // -------------------------------------------------------------------------
-
-    private fun wouldLoosenAnyNonPermanentRestriction(
-        context: Context,
-        root: JSONObject,
-        env: Environment
-    ): Boolean {
-        val selfPkg = context.packageName
-        val isDo = env.isDeviceOwner()
-
-        // 1. System restrictions (DPC + DNS)
-        root.optJSONObject("systemRestrictions")?.let { obj ->
-            if (isDo) {
-                val importedDpc = obj.optJSONArray("dpcRestrictions").toStringSet()
-                    .filterTo(mutableSetOf()) { it !in SystemRestrictions.excludedKeys }
-                val currentDpc = env.getActiveDpcRestrictions()
-                val removedNonPermanent = (currentDpc - importedDpc)
-                    .any { !PermanentRestrictionsManager.isDpcPermanent(context, it) }
-                if (removedNonPermanent) return true
-
-                val importedDns = obj.optString("privateDns", "").trim().ifEmpty { null }
-                val currentDns = env.getPrivateDns()?.trim()?.ifEmpty { null }
-                if (currentDns != null && importedDns != currentDns &&
-                    !PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_DNS_SETTINGS)
-                ) {
-                    return true
-                }
-            }
-        }
-
-        // 2. App policies
-        root.optJSONObject("appPolicies")?.let { obj ->
-            if (isDo) {
-                val importedBlocked = obj.optJSONArray("blockedApps").toStringSet() - selfPkg
-                val currentBlocked = context.getSharedPreferences(HIDDEN_APPS_PREFS, Context.MODE_PRIVATE)
-                    .getStringSet(KEY_HIDDEN_PACKAGES, emptySet()).orEmpty()
-                if ((currentBlocked - importedBlocked).isNotEmpty()) return true
-
-                val importedSuspended = obj.optJSONArray("suspendedApps").toStringSet() - selfPkg
-                val currentSuspended = context.getSharedPreferences(MANUAL_SUSPENSIONS_PREFS, Context.MODE_PRIVATE)
-                    .all.mapNotNull { (pkg, v) -> if (v == true) pkg else null }.toSet()
-                if ((currentSuspended - importedSuspended).isNotEmpty()) return true
-
-                val importedUninstall = obj.optJSONArray("uninstallBlockedApps").toStringSet() - selfPkg
-                val currentUninstall = env.getUninstallBlockedPackages(context)
-                if ((currentUninstall - importedUninstall).isNotEmpty()) return true
-            }
-
-            // Time limits
-            val dailyLimits = context.getSharedPreferences(AppTimeLimits.PREFS_NAME, Context.MODE_PRIVATE)
-            val weeklyLimits = context.getSharedPreferences(AppTimeLimits.WEEKLY_PREFS_NAME, Context.MODE_PRIVATE)
-            val currentLimits = AppTimeLimits.readAll(dailyLimits, weeklyLimits)
-            val importedLimits = parseImportedTimeLimits(obj.optJSONObject("timeLimits"), selfPkg)
-            if ((currentLimits.keys + importedLimits.keys).any { pkg ->
-                    isLooserLimit(currentLimits[pkg] ?: TimeLimit.NONE, importedLimits[pkg] ?: TimeLimit.NONE)
-                }
-            ) return true
-
-            // Time windows
-            val dailyWindows = context.getSharedPreferences(AppTimeWindows.PREFS_NAME, Context.MODE_PRIVATE)
-            val weeklyWindows = context.getSharedPreferences(AppTimeWindows.WEEKLY_PREFS_NAME, Context.MODE_PRIVATE)
-            val currentWindows = AppTimeWindows.readAll(dailyWindows, weeklyWindows)
-            val importedWindows = parseImportedTimeWindows(obj.optJSONObject("timeWindows"), selfPkg)
-            if ((currentWindows.keys + importedWindows.keys).any { pkg ->
-                    isLooserWindows(currentWindows[pkg] ?: TimeWindows.NONE, importedWindows[pkg] ?: TimeWindows.NONE)
-                }
-            ) return true
-
-            // Background media
-            val bgPrefs = context.getSharedPreferences(AppBackgroundMediaSettings.PREFS_NAME, Context.MODE_PRIVATE)
-            val currentBg = AppBackgroundMediaSettings.readAll(bgPrefs)
-            val importedBg = obj.optJSONArray("backgroundMediaApps").toStringSet() - selfPkg
-            if ((currentBg - importedBg).isNotEmpty()) return true
-
-            // App groups
-            obj.optJSONArray("groups")?.let { groupsArr ->
-                val currentGroups = decodeGroups(
-                    context.getSharedPreferences(AppGroupRepository.PREFS_NAME, Context.MODE_PRIVATE)
-                        .getString("groups", null)
-                )
-                val importedById = decodeGroups(groupsArr.toString()).associateBy { it.id }
-                if (currentGroups.any { cur ->
-                        val imp = importedById[cur.id]
-                        if (imp == null) {
-                            cur.timeLimit.isSet || cur.timeWindows.isSet || cur.trackBackgroundMedia
-                        } else {
-                            isLooserLimit(cur.timeLimit, imp.timeLimit) ||
-                                isLooserWindows(cur.timeWindows, imp.timeWindows) ||
-                                !imp.packageNames.containsAll(cur.packageNames) ||
-                                (cur.trackBackgroundMedia && !imp.trackBackgroundMedia)
-                        }
-                    }
-                ) return true
-            }
-        }
-
-        // 3. Browser restrictions
-        root.optJSONObject("browserRestrictions")?.let { obj ->
-            if (!PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS)) {
-                val currentLists = decodeBlockedLists(
-                    context.getSharedPreferences(BROWSER_PREFS, Context.MODE_PRIVATE)
-                        .getString("blocked_lists_json", null)
-                )
-                val importedLists = decodeBlockedLists(obj.optJSONArray("blockedLists")?.toString())
-                val currentSites = currentLists.flatMapTo(mutableSetOf()) { it.sites }
-                val importedSites = importedLists.flatMapTo(mutableSetOf()) { it.sites }
-                if ((currentSites - importedSites).isNotEmpty()) return true
-            }
-        }
-
-        // 4. Screen blocker
-        root.optJSONObject("screenBlocker")?.let { obj ->
-            if (!PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BLOCKED_ACTIVITIES)) {
-                val currentRules = ScreenBlockerRepository.getRules(context, forceRefresh = true)
-                val importedByTarget = ScreenBlockerRepository.decodeRules(obj.optJSONArray("rules")?.toString())
-                    .associateBy { it.targetKey() }
-                if (currentRules.any { cur ->
-                        val imp = importedByTarget[cur.targetKey()]
-                        imp == null || ScreenRuleMatcher.isLoosening(cur, imp)
-                    }
-                ) return true
-            }
-        }
-
-        // 5. Impulse lock
-        root.optJSONObject("impulseLock")?.let { obj ->
-            if (!PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_IMPULSE_LOCK)) {
-                if (impulseLockWouldLoosen(context, obj)) return true
-            }
-        }
-
-        // 9. Focus mode & schedules
-        if (!PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_FOCUS_MODE)) {
-            root.optJSONObject("focusMode")?.let { obj ->
-                if (focusModeWouldLoosen(context, obj)) return true
-            }
-            root.optJSONArray("focusSchedules")?.let { arr ->
-                val current = FocusScheduleStorage.getSchedules(context)
-                val importedById = FocusScheduleStorage.decode(arr.toString()).associateBy { it.id }
-                if (current.any { cur ->
-                        val imp = importedById[cur.id]
-                        if (imp == null) cur.enabled
-                        else (cur.enabled && !imp.enabled) || (cur.enabled && !imp.daysOfWeek.containsAll(cur.daysOfWeek))
-                    }
-                ) return true
-            }
-        }
-
-        // 10. Color filters
-        root.optJSONObject("colorFilters")?.let { obj ->
-            if (!PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS)) {
-                if (colorFiltersWouldLoosen(context, obj)) return true
-            }
-        }
-
-        // 11. Trusted apps
-        root.optJSONObject("trustedApps")?.let { obj ->
-            if (isDo && !PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_TRUSTED_APPS)) {
-                val currentPkgs = TrustedApps.getPackages(context)
-                val importedPkgs = obj.optJSONArray("packages").toStringSet() - selfPkg
-                if ((importedPkgs - currentPkgs).isNotEmpty()) return true
-                val limitsObj = obj.optJSONObject("limits")
-                if (limitsObj != null && TrustedApps.Limit.entries.any { limit ->
-                        limitsObj.has(limit.key) && limit.isLoosening(
-                            limitsObj.optInt(limit.key, TrustedApps.get(context, limit)).coerceIn(limit.min, limit.max),
-                            TrustedApps.get(context, limit)
-                        )
-                    }
-                ) return true
-            }
-        }
-
-        // Preferences (keep-alive)
-        root.optJSONObject("preferences")?.let { obj ->
-            if (obj.has("keepAliveEnabled") &&
-                AccessibilityKeepAliveSettings.isEnabled(context) &&
-                !obj.optBoolean("keepAliveEnabled", true)
-            ) return true
-        }
-
-        // 13. Permanent restrictions removal (removing permanent keys is loosening)
-        root.optJSONArray("permanentRestrictions")?.let { arr ->
-            val validAppKeys = PermanentRestrictionsManager.appFeatures.mapTo(mutableSetOf()) { it.key }
-            val importedKeys = arr.toStringSet().filterTo(mutableSetOf()) { key ->
-                key in validAppKeys ||
-                    (key.startsWith("dpc:") && key.removePrefix("dpc:") !in SystemRestrictions.excludedKeys)
-            }
-            val currentKeys = PermanentRestrictionsManager.getPermanentKeys(context)
-            if ((currentKeys - importedKeys).isNotEmpty()) return true
-        }
-
-        return false
-    }
-
-    private fun impulseLockWouldLoosen(context: Context, obj: JSONObject): Boolean {
-        val curAction = SecurityManager.getImpulseAction(context)
-        val impAction = obj.optString("impulseAction", curAction.name)
-            .let { runCatching { SecurityManager.ImpulseAction.valueOf(it) }.getOrDefault(curAction) }
-        if (curAction == SecurityManager.ImpulseAction.TIMER_AND_SUSPEND &&
-            impAction == SecurityManager.ImpulseAction.TIMER_ONLY
-        ) return true
-
-        val curDuration = SecurityManager.getImpulseDurationMinutes(context)
-        val impDuration = obj.optInt("impulseDurationMinutes", curDuration)
-            .coerceIn(SecurityManager.IMPULSE_MIN_DURATION_MINUTES, SecurityManager.IMPULSE_MAX_DURATION_MINUTES)
-        if (impDuration < curDuration) return true
-
-        val curApps = SecurityManager.getImpulseSuspendedApps(context)
-        val impApps = obj.optJSONArray("impulseSuspendedApps").toStringSet()
-        if (!impApps.containsAll(curApps)) return true
-
-        return false
-    }
-
-    private fun focusModeWouldLoosen(context: Context, obj: JSONObject): Boolean {
-        val curFocus = FocusMode.getFocusMinutes(context)
-        if (obj.optInt("focusMinutes", curFocus).coerceIn(FocusMode.FOCUS_MIN_MINUTES, FocusMode.FOCUS_MAX_MINUTES) < curFocus) return true
-
-        val curShort = FocusMode.getShortBreakMinutes(context)
-        if (obj.optInt("shortBreakMinutes", curShort).coerceIn(FocusMode.SHORT_BREAK_MIN_MINUTES, FocusMode.SHORT_BREAK_MAX_MINUTES) > curShort) return true
-
-        val curLong = FocusMode.getLongBreakMinutes(context)
-        if (obj.optInt("longBreakMinutes", curLong).coerceIn(FocusMode.LONG_BREAK_MIN_MINUTES, FocusMode.LONG_BREAK_MAX_MINUTES) > curLong) return true
-
-        val curCycles = FocusMode.getCyclesBeforeLongBreak(context)
-        if (obj.optInt("cyclesBeforeLongBreak", curCycles).coerceIn(FocusMode.CYCLES_MIN, FocusMode.CYCLES_MAX) < curCycles) return true
-
-        if (FocusMode.isAutoStartFocus(context) && !obj.optBoolean("autoStartFocus", true)) return true
-        if (!obj.optJSONArray("suspendedApps").toStringSet().containsAll(FocusMode.getApps(context))) return true
-        if (!obj.optJSONArray("suspendedGroups").toStringSet().containsAll(FocusMode.getGroupIds(context))) return true
-
-        val impRestrictions = obj.optJSONArray("focusRestrictions").toStringSet()
-            .filterTo(mutableSetOf()) { it !in SystemRestrictions.excludedKeys }
-        if (!impRestrictions.containsAll(FocusMode.getFocusRestrictions(context))) return true
-
-        return false
-    }
-
-    private fun colorFiltersWouldLoosen(context: Context, obj: JSONObject): Boolean {
-        val prefs = context.getSharedPreferences(ColorFilterSettings.PREFS_NAME, Context.MODE_PRIVATE)
-        ColorFilterSettings.migrate(prefs)
-        val curEnabled = ColorFilterSettings.isEnabled(prefs)
-        if (!curEnabled) return false
-
-        if (!obj.optBoolean("enabled", curEnabled)) return true
-
-        val curModes = ColorFilterSettings.loadModes(prefs)
-        val impModes = obj.optJSONArray("modes")?.toStringSet()
-            ?.mapNotNull { name -> ColorFilterMode.entries.firstOrNull { it.name == name } }
-            ?.filter { it.isAvailable }
-            ?.toSet() ?: curModes
-        if (!impModes.containsAll(curModes)) return true
-
-        val curIntensity = ColorFilterSettings.nightLightIntensity(prefs)
-        if (obj.optInt("nightLightIntensity", curIntensity).coerceIn(0, ColorFilterSettings.MAX_NIGHT_LIGHT_INTENSITY) < curIntensity) return true
-
-        val curTemp = ColorFilterSettings.nightLightTemperature(prefs)
-        val impTemp = obj.optInt("nightLightTemperature", curTemp)
-        if (impTemp in ColorFilterSettings.NIGHT_LIGHT_TEMPERATURES && impTemp > curTemp) return true
-
-        val curExtraDim = ColorFilterSettings.extraDimLevel(prefs)
-        if (obj.optInt("extraDimLevel", curExtraDim).coerceIn(0, 100) < curExtraDim) return true
-
-        val perModeObj = obj.optJSONObject("perMode")
-        ColorFilterMode.entries.forEach { mode ->
-            if (mode !in curModes) return@forEach
-            val mObj = perModeObj?.optJSONObject(mode.name) ?: return@forEach
-            val curWindows = ColorFilterSettings.loadWindows(prefs, mode)
-            val impWindows = decodeTimeWindowList(mObj.optJSONArray("windows"))
-            if (isLooserActiveFilterWindows(curWindows, impWindows)) return true
-
-            val curCov = ColorFilterSettings.loadCoverage(prefs, mode)
-            val impScope = mObj.optString("scope", curCov.scope.name)
-                .let { name -> ColorFilterScope.entries.firstOrNull { it.name == name } ?: curCov.scope }
-            val impCov = ColorFilterScope.Coverage(
-                scope = impScope,
-                excludedApps = mObj.optJSONArray("excludedApps").toStringSet(),
-                onlyApps = mObj.optJSONArray("onlyApps").toStringSet()
-            )
-            if (ColorFilterScope.isLoosening(curCov, impCov)) return true
-        }
-        return false
     }
 
     // -------------------------------------------------------------------------
@@ -867,10 +584,10 @@ object ConfigBackupManager {
         context: Context,
         obj: JSONObject,
         isDo: Boolean,
-        allowLoosening: Boolean,
         env: Environment,
         applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ) {
         val importedDpc = obj.optJSONArray("dpcRestrictions").toStringSet()
             .filterTo(mutableSetOf()) { it !in SystemRestrictions.excludedKeys }
@@ -891,23 +608,28 @@ object ConfigBackupManager {
                     }
                 }
                 val permBlocked = mutableListOf<String>()
-                val looserBlocked = mutableListOf<String>()
+                val queuedKeys = mutableListOf<String>()
                 toRemove.forEach { key ->
-                    when {
-                        PermanentRestrictionsManager.isDpcPermanent(context, key) -> permBlocked.add(key)
-                        allowLoosening -> {
+                    if (PermanentRestrictionsManager.isDpcPermanent(context, key)) {
+                        permBlocked.add(key)
+                    } else {
+                        val delayKey = DelayLockManager.sysRestrictionKey(key)
+                        if (env.isRuleUnlocked(context, delayKey)) {
                             if (env.clearDpcRestriction(key)) anyApplied = true
                             else skipped.add(SkippedItem(SettingKey.DPC_RESTRICTIONS, SkipReason.APPLY_FAILED, key))
+                        } else {
+                            env.queueRuleUnlock(context, delayKey, key)
+                            queued.add(delayKey)
+                            queuedKeys.add(key)
                         }
-                        else -> looserBlocked.add(key)
                     }
                 }
                 if (anyApplied) applied.add(SettingKey.DPC_RESTRICTIONS)
                 if (permBlocked.isNotEmpty()) {
                     skipped.add(SkippedItem(SettingKey.DPC_RESTRICTIONS, SkipReason.PROTECTED_BY_PERMANENT, permBlocked.sorted().joinToString(", ")))
                 }
-                if (looserBlocked.isNotEmpty()) {
-                    skipped.add(SkippedItem(SettingKey.DPC_RESTRICTIONS, SkipReason.LOOSER_THAN_CURRENT, looserBlocked.sorted().joinToString(", ")))
+                if (queuedKeys.isNotEmpty()) {
+                    skipped.add(SkippedItem(SettingKey.DPC_RESTRICTIONS, SkipReason.QUEUED_FOR_DELAY, queuedKeys.sorted().joinToString(", ")))
                 }
             }
         }
@@ -915,6 +637,8 @@ object ConfigBackupManager {
         val importedDns = obj.optString("privateDns", "").trim().ifEmpty { null }
         val currentDns = env.getPrivateDns()?.trim()?.ifEmpty { null }
         if (importedDns != currentDns) {
+            val dnsDelayKey = PermanentRestrictionsManager.KEY_DNS_SETTINGS
+            val dnsUnlocked = currentDns == null || env.isRuleUnlocked(context, dnsDelayKey)
             when {
                 !isDo && importedDns != null -> {
                     skipped.add(SkippedItem(SettingKey.PRIVATE_DNS, SkipReason.REQUIRES_DEVICE_OWNER, importedDns))
@@ -922,14 +646,16 @@ object ConfigBackupManager {
                 currentDns != null && PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_DNS_SETTINGS) -> {
                     skipped.add(SkippedItem(SettingKey.PRIVATE_DNS, SkipReason.PROTECTED_BY_PERMANENT, currentDns))
                 }
-                currentDns != null && !allowLoosening -> {
-                    skipped.add(SkippedItem(SettingKey.PRIVATE_DNS, SkipReason.LOOSER_THAN_CURRENT, currentDns))
+                currentDns != null && !dnsUnlocked -> {
+                    env.queueRuleUnlock(context, dnsDelayKey, "Private DNS")
+                    queued.add(dnsDelayKey)
+                    skipped.add(SkippedItem(SettingKey.PRIVATE_DNS, SkipReason.QUEUED_FOR_DELAY, currentDns))
                 }
                 importedDns != null && isDo -> {
                     if (env.setPrivateDns(importedDns)) applied.add(SettingKey.PRIVATE_DNS)
                     else skipped.add(SkippedItem(SettingKey.PRIVATE_DNS, SkipReason.APPLY_FAILED, importedDns))
                 }
-                importedDns == null && currentDns != null && isDo && allowLoosening -> {
+                importedDns == null && currentDns != null && isDo && dnsUnlocked -> {
                     if (env.clearPrivateDns()) applied.add(SettingKey.PRIVATE_DNS)
                     else skipped.add(SkippedItem(SettingKey.PRIVATE_DNS, SkipReason.APPLY_FAILED, currentDns))
                 }
@@ -966,11 +692,11 @@ object ConfigBackupManager {
         context: Context,
         obj: JSONObject,
         isDo: Boolean,
-        allowLoosening: Boolean,
         installedPackages: Set<String>,
         env: Environment,
         applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ) {
         val selfPkg = context.packageName
 
@@ -991,14 +717,19 @@ object ConfigBackupManager {
                     else if (env.setAppHidden(pkg, true)) anyApplied = true
                     else skipped.add(SkippedItem(SettingKey.BLOCKED_APPS, SkipReason.APPLY_FAILED, pkg))
                 }
-                if (toUnblock.isNotEmpty()) {
-                    if (allowLoosening) {
-                        toUnblock.forEach { pkg ->
-                            if (env.setAppHidden(pkg, false)) anyApplied = true
-                        }
+                val queuedUnblock = mutableListOf<String>()
+                toUnblock.forEach { pkg ->
+                    val delayKey = DelayLockManager.appBlockKey(pkg)
+                    if (env.isRuleUnlocked(context, delayKey)) {
+                        if (env.setAppHidden(pkg, false)) anyApplied = true
                     } else {
-                        skipped.add(SkippedItem(SettingKey.BLOCKED_APPS, SkipReason.LOOSER_THAN_CURRENT, toUnblock.sorted().joinToString(", ")))
+                        env.queueRuleUnlock(context, delayKey, "Unblock $pkg")
+                        queued.add(delayKey)
+                        queuedUnblock.add(pkg)
                     }
+                }
+                if (queuedUnblock.isNotEmpty()) {
+                    skipped.add(SkippedItem(SettingKey.BLOCKED_APPS, SkipReason.QUEUED_FOR_DELAY, queuedUnblock.sorted().joinToString(", ")))
                 }
                 if (anyApplied) applied.add(SettingKey.BLOCKED_APPS)
                 if (notInstalled.isNotEmpty()) {
@@ -1024,14 +755,19 @@ object ConfigBackupManager {
                     else if (env.setAppSuspended(pkg, true)) anyApplied = true
                     else skipped.add(SkippedItem(SettingKey.SUSPENDED_APPS, SkipReason.APPLY_FAILED, pkg))
                 }
-                if (toUnsuspend.isNotEmpty()) {
-                    if (allowLoosening) {
-                        toUnsuspend.forEach { pkg ->
-                            if (env.setAppSuspended(pkg, false)) anyApplied = true
-                        }
+                val queuedUnsuspend = mutableListOf<String>()
+                toUnsuspend.forEach { pkg ->
+                    val delayKey = DelayLockManager.appSuspendKey(pkg)
+                    if (env.isRuleUnlocked(context, delayKey)) {
+                        if (env.setAppSuspended(pkg, false)) anyApplied = true
                     } else {
-                        skipped.add(SkippedItem(SettingKey.SUSPENDED_APPS, SkipReason.LOOSER_THAN_CURRENT, toUnsuspend.sorted().joinToString(", ")))
+                        env.queueRuleUnlock(context, delayKey, "Unsuspend $pkg")
+                        queued.add(delayKey)
+                        queuedUnsuspend.add(pkg)
                     }
+                }
+                if (queuedUnsuspend.isNotEmpty()) {
+                    skipped.add(SkippedItem(SettingKey.SUSPENDED_APPS, SkipReason.QUEUED_FOR_DELAY, queuedUnsuspend.sorted().joinToString(", ")))
                 }
                 if (anyApplied) applied.add(SettingKey.SUSPENDED_APPS)
                 if (notInstalled.isNotEmpty()) {
@@ -1056,14 +792,19 @@ object ConfigBackupManager {
                     else if (env.setUninstallBlocked(pkg, true)) anyApplied = true
                     else skipped.add(SkippedItem(SettingKey.UNINSTALL_BLOCKED_APPS, SkipReason.APPLY_FAILED, pkg))
                 }
-                if (toAllowUninstall.isNotEmpty()) {
-                    if (allowLoosening) {
-                        toAllowUninstall.forEach { pkg ->
-                            if (env.setUninstallBlocked(pkg, false)) anyApplied = true
-                        }
+                val queuedUninstall = mutableListOf<String>()
+                toAllowUninstall.forEach { pkg ->
+                    val delayKey = DelayLockManager.appUninstallKey(pkg)
+                    if (env.isRuleUnlocked(context, delayKey)) {
+                        if (env.setUninstallBlocked(pkg, false)) anyApplied = true
                     } else {
-                        skipped.add(SkippedItem(SettingKey.UNINSTALL_BLOCKED_APPS, SkipReason.LOOSER_THAN_CURRENT, toAllowUninstall.sorted().joinToString(", ")))
+                        env.queueRuleUnlock(context, delayKey, "Allow uninstall $pkg")
+                        queued.add(delayKey)
+                        queuedUninstall.add(pkg)
                     }
+                }
+                if (queuedUninstall.isNotEmpty()) {
+                    skipped.add(SkippedItem(SettingKey.UNINSTALL_BLOCKED_APPS, SkipReason.QUEUED_FOR_DELAY, queuedUninstall.sorted().joinToString(", ")))
                 }
                 if (anyApplied) applied.add(SettingKey.UNINSTALL_BLOCKED_APPS)
                 if (notInstalled.isNotEmpty()) {
@@ -1083,7 +824,10 @@ object ConfigBackupManager {
             val current = currentLimits[pkg] ?: TimeLimit.NONE
             val imported = importedLimits[pkg] ?: TimeLimit.NONE
             if (current == imported) return@forEach
-            if (!allowLoosening && isLooserLimit(current, imported)) {
+            val delayKey = DelayLockManager.appLimitKey(pkg)
+            if (isLooserLimit(current, imported) && !env.isRuleUnlocked(context, delayKey)) {
+                env.queueRuleUnlock(context, delayKey, "Time limit $pkg")
+                queued.add(delayKey)
                 looserLimitPkgs.add(pkg)
             } else {
                 AppTimeLimits.write(dailyLimits, weeklyLimits, pkg, imported)
@@ -1092,7 +836,7 @@ object ConfigBackupManager {
         }
         if (anyLimitApplied) applied.add(SettingKey.APP_TIME_LIMITS)
         if (looserLimitPkgs.isNotEmpty()) {
-            skipped.add(SkippedItem(SettingKey.APP_TIME_LIMITS, SkipReason.LOOSER_THAN_CURRENT, looserLimitPkgs.sorted().joinToString(", ")))
+            skipped.add(SkippedItem(SettingKey.APP_TIME_LIMITS, SkipReason.QUEUED_FOR_DELAY, looserLimitPkgs.sorted().joinToString(", ")))
         }
 
         // 5. Per-app time windows
@@ -1106,7 +850,10 @@ object ConfigBackupManager {
             val current = currentWindows[pkg] ?: TimeWindows.NONE
             val imported = importedWindows[pkg] ?: TimeWindows.NONE
             if (current == imported) return@forEach
-            if (!allowLoosening && isLooserWindows(current, imported)) {
+            val delayKey = DelayLockManager.appWindowKey(pkg)
+            if (isLooserWindows(current, imported) && !env.isRuleUnlocked(context, delayKey)) {
+                env.queueRuleUnlock(context, delayKey, "Time windows $pkg")
+                queued.add(delayKey)
                 looserWindowPkgs.add(pkg)
             } else {
                 AppTimeWindows.write(dailyWindows, weeklyWindows, pkg, imported)
@@ -1115,7 +862,7 @@ object ConfigBackupManager {
         }
         if (anyWindowApplied) applied.add(SettingKey.APP_TIME_WINDOWS)
         if (looserWindowPkgs.isNotEmpty()) {
-            skipped.add(SkippedItem(SettingKey.APP_TIME_WINDOWS, SkipReason.LOOSER_THAN_CURRENT, looserWindowPkgs.sorted().joinToString(", ")))
+            skipped.add(SkippedItem(SettingKey.APP_TIME_WINDOWS, SkipReason.QUEUED_FOR_DELAY, looserWindowPkgs.sorted().joinToString(", ")))
         }
 
         // 6. Per-app background media tracking
@@ -1129,43 +876,41 @@ object ConfigBackupManager {
             addedBg.forEach { AppBackgroundMediaSettings.setEnabled(bgPrefs, it, true) }
             anyBgApplied = true
         }
-        if (removedBg.isNotEmpty()) {
-            if (allowLoosening) {
-                removedBg.forEach { AppBackgroundMediaSettings.setEnabled(bgPrefs, it, false) }
+        val queuedBg = mutableListOf<String>()
+        removedBg.forEach { pkg ->
+            val delayKey = DelayLockManager.appBgMediaKey(pkg)
+            if (env.isRuleUnlocked(context, delayKey)) {
+                AppBackgroundMediaSettings.setEnabled(bgPrefs, pkg, false)
                 anyBgApplied = true
             } else {
-                skipped.add(SkippedItem(SettingKey.APP_BACKGROUND_MEDIA, SkipReason.LOOSER_THAN_CURRENT, removedBg.sorted().joinToString(", ")))
+                env.queueRuleUnlock(context, delayKey, "Background media $pkg")
+                queued.add(delayKey)
+                queuedBg.add(pkg)
             }
+        }
+        if (queuedBg.isNotEmpty()) {
+            skipped.add(SkippedItem(SettingKey.APP_BACKGROUND_MEDIA, SkipReason.QUEUED_FOR_DELAY, queuedBg.sorted().joinToString(", ")))
         }
         if (anyBgApplied) applied.add(SettingKey.APP_BACKGROUND_MEDIA)
 
         // 8. App groups
         obj.optJSONArray("groups")?.let { groupsArr ->
-            importAppGroups(context, groupsArr, allowLoosening, env, applied, skipped)
+            importAppGroups(context, groupsArr, env, applied, skipped, queued)
         }
     }
 
     private fun importAppGroups(
         context: Context,
         groupsArr: JSONArray,
-        allowLoosening: Boolean,
         env: Environment,
         applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ) {
         val prefs = context.getSharedPreferences(AppGroupRepository.PREFS_NAME, Context.MODE_PRIVATE)
         val currentGroups = decodeGroups(prefs.getString("groups", null))
         val importedGroups = decodeGroups(groupsArr.toString())
         if (currentGroups.isEmpty() && importedGroups.isEmpty()) return
-
-        if (allowLoosening) {
-            if (importedGroups != currentGroups) {
-                prefs.edit { putString("groups", encodeGroups(importedGroups)) }
-                env.refreshAppGroupsCache()
-                applied.add(SettingKey.APP_GROUPS)
-            }
-            return
-        }
 
         val currentById = currentGroups.associateBy { it.id }
         val importedById = importedGroups.associateBy { it.id }
@@ -1175,17 +920,26 @@ object ConfigBackupManager {
 
         currentGroups.forEach { current ->
             val imported = importedById[current.id]
+            val delayKey = DelayLockManager.appGroupKey(current.id)
+            val unlocked = env.isRuleUnlocked(context, delayKey)
             if (imported == null) {
-                if (current.timeLimit.isSet || current.timeWindows.isSet || current.trackBackgroundMedia) {
+                val hasRestrictions = current.timeLimit.isSet || current.timeWindows.isSet || current.trackBackgroundMedia
+                if (hasRestrictions && !unlocked) {
+                    env.queueRuleUnlock(context, delayKey, current.name)
+                    queued.add(delayKey)
                     looserGroupNames.add(current.name)
+                    merged.add(current)
+                } else {
+                    anyApplied = true
                 }
-                merged.add(current)
             } else {
                 val isLooser = isLooserLimit(current.timeLimit, imported.timeLimit) ||
                     isLooserWindows(current.timeWindows, imported.timeWindows) ||
                     !imported.packageNames.containsAll(current.packageNames) ||
                     (current.trackBackgroundMedia && !imported.trackBackgroundMedia)
-                if (isLooser) {
+                if (isLooser && !unlocked) {
+                    env.queueRuleUnlock(context, delayKey, current.name)
+                    queued.add(delayKey)
                     looserGroupNames.add(current.name)
                     merged.add(current)
                 } else {
@@ -1211,7 +965,7 @@ object ConfigBackupManager {
             applied.add(SettingKey.APP_GROUPS)
         }
         if (looserGroupNames.isNotEmpty()) {
-            skipped.add(SkippedItem(SettingKey.APP_GROUPS, SkipReason.LOOSER_THAN_CURRENT, looserGroupNames.joinToString(", ")))
+            skipped.add(SkippedItem(SettingKey.APP_GROUPS, SkipReason.QUEUED_FOR_DELAY, looserGroupNames.joinToString(", ")))
         }
     }
 
@@ -1219,10 +973,10 @@ object ConfigBackupManager {
         context: Context,
         obj: JSONObject,
         isDo: Boolean,
-        allowLoosening: Boolean,
         env: Environment,
         applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ) {
         val prefs = context.getSharedPreferences(BROWSER_PREFS, Context.MODE_PRIVATE)
         val currentLists = decodeBlockedLists(prefs.getString("blocked_lists_json", null))
@@ -1230,8 +984,9 @@ object ConfigBackupManager {
 
         if (currentLists.isEmpty() && importedLists.isEmpty()) return
 
-        val isPermanent = PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS)
-        val canLoosen = allowLoosening && !isPermanent
+        val key = PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS
+        val isPermanent = PermanentRestrictionsManager.isPermanent(context, key)
+        val canLoosen = !isPermanent && env.isRuleUnlocked(context, key)
 
         if (canLoosen) {
             if (importedLists != currentLists) {
@@ -1251,10 +1006,14 @@ object ConfigBackupManager {
         val omittedSites = currentAllSites - importedAllSites
 
         if (omittedSites.isNotEmpty()) {
+            if (!isPermanent) {
+                env.queueRuleUnlock(context, key, "Browser restrictions")
+                queued.add(key)
+            }
             skipped.add(
                 SkippedItem(
                     SettingKey.BROWSER_RESTRICTIONS,
-                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.LOOSER_THAN_CURRENT
+                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.QUEUED_FOR_DELAY
                 )
             )
         }
@@ -1290,16 +1049,18 @@ object ConfigBackupManager {
     private fun importScreenBlocker(
         context: Context,
         obj: JSONObject,
-        allowLoosening: Boolean,
+        env: Environment,
         applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ) {
         val currentRules = ScreenBlockerRepository.getRules(context, forceRefresh = true)
         val importedRules = ScreenBlockerRepository.decodeRules(obj.optJSONArray("rules")?.toString())
         if (currentRules.isEmpty() && importedRules.isEmpty()) return
 
-        val isPermanent = PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BLOCKED_ACTIVITIES)
-        val canLoosen = allowLoosening && !isPermanent
+        val key = PermanentRestrictionsManager.KEY_BLOCKED_ACTIVITIES
+        val isPermanent = PermanentRestrictionsManager.isPermanent(context, key)
+        val canLoosen = !isPermanent && env.isRuleUnlocked(context, key)
 
         if (canLoosen) {
             if (importedRules != currentRules) {
@@ -1340,10 +1101,14 @@ object ConfigBackupManager {
             applied.add(SettingKey.SCREEN_BLOCKER)
         }
         if (anyBlocked) {
+            if (!isPermanent) {
+                env.queueRuleUnlock(context, key, "Blocked activities")
+                queued.add(key)
+            }
             skipped.add(
                 SkippedItem(
                     SettingKey.SCREEN_BLOCKER,
-                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.LOOSER_THAN_CURRENT
+                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.QUEUED_FOR_DELAY
                 )
             )
         }
@@ -1352,12 +1117,14 @@ object ConfigBackupManager {
     private fun importImpulseLock(
         context: Context,
         obj: JSONObject,
-        allowLoosening: Boolean,
+        env: Environment,
         applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ) {
-        val isPermanent = PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_IMPULSE_LOCK)
-        val canLoosen = allowLoosening && !isPermanent
+        val key = PermanentRestrictionsManager.KEY_IMPULSE_LOCK
+        val isPermanent = PermanentRestrictionsManager.isPermanent(context, key)
+        val canLoosen = !isPermanent && env.isRuleUnlocked(context, key)
         var anyApplied = false
         var anyBlocked = false
 
@@ -1396,10 +1163,14 @@ object ConfigBackupManager {
 
         if (anyApplied) applied.add(SettingKey.IMPULSE_LOCK)
         if (anyBlocked) {
+            if (!isPermanent) {
+                env.queueRuleUnlock(context, key, "Impulse lock")
+                queued.add(key)
+            }
             skipped.add(
                 SkippedItem(
                     SettingKey.IMPULSE_LOCK,
-                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.LOOSER_THAN_CURRENT
+                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.QUEUED_FOR_DELAY
                 )
             )
         }
@@ -1408,12 +1179,14 @@ object ConfigBackupManager {
     private fun importFocusMode(
         context: Context,
         obj: JSONObject,
-        allowLoosening: Boolean,
+        env: Environment,
         applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ) {
-        val isPermanent = PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_FOCUS_MODE)
-        val canLoosen = allowLoosening && !isPermanent
+        val key = PermanentRestrictionsManager.KEY_FOCUS_MODE
+        val isPermanent = PermanentRestrictionsManager.isPermanent(context, key)
+        val canLoosen = !isPermanent && env.isRuleUnlocked(context, key)
         var anyApplied = false
         var anyBlocked = false
 
@@ -1512,10 +1285,14 @@ object ConfigBackupManager {
 
         if (anyApplied) applied.add(SettingKey.FOCUS_MODE)
         if (anyBlocked) {
+            if (!isPermanent) {
+                env.queueRuleUnlock(context, key, "Focus mode")
+                queued.add(key)
+            }
             skipped.add(
                 SkippedItem(
                     SettingKey.FOCUS_MODE,
-                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.LOOSER_THAN_CURRENT
+                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.QUEUED_FOR_DELAY
                 )
             )
         }
@@ -1524,17 +1301,18 @@ object ConfigBackupManager {
     private fun importFocusSchedules(
         context: Context,
         arr: JSONArray,
-        allowLoosening: Boolean,
         env: Environment,
         applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ) {
         val current = FocusScheduleStorage.getSchedules(context)
         val imported = FocusScheduleStorage.decode(arr.toString())
         if (current.isEmpty() && imported.isEmpty()) return
 
-        val isPermanent = PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_FOCUS_MODE)
-        val canLoosen = allowLoosening && !isPermanent
+        val key = PermanentRestrictionsManager.KEY_FOCUS_MODE
+        val isPermanent = PermanentRestrictionsManager.isPermanent(context, key)
+        val canLoosen = !isPermanent && env.isRuleUnlocked(context, key)
 
         if (canLoosen) {
             if (imported != current) {
@@ -1583,10 +1361,14 @@ object ConfigBackupManager {
             applied.add(SettingKey.FOCUS_SCHEDULES)
         }
         if (anyBlocked) {
+            if (!isPermanent) {
+                env.queueRuleUnlock(context, key, "Focus mode")
+                queued.add(key)
+            }
             skipped.add(
                 SkippedItem(
                     SettingKey.FOCUS_SCHEDULES,
-                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.LOOSER_THAN_CURRENT
+                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.QUEUED_FOR_DELAY
                 )
             )
         }
@@ -1595,14 +1377,16 @@ object ConfigBackupManager {
     private fun importColorFilters(
         context: Context,
         obj: JSONObject,
-        allowLoosening: Boolean,
+        env: Environment,
         applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ) {
         val prefs = context.getSharedPreferences(ColorFilterSettings.PREFS_NAME, Context.MODE_PRIVATE)
         ColorFilterSettings.migrate(prefs)
-        val isPermanent = PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS)
-        val canLoosen = allowLoosening && !isPermanent
+        val key = PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS
+        val isPermanent = PermanentRestrictionsManager.isPermanent(context, key)
+        val canLoosen = !isPermanent && env.isRuleUnlocked(context, key)
 
         val currentEnabled = ColorFilterSettings.isEnabled(prefs)
         val currentModes = ColorFilterSettings.loadModes(prefs)
@@ -1718,10 +1502,14 @@ object ConfigBackupManager {
             applied.add(SettingKey.COLOR_FILTERS)
         }
         if (anyBlocked) {
+            if (!isPermanent) {
+                env.queueRuleUnlock(context, key, "Color filters")
+                queued.add(key)
+            }
             skipped.add(
                 SkippedItem(
                     SettingKey.COLOR_FILTERS,
-                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.LOOSER_THAN_CURRENT
+                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.QUEUED_FOR_DELAY
                 )
             )
         }
@@ -1751,10 +1539,10 @@ object ConfigBackupManager {
         context: Context,
         obj: JSONObject,
         isDo: Boolean,
-        allowLoosening: Boolean,
         env: Environment,
         applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ) {
         val currentPkgs = TrustedApps.getPackages(context)
         val importedPkgs = obj.optJSONArray("packages").toStringSet() - context.packageName
@@ -1764,8 +1552,9 @@ object ConfigBackupManager {
             return
         }
 
-        val isPermanent = PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_TRUSTED_APPS)
-        val canLoosen = allowLoosening && !isPermanent
+        val key = PermanentRestrictionsManager.KEY_TRUSTED_APPS
+        val isPermanent = PermanentRestrictionsManager.isPermanent(context, key)
+        val canLoosen = !isPermanent && env.isRuleUnlocked(context, key)
         var anyApplied = false
         var anyBlocked = false
 
@@ -1813,10 +1602,14 @@ object ConfigBackupManager {
             applied.add(SettingKey.TRUSTED_APPS)
         }
         if (anyBlocked) {
+            if (!isPermanent) {
+                env.queueRuleUnlock(context, key, "Trusted apps")
+                queued.add(key)
+            }
             skipped.add(
                 SkippedItem(
                     SettingKey.TRUSTED_APPS,
-                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.LOOSER_THAN_CURRENT
+                    if (isPermanent) SkipReason.PROTECTED_BY_PERMANENT else SkipReason.QUEUED_FOR_DELAY
                 )
             )
         }
@@ -1846,16 +1639,19 @@ object ConfigBackupManager {
     private fun importPreferences(
         context: Context,
         obj: JSONObject,
-        allowLoosening: Boolean,
         env: Environment,
         applied: MutableSet<SettingKey>,
-        skipped: MutableList<SkippedItem>
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ) {
         if (obj.has("keepAliveEnabled")) {
             val cur = AccessibilityKeepAliveSettings.isEnabled(context)
             val imp = obj.optBoolean("keepAliveEnabled", cur)
-            if (!allowLoosening && cur && !imp) {
-                skipped.add(SkippedItem(SettingKey.KEEP_ALIVE_NOTIFICATION, SkipReason.LOOSER_THAN_CURRENT))
+            val delayKey = DelayLockManager.KEY_KEEP_ALIVE
+            if (cur && !imp && !env.isRuleUnlocked(context, delayKey)) {
+                env.queueRuleUnlock(context, delayKey, "Persistent notification")
+                queued.add(delayKey)
+                skipped.add(SkippedItem(SettingKey.KEEP_ALIVE_NOTIFICATION, SkipReason.QUEUED_FOR_DELAY))
             } else if (imp != cur) {
                 AccessibilityKeepAliveSettings.setEnabled(context, imp)
                 applied.add(SettingKey.KEEP_ALIVE_NOTIFICATION)
@@ -1883,7 +1679,9 @@ object ConfigBackupManager {
     private fun importPermanentRestrictions(
         context: Context,
         arr: JSONArray,
-        env: Environment
+        env: Environment,
+        skipped: MutableList<SkippedItem>,
+        queued: MutableSet<String>
     ): DeferredPermanentChange? {
         val validAppKeys = PermanentRestrictionsManager.appFeatures.mapTo(mutableSetOf()) { it.key }
         val importedKeys = arr.toStringSet().filterTo(mutableSetOf()) { key ->
@@ -1896,15 +1694,36 @@ object ConfigBackupManager {
             return null
         }
 
+        val removedKeys = currentKeys - importedKeys
+        val canRemove = removedKeys.isEmpty() || env.isRuleUnlocked(context, DelayLockManager.KEY_PERMANENT_EDIT)
+        val effectiveTarget = if (canRemove) {
+            importedKeys
+        } else {
+            env.queueRuleUnlock(context, DelayLockManager.KEY_PERMANENT_EDIT, "Edit permanent restrictions")
+            queued.add(DelayLockManager.KEY_PERMANENT_EDIT)
+            skipped.add(
+                SkippedItem(
+                    SettingKey.PERMANENT_RESTRICTIONS,
+                    SkipReason.QUEUED_FOR_DELAY,
+                    removedKeys.sorted().joinToString(", ")
+                )
+            )
+            importedKeys + removedKeys
+        }
+
+        if (effectiveTarget == currentKeys) {
+            return null
+        }
+
         // Permanent restrictions, whenever different from current, only take effect after 48 hours.
         PermanentRestrictionsManager.schedulePendingImport(
             context = context,
-            targetKeys = importedKeys,
+            targetKeys = effectiveTarget,
             nowElapsed = env.nowElapsedRealtime()
         )
         return DeferredPermanentChange(
-            addedKeys = importedKeys - currentKeys,
-            removedKeys = currentKeys - importedKeys
+            addedKeys = effectiveTarget - currentKeys,
+            removedKeys = currentKeys - effectiveTarget
         )
     }
 
