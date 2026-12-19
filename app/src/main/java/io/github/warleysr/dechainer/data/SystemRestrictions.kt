@@ -7,9 +7,20 @@ object SystemRestrictions {
     val recommendedKeys = listOf(
         UserManager.DISALLOW_CONFIG_VPN,
         UserManager.DISALLOW_CONFIG_PRIVATE_DNS,
+        UserManager.DISALLOW_CONFIG_DATE_TIME,
         UserManager.DISALLOW_FACTORY_RESET,
         UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY
     )
+
+    /** Recommended protections surfaced in the Arm Lock checklist (all applied manually). */
+    val recommendedProtections: List<String> = (
+        recommendedKeys + listOf(
+            UserManager.DISALLOW_DEBUGGING_FEATURES,
+            UserManager.DISALLOW_SAFE_BOOT,
+            UserManager.DISALLOW_ADD_USER,
+            "no_add_clone_profile"
+        )
+    ).distinct()
 
     // Additional known vendor / Knox / OEM restrictions
     val additionalKeys = listOf(

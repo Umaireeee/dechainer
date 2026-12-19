@@ -1026,7 +1026,9 @@
     <string name="auto_relock_pending">Auto-relock in %1$s</string>
     <string name="unlock_pending">Unlocks in %1$s (monotonic)</string>
     <string name="lock_arm_confirm_title">Arm the lock?</string>
-    <string name="lock_arm_confirm_text">Arming applies self-protection policies that disable ADB/USB debugging, sideloading of unknown apps, safe boot, new users, and factory reset until you pass the active lock and disarm. Play Store updates to installed apps keep working. Continue?</string>
+    <string name="lock_arm_confirm_intro">No protections are enabled automatically when you arm the lock. Review the recommended protections below; any that are OFF will stay OFF unless you enable them manually.</string>
+    <string name="lock_arm_off_protections_header">Recommended protections currently OFF:</string>
+    <string name="lock_arm_all_protections_on">All recommended protections are currently ON.</string>
     <string name="lock_arm_confirm_button">Arm lock</string>
     <string name="change">Change</string>
     <string name="duration_minutes">Minutes</string>
@@ -1067,7 +1069,8 @@
     <string name="browser_policy_force_safesearch_desc">Sets ForceGoogleSafeSearch=true.</string>
     <string name="browser_policy_disable_doh">Disable browser DoH</string>
     <string name="browser_policy_disable_doh_desc">Sets DnsOverHttpsMode=off so system Private DNS cannot be bypassed.</string>
-    <string name="auto_locked_label">Auto-locked</string>
+    <string name="protect_app_from_uninstall">Protect App From Uninstall</string>
+    <string name="protect_app_from_uninstall_desc">Prevent uninstalling this app from system settings while this protection is enabled.</string>
 
     <string name="cold_turkey_lock_section">Cold Turkey lock</string>
     <string name="lock_status_armed">Armed</string>

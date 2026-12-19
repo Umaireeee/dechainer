@@ -23,7 +23,6 @@ class SystemEventReceiver : BroadcastReceiver() {
             }
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 MonotonicClockEngine.checkpointAll(context)
-                LockPolicyEngine.enforceArmorIfArmed(context)
                 LockPolicyEngine.processDueItems(context)
                 LockPolicyEngine.rescheduleAlarm(context)
                 restartKeepAliveIfNeeded(context)

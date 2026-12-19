@@ -121,7 +121,7 @@ class AccessibilityBootProtectionTest {
 
         assertEquals(Outcome.PENALTY_APPLIED, outcome)
         assertTrue(dpm.isPackageSuspended(admin, controlledApp))
-        assertTrue(context.getSystemService(UserManager::class.java).hasUserRestriction(UserManager.DISALLOW_INSTALL_APPS))
+        assertFalse(context.getSystemService(UserManager::class.java).hasUserRestriction(UserManager.DISALLOW_INSTALL_APPS))
         val launched = shadowOf(context as Application).nextStartedActivity
         assertEquals(AccessibilityRequestActivity::class.java.name, launched?.component?.className)
     }

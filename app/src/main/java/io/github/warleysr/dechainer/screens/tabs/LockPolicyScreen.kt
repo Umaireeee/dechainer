@@ -362,7 +362,7 @@ fun LockPolicyScreen() {
         AlertDialog(
             onDismissRequest = { pendingMode = null },
             title = { Text(stringResource(R.string.lock_arm_confirm_title)) },
-            text = { Text(stringResource(R.string.lock_arm_confirm_text)) },
+            text = { ArmLockConfirmChecklist() },
             confirmButton = {
                 Button(onClick = {
                     pendingMode = null

@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,8 +41,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.DeviceAdmin
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.LockPolicyEngine.LockMode
+import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.countdownText
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
@@ -278,7 +281,7 @@ fun ColdTurkeyLockCard(modifier: Modifier = Modifier) {
         AlertDialog(
             onDismissRequest = { pendingMode = null },
             title = { Text(stringResource(R.string.lock_arm_confirm_title)) },
-            text = { Text(stringResource(R.string.lock_arm_confirm_text)) },
+            text = { ArmLockConfirmChecklist() },
             confirmButton = {
                 Button(onClick = {
                     pendingMode = null
@@ -336,6 +339,66 @@ fun ColdTurkeyLockCard(modifier: Modifier = Modifier) {
     }
 
     RecoveryGateDialog(recoveryGate)
+}
+
+@Composable
+fun ArmLockConfirmChecklist() {
+    val context = LocalContext.current
+    val offProtections = remember {
+        val dpm = runCatching { DeviceAdmin.policyManager }.getOrNull()
+        val admin = DeviceAdmin.component
+        val restrictions = runCatching { dpm?.getUserRestrictions(admin) }.getOrNull()
+        buildList {
+            if (restrictions != null) {
+                SystemRestrictions.recommendedProtections.forEach { key ->
+                    if (!restrictions.getBoolean(key, false)) {
+                        val labelRes = SystemRestrictions.resolveStringRes(context, key)
+                        add(labelRes?.let { context.getString(it) } ?: key)
+                    }
+                }
+            }
+            val uninstallBlocked = runCatching {
+                dpm?.isUninstallBlocked(admin, context.packageName) == true
+            }.getOrDefault(false)
+            if (!uninstallBlocked) add(context.getString(R.string.protect_app_from_uninstall))
+            if (!LockPolicyEngine.isAutoQuarantineEnabled(context)) {
+                add(context.getString(R.string.auto_quarantine_new_apps))
+            }
+        }
+    }
+    Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.lock_arm_confirm_intro),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        if (offProtections.isEmpty()) {
+            Text(
+                text = stringResource(R.string.lock_arm_all_protections_on),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        } else {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.lock_arm_off_protections_header),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            offProtections.forEach { label ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = false, onCheckedChange = null, enabled = false)
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

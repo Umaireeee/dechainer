@@ -164,7 +164,6 @@ class DechainerApplication : Application() {
 
         // Re-arm exact wakeups for any pending queue items and catch up on quarantining.
         LockPolicyEngine.rescheduleAlarm(this)
-        LockPolicyEngine.enforceArmorIfArmed(this)
         AutoQuarantineManager.reconcile(this)
 
         if (AccessibilityKeepAliveSettings.isEnabled(this) && DechainerAccessibilityService.isServiceEnabled(this)) {

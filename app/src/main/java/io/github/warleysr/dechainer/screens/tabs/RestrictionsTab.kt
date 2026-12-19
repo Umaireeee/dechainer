@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Accessibility
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Web
@@ -33,6 +34,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
+import io.github.warleysr.dechainer.data.DeviceAdmin
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
@@ -68,11 +70,13 @@ fun RestrictionsTab(
     var dnsErrorRes by remember { mutableStateOf<Int?>(null) }
     var isApplyingDns by remember { mutableStateOf(false) }
     var autoQuarantineEnabled by remember { mutableStateOf(LockPolicyEngine.isAutoQuarantineEnabled(context)) }
+    var uninstallBlocked by remember { mutableStateOf(isSelfUninstallBlocked(context)) }
 
     val advancedBlockingRequired = stringResource(R.string.advanced_blocking_required)
 
     LifecycleResumeEffect(Unit) {
         autoQuarantineEnabled = LockPolicyEngine.isAutoQuarantineEnabled(context)
+        uninstallBlocked = isSelfUninstallBlocked(context)
         restrictionsViewModel.loadRestrictions()
         onPauseOrDispose { }
     }
@@ -107,6 +111,25 @@ fun RestrictionsTab(
                             ) {
                                 LockPolicyEngine.setAutoQuarantineEnabled(context, checked)
                                 autoQuarantineEnabled = checked
+                            }
+                        },
+                        uninstallBlocked = uninstallBlocked,
+                        onUninstallBlockedChange = { checked ->
+                            recoveryGate.change(
+                                loosening = uninstallBlocked && !checked,
+                                actionType = LockPolicyEngine.ACTION_SET_UNINSTALL_BLOCKED,
+                                targetKey = context.packageName,
+                                label = context.getString(R.string.protect_app_from_uninstall),
+                                payload = LockPolicyEngine.payload(checked, uninstallBlocked)
+                            ) {
+                                val succeeded = runCatching {
+                                    DeviceAdmin.policyManager.setUninstallBlocked(
+                                        DeviceAdmin.component,
+                                        context.packageName,
+                                        checked
+                                    )
+                                }.isSuccess
+                                if (succeeded) uninstallBlocked = checked
                             }
                         },
                         currentDns = runCatching { deviceOwnerViewModel.getPrivateDNS() }.getOrNull(),
@@ -359,6 +382,8 @@ private fun DeviceProtectionCard(
     recoveryGate: RecoveryGate,
     autoQuarantineEnabled: Boolean,
     onAutoQuarantineChange: (Boolean) -> Unit,
+    uninstallBlocked: Boolean,
+    onUninstallBlockedChange: (Boolean) -> Unit,
     currentDns: String?,
     onOpenDns: () -> Unit,
     onOpenBrowserRestrictions: () -> Unit,
@@ -426,6 +451,36 @@ private fun DeviceProtectionCard(
                 Switch(
                     checked = autoQuarantineEnabled,
                     onCheckedChange = onAutoQuarantineChange
+                )
+            }
+            HorizontalDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        stringResource(R.string.protect_app_from_uninstall),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        stringResource(R.string.protect_app_from_uninstall_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = uninstallBlocked,
+                    onCheckedChange = onUninstallBlockedChange
                 )
             }
         }
@@ -571,14 +626,12 @@ private fun RestrictionAccordion(
 
                     filteredKeys.forEach { key ->
                         val isPermanent = key in permanentDpcKeys
-                        val autoLocked = LockPolicyEngine.isAutoLockedWhileArmed(context, key)
                         RestrictionItem(
                             label = labelMap[key]?.let { stringResource(it) } ?: key,
                             value = key,
                             checked = viewModel.draftRestrictions[key] == true,
                             isApplied = viewModel.appliedRestrictions[key] == true,
                             isPermanent = isPermanent,
-                            autoLocked = autoLocked,
                             onCheckedChange = { checked ->
                                 if (!checked && isPermanent) {
                                     recoveryGate.showPermanentBlockedDialog()
@@ -601,7 +654,6 @@ fun RestrictionItem(
     checked: Boolean,
     isApplied: Boolean,
     isPermanent: Boolean = false,
-    autoLocked: Boolean = false,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -628,19 +680,6 @@ fun RestrictionItem(
         }
         if (isPermanent) {
             PermanentBadge(modifier = Modifier.padding(start = 8.dp))
-        } else if (autoLocked) {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = MaterialTheme.shapes.extraSmall,
-                modifier = Modifier.padding(start = 8.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.auto_locked_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    color = MaterialTheme.colorScheme.onErrorContainer
-                )
-            }
         } else if (isApplied) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -657,3 +696,8 @@ fun RestrictionItem(
         }
     }
 }
+
+private fun isSelfUninstallBlocked(context: Context): Boolean = runCatching {
+    val dpm = DeviceAdmin.policyManager
+    dpm.isUninstallBlocked(DeviceAdmin.component, context.packageName)
+}.getOrDefault(false)

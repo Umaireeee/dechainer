@@ -1,5 +1,6 @@
 package io.github.warleysr.dechainer.viewmodels
 
+import android.os.UserManager
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.ViewModel
 import io.github.warleysr.dechainer.data.DeviceAdmin
@@ -63,6 +64,10 @@ class RestrictionsViewModel : ViewModel() {
             val shouldEnable = draftRestrictions[key] ?: false
             if (shouldEnable) {
                 dpm.addUserRestriction(adminName, key)
+                if (key == UserManager.DISALLOW_CONFIG_DATE_TIME) {
+                    runCatching { dpm.setAutoTimeEnabled(adminName, true) }
+                    runCatching { dpm.setAutoTimeZoneEnabled(adminName, true) }
+                }
             } else if (currentlyAppliedRestrictions.containsKey(key)) {
                 dpm.clearUserRestriction(adminName, key)
             }

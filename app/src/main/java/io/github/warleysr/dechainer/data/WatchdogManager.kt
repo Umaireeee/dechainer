@@ -7,7 +7,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.os.UserManager
 import androidx.core.content.edit
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.DechainerDeviceAdminReceiver
@@ -55,7 +54,6 @@ object WatchdogManager {
     private const val KEY_ACC_LAST_PENALTY_BOOT = "acc_last_penalty_boot"
     private const val KEY_MEDIA_LAST_PENALTY_ELAPSED = "media_last_penalty_elapsed"
     private const val KEY_MEDIA_LAST_PENALTY_BOOT = "media_last_penalty_boot"
-    private const val KEY_ACC_ADDED_DISALLOW_INSTALL = "acc_added_disallow_install"
 
     private const val ACC_ALARM_REQUEST_CODE = 0x0A11AC
     private const val MEDIA_ALARM_REQUEST_CODE = 0x0A11ED
@@ -307,35 +305,6 @@ object WatchdogManager {
         }
     }
 
-    private fun enforceDisallowInstallApps(context: Context) {
-        val app = context.applicationContext
-        val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return
-        val admin = ComponentName(app, DechainerDeviceAdminReceiver::class.java)
-        if (!runCatching { dpm.isDeviceOwnerApp(app.packageName) }.getOrDefault(false)) return
-        val alreadyRestricted = runCatching {
-            dpm.getUserRestrictions(admin).getBoolean(UserManager.DISALLOW_INSTALL_APPS, false)
-        }.getOrDefault(false)
-        if (alreadyRestricted) return
-        prefs(app).edit(commit = true) { putBoolean(KEY_ACC_ADDED_DISALLOW_INSTALL, true) }
-        runCatching { dpm.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_APPS) }
-            .onFailure { Timber.w(it, "Failed to enforce DISALLOW_INSTALL_APPS in watchdog") }
-    }
-
-    private fun releaseDisallowInstallApps(context: Context) {
-        val app = context.applicationContext
-        val p = prefs(app)
-        if (!p.getBoolean(KEY_ACC_ADDED_DISALLOW_INSTALL, false)) return
-        val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return
-        val admin = ComponentName(app, DechainerDeviceAdminReceiver::class.java)
-        if (runCatching { dpm.isDeviceOwnerApp(app.packageName) }.getOrDefault(false) &&
-            !PermanentRestrictionsManager.isDpcPermanent(app, UserManager.DISALLOW_INSTALL_APPS)
-        ) {
-            runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_APPS) }
-                .onFailure { Timber.w(it, "Failed to clear DISALLOW_INSTALL_APPS in watchdog") }
-        }
-        p.edit(commit = true) { remove(KEY_ACC_ADDED_DISALLOW_INSTALL) }
-    }
-
     // ---------------------------------------------------------------------------------------------
     // Accessibility watchdog
     // ---------------------------------------------------------------------------------------------
@@ -354,7 +323,6 @@ object WatchdogManager {
             SuspensionReason.ACCESSIBILITY_DISABLED,
             "Accessibility watchdog cooldown"
         )
-        enforceDisallowInstallApps(app)
         scheduleAlarm(app, Watchdog.ACCESSIBILITY, remaining)
     }
 
@@ -375,7 +343,6 @@ object WatchdogManager {
             putStringSet(KEY_ACC_SUSPENDED, emptySet<String>())
         }
         unsuspendPackages(app, releasable)
-        releaseDisallowInstallApps(app)
         return true
     }
 
@@ -390,7 +357,6 @@ object WatchdogManager {
             putStringSet(KEY_ACC_SUSPENDED, emptySet<String>())
         }
         unsuspendPackages(app, held - mediaHeld - spamHeld)
-        releaseDisallowInstallApps(app)
     }
 
     fun onAccessibilityServiceConnected(context: Context) {
@@ -406,7 +372,6 @@ object WatchdogManager {
                     "Accessibility watchdog cooldown"
                 )
             }
-            enforceDisallowInstallApps(app)
             scheduleAlarm(app, Watchdog.ACCESSIBILITY, remaining)
         } else {
             releaseAccessibilityPenaltyIfDue(app)

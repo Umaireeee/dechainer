@@ -24,8 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Cold-Turkey style lock policy: one-way tightening/loosening rules, a per-item delay queue with
- * exact monotonic wakeups and auto-relock, the self-protection armor applied on arming, and the
- * fixed 72h nuclear removal timer.
+ * exact monotonic wakeups and auto-relock, and the fixed 72h nuclear removal timer.
  *
  * All persistent state lives in Device Protected Storage so the engine works during Direct Boot.
  */
@@ -39,8 +38,6 @@ object LockPolicyEngine {
     private const val KEY_AUTO_RELOCK_DURATION_MS = "auto_relock_duration_ms"
     private const val KEY_AUTO_QUARANTINE_ENABLED = "auto_quarantine_enabled"
     private const val KEY_QUEUE = "delay_queue"
-    private const val KEY_ARMOR_ADDED_KEYS = "armor_added_keys"
-    private const val KEY_ARMOR_SELF_UNINSTALL_BLOCKED = "armor_self_uninstall_blocked"
 
     const val MIN_GLOBAL_DELAY_MS = 5L * 60 * 1000
     const val MAX_GLOBAL_DELAY_MS = 30L * 24 * 60 * 60 * 1000
@@ -82,22 +79,6 @@ object LockPolicyEngine {
     const val ACTION_SET_AUTO_QUARANTINE = "set_auto_quarantine"
     const val ACTION_REMOVE_DEVICE_OWNER = "remove_device_owner"
     const val ACTION_EPHEMERAL = "ephemeral"
-
-    private const val ARMOR_NO_ADD_CLONE_PROFILE = "no_add_clone_profile"
-
-    /** DPM restrictions that are automatically locked while the Cold Turkey lock is armed. */
-    val ARMOR_RESTRICTION_KEYS: List<String> = listOf(
-        UserManager.DISALLOW_CONFIG_DATE_TIME,
-        UserManager.DISALLOW_DEBUGGING_FEATURES,
-        UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY,
-        UserManager.DISALLOW_SAFE_BOOT,
-        UserManager.DISALLOW_FACTORY_RESET,
-        UserManager.DISALLOW_ADD_USER,
-        ARMOR_NO_ADD_CLONE_PROFILE
-    )
-
-    fun isAutoLockedWhileArmed(context: Context, restrictionKey: String): Boolean =
-        isArmed(context) && restrictionKey in ARMOR_RESTRICTION_KEYS
 
     private val ALARM_REQUEST_CODE = 0x0D31A1
     private const val LOCKED_BOOT_RETRY_MS = 5000L
@@ -185,7 +166,7 @@ object LockPolicyEngine {
     }
 
     fun isAutoQuarantineEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_AUTO_QUARANTINE_ENABLED, true)
+        prefs(context).getBoolean(KEY_AUTO_QUARANTINE_ENABLED, false)
 
     fun setAutoQuarantineEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit(commit = true) { putBoolean(KEY_AUTO_QUARANTINE_ENABLED, enabled) }
@@ -195,14 +176,10 @@ object LockPolicyEngine {
         }
     }
 
-    /** Arms the lock in [mode], snapping network time first and then applying the self-protection armor. */
+    /** Arms the lock in [mode] without changing any restriction or toggle automatically. */
     fun arm(context: Context, mode: LockMode) {
         require(mode.isArmed) { "Use disarm() to leave the armed state" }
-        val previous = getLockMode(context)
         prefs(context).edit(commit = true) { putString(KEY_LOCK_MODE, mode.name) }
-        if (previous == LockMode.UNLOCKED) {
-            applyArmor(context)
-        }
         if (isAutoQuarantineEnabled(context)) {
             AutoQuarantineManager.onArmed(context)
         }
@@ -222,69 +199,6 @@ object LockPolicyEngine {
 
     private fun applyDisarmInternal(context: Context) {
         prefs(context).edit(commit = true) { putString(KEY_LOCK_MODE, LockMode.UNLOCKED.name) }
-        clearArmor(context)
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // Self-protection armor
-    // ---------------------------------------------------------------------------------------------
-
-    private fun applyArmor(context: Context) {
-        val dpm = runCatching { DeviceAdmin.policyManager }.getOrNull() ?: return
-        val admin = DeviceAdmin.component
-        val packageName = context.packageName
-        val isOwner = runCatching { dpm.isDeviceOwnerApp(packageName) }.getOrDefault(false)
-        if (!isOwner) return
-
-        // Snap to network time first so the monotonic/calendar baselines start from a truthful clock.
-        runCatching { dpm.setAutoTimeEnabled(admin, true) }
-            .onFailure { Timber.w(it, "setAutoTimeEnabled failed") }
-        runCatching { dpm.setAutoTimeZoneEnabled(admin, true) }
-            .onFailure { Timber.w(it, "setAutoTimeZoneEnabled failed") }
-
-        val current = runCatching { dpm.getUserRestrictions(admin) }.getOrNull() ?: Bundle()
-        val newlyAdded = prefs(context).getStringSet(KEY_ARMOR_ADDED_KEYS, emptySet()).orEmpty().toMutableSet()
-        ARMOR_RESTRICTION_KEYS.forEach { key ->
-            val alreadyActive = runCatching { current.getBoolean(key) }.getOrDefault(false)
-            runCatching { dpm.addUserRestriction(admin, key) }
-                .onSuccess { if (!alreadyActive) newlyAdded.add(key) }
-                .onFailure { Timber.w(it, "Failed to add armor restriction %s", key) }
-        }
-        prefs(context).edit(commit = true) { putStringSet(KEY_ARMOR_ADDED_KEYS, newlyAdded) }
-
-        val uninstallBlocked = runCatching { dpm.isUninstallBlocked(admin, packageName) }.getOrDefault(false)
-        if (!uninstallBlocked) {
-            runCatching {
-                dpm.setUninstallBlocked(admin, packageName, true)
-                prefs(context).edit(commit = true) { putBoolean(KEY_ARMOR_SELF_UNINSTALL_BLOCKED, true) }
-            }.onFailure { Timber.w(it, "Failed to block uninstall of self") }
-        }
-    }
-
-    /** Re-applies armor restrictions that were removed while armed (e.g. after a reboot). */
-    fun enforceArmorIfArmed(context: Context) {
-        if (isArmed(context)) applyArmor(context)
-    }
-
-    private fun clearArmor(context: Context) {
-        val dpm = runCatching { DeviceAdmin.policyManager }.getOrNull() ?: return
-        val admin = DeviceAdmin.component
-        val isOwner = runCatching { dpm.isDeviceOwnerApp(context.packageName) }.getOrDefault(false)
-        if (!isOwner) return
-
-        val added = prefs(context).getStringSet(KEY_ARMOR_ADDED_KEYS, emptySet()).orEmpty().toSet()
-        added.forEach { key ->
-            if (!PermanentRestrictionsManager.isDpcPermanent(context, key)) {
-                runCatching { dpm.clearUserRestriction(admin, key) }
-                    .onFailure { Timber.w(it, "Failed to clear armor restriction %s", key) }
-            }
-        }
-        prefs(context).edit(commit = true) { remove(KEY_ARMOR_ADDED_KEYS) }
-
-        if (prefs(context).getBoolean(KEY_ARMOR_SELF_UNINSTALL_BLOCKED, false)) {
-            runCatching { dpm.setUninstallBlocked(admin, context.packageName, false) }
-            prefs(context).edit(commit = true) { remove(KEY_ARMOR_SELF_UNINSTALL_BLOCKED) }
-        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -469,7 +383,6 @@ object LockPolicyEngine {
             // to now; BOTH boot broadcasts in the same boot keep counting monotonic time.
             saveQueue(context, queue.map { advanceItemClock(it, nowElapsed, bootCount) })
         }
-        enforceArmorIfArmed(context)
         processDueItems(context)
     }
 
@@ -801,8 +714,15 @@ object LockPolicyEngine {
                 obj.keys().forEach { key ->
                     val enabled = obj.optBoolean(key, false)
                     runCatching {
-                        if (enabled) dpm.addUserRestriction(admin, key)
-                        else dpm.clearUserRestriction(admin, key)
+                        if (enabled) {
+                            dpm.addUserRestriction(admin, key)
+                            if (key == UserManager.DISALLOW_CONFIG_DATE_TIME) {
+                                dpm.setAutoTimeEnabled(admin, true)
+                                dpm.setAutoTimeZoneEnabled(admin, true)
+                            }
+                        } else {
+                            dpm.clearUserRestriction(admin, key)
+                        }
                     }.onFailure { Timber.w(it, "Failed to apply DPM restriction %s", key) }
                 }
             }

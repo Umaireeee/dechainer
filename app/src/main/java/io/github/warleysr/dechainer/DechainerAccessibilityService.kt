@@ -20,7 +20,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.os.UserManager
 import android.provider.Settings
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -50,7 +49,6 @@ import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.MonotonicClockEngine
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.DeviceAdmin
-import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SuspensionLogRepository
 import io.github.warleysr.dechainer.data.WatchdogManager
 import io.github.warleysr.dechainer.models.SuspensionReason
@@ -299,9 +297,6 @@ class DechainerAccessibilityService : AccessibilityService() {
     companion object {
         private const val USAGE_WARNING_TICK_INTERVAL_MS = 2000L
 
-        private const val KEY_ACCESSIBILITY_ADDED_DISALLOW_INSTALL_APPS =
-            "accessibility_added_disallow_install_apps"
-
         var isRunning by mutableStateOf(false)
             private set
 
@@ -453,8 +448,8 @@ class DechainerAccessibilityService : AccessibilityService() {
 
         /**
          * What happens when the service goes away without [prepareServiceDisable]: the controlled apps (as
-         * of the last unbind) are suspended, installs are blocked and the user is asked to turn the service
-         * back on. [onServiceConnected] undoes it. Also applied when a trusted-apps pause can't turn the
+         * of the last unbind) are suspended and the user is asked to turn the service back on.
+         * [onServiceConnected] undoes it. Also applied when a trusted-apps pause can't turn the
          * service back on.
          */
         fun applyDisablePenalty(context: Context) {
@@ -463,19 +458,6 @@ class DechainerAccessibilityService : AccessibilityService() {
             val packages = securityPrefs.getStringSet(KEY_CONTROLLED_PACKAGES, emptySet()).orEmpty()
                 .ifEmpty { AccessibilityBootProtection.getControlledPackages(app) }
             suspendPackages(app, packages.toTypedArray(), reason = SuspensionReason.ACCESSIBILITY_DISABLED)
-
-            val dpm = app.getSystemService(DevicePolicyManager::class.java)
-            val admin = ComponentName(app, DechainerDeviceAdminReceiver::class.java)
-            if (dpm != null && dpm.isDeviceOwnerApp(app.packageName)) {
-                val alreadyRestricted = dpm.getUserRestrictions(admin)
-                    .getBoolean(UserManager.DISALLOW_INSTALL_APPS)
-                if (!alreadyRestricted) {
-                    securityPrefs.edit(commit = true) {
-                        putBoolean(KEY_ACCESSIBILITY_ADDED_DISALLOW_INSTALL_APPS, true)
-                    }
-                    dpm.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_APPS)
-                }
-            }
 
             app.startActivity(Intent(app, AccessibilityRequestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
@@ -585,17 +567,6 @@ class DechainerAccessibilityService : AccessibilityService() {
 
         if (AccessibilityKeepAliveSettings.isEnabled(this)) {
             AccessibilityKeepAliveService.start(this)
-        }
-
-        val dpm = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        val admin = ComponentName(this, DechainerDeviceAdminReceiver::class.java)
-        if (securityPrefs.getBoolean(KEY_ACCESSIBILITY_ADDED_DISALLOW_INSTALL_APPS, false)) {
-            securityPrefs.edit { remove(KEY_ACCESSIBILITY_ADDED_DISALLOW_INSTALL_APPS) }
-            if (dpm.isDeviceOwnerApp(packageName) &&
-                !PermanentRestrictionsManager.isDpcPermanent(this, UserManager.DISALLOW_INSTALL_APPS)
-            ) {
-                dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_APPS)
-            }
         }
 
         val packageFilter = IntentFilter().apply {
