@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import io.github.warleysr.dechainer.data.WatchdogManager
 import io.github.warleysr.dechainer.utils.ShizukuRunner
 import timber.log.Timber
 
@@ -20,6 +21,7 @@ class MediaSessionMonitorService : NotificationListenerService() {
         super.onListenerConnected()
         Timber.d("MediaSessionMonitorService connected")
         isConnected = true
+        WatchdogManager.onNotificationAccessRestored(applicationContext)
         onConnectionChanged?.invoke(true)
     }
 
@@ -27,6 +29,7 @@ class MediaSessionMonitorService : NotificationListenerService() {
         super.onListenerDisconnected()
         Timber.d("MediaSessionMonitorService disconnected")
         isConnected = false
+        WatchdogManager.onNotificationAccessRevoked(applicationContext)
         onConnectionChanged?.invoke(false)
     }
 

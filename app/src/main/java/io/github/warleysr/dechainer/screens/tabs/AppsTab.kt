@@ -31,9 +31,11 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.screens.common.NoDeviceOwnerPrivileges
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
+import io.github.warleysr.dechainer.screens.common.countdownText
 import io.github.warleysr.dechainer.screens.common.durationText
 import io.github.warleysr.dechainer.screens.common.isLooserLimit
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
@@ -118,6 +120,7 @@ fun AppsScreen(
     var showEditGroupDialog by remember { mutableStateOf<AppGroup?>(null) }
     var showNotificationAccessDialog by remember { mutableStateOf(false) }
     var usageRefreshTick by remember { mutableIntStateOf(0) }
+    var countdownTick by remember { mutableIntStateOf(0) }
     var isScreenResumed by remember { mutableStateOf(false) }
     var selectedGroupFilter by rememberSaveable { mutableStateOf<String?>(null) }
     val recoveryGate = rememberRecoveryGate()
@@ -137,8 +140,9 @@ fun AppsScreen(
 
     LaunchedEffect(isScreenResumed) {
         while (isScreenResumed) {
-            delay(5_000L)
-            usageRefreshTick++
+            delay(1_000L)
+            countdownTick++
+            if (countdownTick % 5 == 0) usageRefreshTick++
         }
     }
 
@@ -265,7 +269,7 @@ fun AppsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(filteredApps, key = { it.packageName }) { app ->
-                    AppRow(app, viewModel, usageRefreshTick) { selectedApp = app }
+                    AppRow(app, viewModel, usageRefreshTick, countdownTick) { selectedApp = app }
                 }
             }
         }
@@ -579,14 +583,34 @@ fun LimitUsageRow(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun AppRow(app: AppItem, viewModel: AppsViewModel, usageRefreshTick: Int = 0, onClick: () -> Unit) {
+fun AppRow(
+    app: AppItem,
+    viewModel: AppsViewModel,
+    usageRefreshTick: Int = 0,
+    countdownTick: Int = 0,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
     val group = remember(app.packageName, viewModel.groups) { viewModel.groupFor(app.packageName) }
     val appUsedMinutes = remember(app.packageName, usageRefreshTick) {
         if (app.timeLimit.isSet) viewModel.getAppUsage(app.packageName, inMinutes = true) else 0L
     }
     val groupUsedMinutes = remember(group?.id, usageRefreshTick) {
         if (group != null && group.timeLimit.isSet) viewModel.getGroupUsage(group.id, inMinutes = true) else 0L
+    }
+    val quarantined = remember(app.packageName, viewModel.apps) {
+        AutoQuarantineManager.isQuarantined(context, app.packageName)
+    }
+    val pendingCountdowns = remember(app.packageName, group?.id, countdownTick) {
+        val targetKeys = buildSet {
+            add(app.packageName)
+            group?.id?.let { add(it) }
+        }
+        LockPolicyEngine.getPendingItems(context)
+            .filter { it.targetKey in targetKeys }
+            .map { item -> item to LockPolicyEngine.getRemainingMs(context, item) }
     }
 
     DechainerCard(
@@ -666,10 +690,22 @@ fun AppRow(app: AppItem, viewModel: AppsViewModel, usageRefreshTick: Int = 0, on
                     )
                 }
 
-                val hasBadges = app.isUninstallBlocked || app.isUpdateBlocked || app.isSuspended
+                val hasBadges = app.isUninstallBlocked || app.isUpdateBlocked || app.isSuspended ||
+                    quarantined || pendingCountdowns.isNotEmpty()
                 if (hasBadges) {
                     Spacer(modifier = Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (quarantined) {
+                            StatusBadge(
+                                text = stringResource(R.string.quarantined_label),
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                         if (app.isUninstallBlocked) {
                             StatusBadge(
                                 text = stringResource(R.string.protected_label),
@@ -689,6 +725,25 @@ fun AppRow(app: AppItem, viewModel: AppsViewModel, usageRefreshTick: Int = 0, on
                                 text = stringResource(R.string.suspended),
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        pendingCountdowns.forEach { (item, remaining) ->
+                            val countdown = countdownText(remaining)
+                            StatusBadge(
+                                text = stringResource(
+                                    if (item.isRelock) R.string.app_relock_countdown else R.string.app_unlock_countdown,
+                                    countdown
+                                ),
+                                containerColor = if (item.isRelock) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                },
+                                contentColor = if (item.isRelock) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                }
                             )
                         }
                     }

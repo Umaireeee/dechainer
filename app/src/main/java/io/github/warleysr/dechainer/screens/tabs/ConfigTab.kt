@@ -234,64 +234,6 @@ fun ConfigTab(
                 )
             }
         }
-        val lockTitle = stringResource(R.string.lock_policy)
-        val lockDesc = stringResource(R.string.lock_policy_desc)
-        if (matches(lockTitle, lockDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Lock,
-                    headline = { SettingsItemTitle(lockTitle) },
-                    supportingText = lockDesc,
-                    trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("lock_policy") }
-                )
-            }
-        }
-        val advTitle = stringResource(R.string.activity_blocker)
-        val advDesc = stringResource(R.string.activity_blocker_description)
-        if (matches(advTitle, advDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Accessibility,
-                    headline = {
-                        ConfigHeadline(
-                            advTitle,
-                            PermanentRestrictionsManager.KEY_ACTIVITY_BLOCKER in permanentKeys
-                        )
-                    },
-                    supportingText = advDesc,
-                    trailingContent = {
-                        Switch(advancedBlocking, onCheckedChange = { checked ->
-                            val hasSecureSettings = DechainerAccessibilityService.hasSecureSettingsPermission(context)
-                            if (!hasSecureSettings && !Shizuku.pingBinder()) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(shizukuNotRunningMsg)
-                                }
-                                return@Switch
-                            }
-                            recoveryGate.changeForFeature(
-                                PermanentRestrictionsManager.KEY_ACTIVITY_BLOCKER,
-                                loosening = !checked,
-                                actionType = LockPolicyEngine.ACTION_SET_ACCESSIBILITY,
-                                targetKey = "accessibility",
-                                label = context.getString(R.string.activity_blocker),
-                                payload = LockPolicyEngine.payload(checked, !checked)
-                            ) {
-                                if (!checked) {
-                                    AccessibilityKeepAliveService.stop(context)
-                                    io.github.warleysr.dechainer.data.AccessibilityBootProtection.recordExpectedEnabled(context, false)
-                                    DechainerAccessibilityService.prepareServiceDisable()
-                                }
-                                viewModel.changeAccessibilityPermission(checked)
-                                if (checked) {
-                                    batteryExempt = BatteryOptimization.isExempt(context)
-                                }
-                            }
-                        })
-                    }
-                )
-            }
-        }
         val notifTitle = stringResource(R.string.persistent_notification)
         val notifDesc = stringResource(R.string.persistent_notification_desc)
         if (matches(notifTitle, notifDesc)) {
@@ -365,77 +307,6 @@ fun ConfigTab(
     }
 
     val contentNetworkItems = buildList<@Composable () -> Unit> {
-        val dnsTitle = stringResource(R.string.dns_settings)
-        val dnsDesc = stringResource(R.string.dns_description)
-        if (matches(dnsTitle, dnsDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Dns,
-                    headline = {
-                        ConfigHeadline(
-                            dnsTitle,
-                            PermanentRestrictionsManager.KEY_DNS_SETTINGS in permanentKeys
-                        )
-                    },
-                    supportingText = dnsDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        if (!viewModel.isDeviceOwner()) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(ownerPrivilegesFirstMsg)
-                            }
-                            return@SettingsGroupItem
-                        }
-                        dnsErrorRes = null
-                        showDnsDialog = true
-                    }
-                )
-            }
-        }
-        val browserTitle = stringResource(R.string.browser_restrictions)
-        val browserDesc = stringResource(R.string.browser_restrictions_desc)
-        if (matches(browserTitle, browserDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Web,
-                    headline = {
-                        ConfigHeadline(
-                            browserTitle,
-                            PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS in permanentKeys
-                        )
-                    },
-                    supportingText = browserDesc,
-                    trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("browser_restrictions") }
-                )
-            }
-        }
-        val actTitle = stringResource(R.string.blocked_activities)
-        val actDesc = stringResource(R.string.blocked_activities_desc)
-        if (matches(actTitle, actDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Block,
-                    headline = {
-                        ConfigHeadline(
-                            actTitle,
-                            PermanentRestrictionsManager.KEY_BLOCKED_ACTIVITIES in permanentKeys
-                        )
-                    },
-                    supportingText = actDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        if (!advancedBlocking) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(advancedBlockingRequiredMsg)
-                            }
-                            return@SettingsGroupItem
-                        }
-                        navViewModel.navigateTo("activity_blocker")
-                    }
-                )
-            }
-        }
         val torrentTitle = stringResource(R.string.block_torrents)
         val torrentDesc = stringResource(R.string.block_torrents_desc)
         if (matches(torrentTitle, torrentDesc)) {
@@ -609,6 +480,33 @@ fun ConfigTab(
                 )
             }
         }
+        val removeOwnerTitle = stringResource(R.string.remove_device_owner_standard)
+        val removeOwnerDesc = stringResource(R.string.remove_device_owner_standard_desc)
+        if (viewModel.isDeviceOwner() && matches(removeOwnerTitle, removeOwnerDesc)) {
+            add {
+                SettingsGroupItem(
+                    icon = Icons.Outlined.Lock,
+                    headline = {
+                        ConfigHeadline(
+                            removeOwnerTitle,
+                            PermanentRestrictionsManager.KEY_REMOVE_DEVICE_OWNER in permanentKeys
+                        )
+                    },
+                    supportingText = removeOwnerDesc,
+                    trailingContent = chevron,
+                    onClick = {
+                        recoveryGate.changeForFeature(
+                            PermanentRestrictionsManager.KEY_REMOVE_DEVICE_OWNER,
+                            loosening = true,
+                            actionType = LockPolicyEngine.ACTION_REMOVE_DEVICE_OWNER,
+                            targetKey = context.packageName,
+                            label = context.getString(R.string.remove_device_owner_standard),
+                            payload = null
+                        ) { viewModel.processDeviceOwnerPrivileges(remove = true) }
+                    }
+                )
+            }
+        }
         val forcedTitle = stringResource(R.string.forced_removal)
         val forcedDesc = stringResource(R.string.forced_removal_desc)
         if (matches(forcedTitle, forcedDesc)) {
@@ -704,6 +602,13 @@ fun ConfigTab(
         Pair(stringResource(R.string.config_section_security_diagnostics), securityDiagnosticsItems)
     ).filter { it.second.isNotEmpty() }
 
+    val lockSectionTitle = stringResource(R.string.cold_turkey_lock_section)
+    val lockSectionDesc = stringResource(R.string.lock_policy_desc)
+    val showColdTurkeyLock = matches(lockSectionTitle, lockSectionDesc)
+    val queueSectionTitle = stringResource(R.string.pending_queue_section)
+    val queueSectionDesc = stringResource(R.string.delay_queue_empty)
+    val showPendingQueue = matches(queueSectionTitle, queueSectionDesc)
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             OutlinedTextField(
@@ -729,7 +634,21 @@ fun ConfigTab(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp)
             ) {
-                if (sections.isEmpty()) {
+                if (showColdTurkeyLock) {
+                    item(key = "cold_turkey_lock") {
+                        SettingsSectionHeader(
+                            title = lockSectionTitle,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        ColdTurkeyLockCard(modifier = Modifier.padding(bottom = 8.dp))
+                    }
+                }
+                if (showPendingQueue) {
+                    item(key = "pending_queue") {
+                        PendingQueueCard(modifier = Modifier.padding(bottom = 8.dp))
+                    }
+                }
+                if (sections.isEmpty() && !showColdTurkeyLock && !showPendingQueue) {
                     item {
                         DechainerCard(
                             modifier = Modifier

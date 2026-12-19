@@ -6,9 +6,11 @@ import android.content.Intent
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.DechainerApplication
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
+import io.github.warleysr.dechainer.data.ActivitySpamBreaker
 import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.MonotonicClockEngine
+import io.github.warleysr.dechainer.data.WatchdogManager
 
 /**
  * Direct-boot-aware receiver that:
@@ -23,6 +25,7 @@ class AccessibilityBootReceiver : BroadcastReceiver() {
             Intent.ACTION_LOCKED_BOOT_COMPLETED -> {
                 MonotonicClockEngine.onBootCompleted(context)
                 LockPolicyEngine.onBootCompleted(context)
+                WatchdogManager.onLockedBootCompleted(context)
                 if (!DechainerAccessibilityService.isRunning) {
                     AccessibilityBootProtection.suspendControlledForBoot(context)
                 }
@@ -37,11 +40,13 @@ class AccessibilityBootReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED -> {
                 MonotonicClockEngine.onBootCompleted(context)
                 LockPolicyEngine.onBootCompleted(context)
+                ActivitySpamBreaker.reconcile(context)
                 AutoQuarantineManager.reconcile(context)
                 (context.applicationContext as? DechainerApplication)?.ensureUnlockedInitialized()
                 AccessibilityBootProtection.enforceIfUnexpectedlyDisabled(context)
             }
             Intent.ACTION_USER_UNLOCKED -> {
+                ActivitySpamBreaker.reconcile(context)
                 AutoQuarantineManager.reconcile(context)
                 LockPolicyEngine.processDueItems(context)
                 LockPolicyEngine.rescheduleAlarm(context)

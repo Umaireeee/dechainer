@@ -68,6 +68,7 @@ object LockPolicyEngine {
     const val ACTION_CLEAR_DPM_RESTRICTION = "clear_dpm_restriction"
     const val ACTION_SET_SCREEN_RULES = "set_screen_rules"
     const val ACTION_SET_BROWSER_LISTS = "set_browser_lists"
+    const val ACTION_SET_BROWSER_POLICY = "set_browser_policy"
     const val ACTION_SET_APP_RESTRICTIONS = "set_app_restrictions"
     const val ACTION_SET_ACCESSIBILITY = "set_accessibility"
     const val ACTION_SET_PERSISTENT_NOTIFICATION = "set_persistent_notification"
@@ -83,6 +84,20 @@ object LockPolicyEngine {
     const val ACTION_EPHEMERAL = "ephemeral"
 
     private const val ARMOR_NO_ADD_CLONE_PROFILE = "no_add_clone_profile"
+
+    /** DPM restrictions that are automatically locked while the Cold Turkey lock is armed. */
+    val ARMOR_RESTRICTION_KEYS: List<String> = listOf(
+        UserManager.DISALLOW_CONFIG_DATE_TIME,
+        UserManager.DISALLOW_DEBUGGING_FEATURES,
+        UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY,
+        UserManager.DISALLOW_SAFE_BOOT,
+        UserManager.DISALLOW_FACTORY_RESET,
+        UserManager.DISALLOW_ADD_USER,
+        ARMOR_NO_ADD_CLONE_PROFILE
+    )
+
+    fun isAutoLockedWhileArmed(context: Context, restrictionKey: String): Boolean =
+        isArmed(context) && restrictionKey in ARMOR_RESTRICTION_KEYS
 
     private val ALARM_REQUEST_CODE = 0x0D31A1
     private const val LOCKED_BOOT_RETRY_MS = 5000L
@@ -227,18 +242,9 @@ object LockPolicyEngine {
         runCatching { dpm.setAutoTimeZoneEnabled(admin, true) }
             .onFailure { Timber.w(it, "setAutoTimeZoneEnabled failed") }
 
-        val restrictions = listOf(
-            UserManager.DISALLOW_CONFIG_DATE_TIME,
-            UserManager.DISALLOW_DEBUGGING_FEATURES,
-            UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY,
-            UserManager.DISALLOW_SAFE_BOOT,
-            UserManager.DISALLOW_FACTORY_RESET,
-            UserManager.DISALLOW_ADD_USER,
-            ARMOR_NO_ADD_CLONE_PROFILE
-        )
         val current = runCatching { dpm.getUserRestrictions(admin) }.getOrNull() ?: Bundle()
         val newlyAdded = prefs(context).getStringSet(KEY_ARMOR_ADDED_KEYS, emptySet()).orEmpty().toMutableSet()
-        restrictions.forEach { key ->
+        ARMOR_RESTRICTION_KEYS.forEach { key ->
             val alreadyActive = runCatching { current.getBoolean(key) }.getOrDefault(false)
             runCatching { dpm.addUserRestriction(admin, key) }
                 .onSuccess { if (!alreadyActive) newlyAdded.add(key) }
@@ -510,7 +516,8 @@ object LockPolicyEngine {
                 ACTION_SET_BLOCK_TORRENTS,
                 ACTION_SET_SHUFFLE_KEYBOARD,
                 ACTION_SET_AUTO_RELOCK,
-                ACTION_SET_AUTO_QUARANTINE -> (applyValue as? Boolean)?.let { !it }
+                ACTION_SET_AUTO_QUARANTINE,
+                ACTION_SET_BROWSER_POLICY -> (applyValue as? Boolean)?.let { !it }
                 else -> null
             }
             inferred ?: return null
@@ -816,6 +823,14 @@ object LockPolicyEngine {
                 context.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE)
                     .edit(commit = true) { putString("blocked_lists_json", encoded) }
                 runCatching { BrowserRestrictionsManager(context).applyRestrictions() }
+            }
+            ACTION_SET_BROWSER_POLICY -> {
+                val enabled = value as? Boolean ?: return
+                if (targetKey.isNotBlank()) {
+                    runCatching {
+                        BrowserRestrictionsManager(context).setPolicyEnabled(targetKey, enabled)
+                    }
+                }
             }
             ACTION_SET_APP_RESTRICTIONS -> {
                 val encoded = value as? String ?: return

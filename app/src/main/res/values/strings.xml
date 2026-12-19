@@ -893,8 +893,8 @@
     <string name="trusted_apps_permanent">Trusted apps list and limits</string>
     <string name="trusted_apps_permanent_desc">Prevents adding trusted apps or relaxing their pause limits.</string>
 
-    <string name="persistent_notification">Persistent notification</string>
-    <string name="persistent_notification_desc">Runs a foreground service to prevent aggressive battery optimizations from killing the accessibility service</string>
+    <string name="persistent_notification">Optional keep-alive foreground service</string>
+    <string name="persistent_notification_desc">Off by default. Opt in to run a foreground service if an OEM battery killer stops the accessibility service</string>
     <string name="keep_alive_channel_name">Persistent service</string>
     <string name="keep_alive_channel_desc">Maintains the accessibility service running in the background</string>
     <string name="keep_alive_notification_title">Advanced blocking active</string>
@@ -1031,6 +1031,54 @@
     <string name="change">Change</string>
     <string name="duration_minutes">Minutes</string>
     <string name="duration_minutes_range">Enter minutes (%1$d to %2$d)</string>
+
+    <!-- Phase 3: activity blocker, dual watchdogs, Titanium policies, clean 3-tab UI -->
+    <string name="activity_blocked_message">Blocked by Déchaîner</string>
+    <string name="suspension_reason_notification_access_revoked">Notification access was revoked</string>
+    <string name="suspension_reason_blocked_activity_spam">Blocked activity spam</string>
+    <string name="quarantined_label">Quarantined</string>
+    <string name="app_unlock_countdown">Unlocks in %1$s</string>
+    <string name="app_relock_countdown">Relocks in %1$s</string>
+    <string name="time_days_hours">%1$dd %2$dh</string>
+    <string name="time_minutes_seconds">%1$dm %2$ds</string>
+
+    <string name="watchdog_section_title">Dual watchdogs</string>
+    <string name="watchdog_accessibility_title">Accessibility watchdog</string>
+    <string name="watchdog_accessibility_desc">Suspends controlled apps and locks installs if Accessibility is disabled or toggled off and on, with a mandatory monotonic cooldown.</string>
+    <string name="watchdog_notification_title">Notification access watchdog</string>
+    <string name="watchdog_notification_desc">Suspends media-tracked and controlled apps if Notification Access is revoked while Background Media Tracking is enabled.</string>
+    <string name="watchdog_status_protected">Protected</string>
+    <string name="watchdog_status_off">Off</string>
+    <string name="watchdog_status_revoked">Access revoked</string>
+    <string name="watchdog_penalty_cooldown">Penalty cooldown: %1$s</string>
+    <string name="watchdog_notification_idle">Idle (no background media tracking)</string>
+
+    <string name="device_protection_section">Device protection</string>
+    <string name="private_dns_pinned">Pinned: %1$s</string>
+    <string name="private_dns_none">Not pinned</string>
+    <string name="browser_titanium_policies">Browser &amp; Titanium policies</string>
+    <string name="browser_titanium_policies_desc">One-tap Chromium policy presets for Chrome, Brave, Edge, Vanadium and Titanium Browser.</string>
+    <string name="browser_restrictions_manage">Allowed browsers &amp; blocked sites</string>
+    <string name="browser_policy_lock_extensions">Lock extensions &amp; chrome:// pages</string>
+    <string name="browser_policy_lock_extensions_desc">Blocks chrome://extensions, chrome://flags, chrome://chrome-urls and all extensions.</string>
+    <string name="browser_policy_disable_incognito">Disable Incognito</string>
+    <string name="browser_policy_disable_incognito_desc">Sets IncognitoModeAvailability=1.</string>
+    <string name="browser_policy_force_safesearch">Force SafeSearch</string>
+    <string name="browser_policy_force_safesearch_desc">Sets ForceGoogleSafeSearch=true.</string>
+    <string name="browser_policy_disable_doh">Disable browser DoH</string>
+    <string name="browser_policy_disable_doh_desc">Sets DnsOverHttpsMode=off so system Private DNS cannot be bypassed.</string>
+    <string name="auto_locked_label">Auto-locked</string>
+
+    <string name="cold_turkey_lock_section">Cold Turkey lock</string>
+    <string name="lock_status_armed">Armed</string>
+    <string name="lock_status_unlocked">Unlocked</string>
+    <string name="pending_queue_section">Pending unlocks &amp; auto-relocks</string>
+    <string name="remove_device_owner_standard">Remove Device Owner</string>
+    <string name="remove_device_owner_standard_desc">Standard removal; obeys the Global Delay while the lock is armed.</string>
+    <string name="duration_custom_minutes">Custom minutes (%1$d–%2$d)</string>
+    <string name="tab_protection">Protection</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_lock_settings">Lock &amp; Settings</string>
 </resources>
 
 

@@ -33,12 +33,13 @@ import java.time.LocalTime
 import java.util.concurrent.TimeUnit
 import androidx.core.content.edit
 import io.github.warleysr.dechainer.activities.AccessibilityRequestActivity
-import io.github.warleysr.dechainer.activities.EmbeddedBrowserBlockedActivity
+import io.github.warleysr.dechainer.activities.BlockedActivityActivity
 import io.github.warleysr.dechainer.activities.OutsideTimeWindowActivity
 import io.github.warleysr.dechainer.activities.ReopeningLimitActivity
 import io.github.warleysr.dechainer.activities.TimeUpActivity
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
 import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
+import io.github.warleysr.dechainer.data.ActivitySpamBreaker
 import io.github.warleysr.dechainer.data.AppBackgroundMediaSettings
 import io.github.warleysr.dechainer.data.AppGroupRepository
 import io.github.warleysr.dechainer.data.AppRepository
@@ -51,6 +52,7 @@ import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.DeviceAdmin
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SuspensionLogRepository
+import io.github.warleysr.dechainer.data.WatchdogManager
 import io.github.warleysr.dechainer.models.SuspensionReason
 import io.github.warleysr.dechainer.data.ScreenBlockerRepository
 import io.github.warleysr.dechainer.data.UsageWarningSettings
@@ -67,14 +69,8 @@ import io.github.warleysr.dechainer.notifications.UsageWarningNotifier
 import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.utils.HomeScreenDetector
 import io.github.warleysr.dechainer.utils.ActiveUsageTracker
-import io.github.warleysr.dechainer.utils.EmbeddedBrowserDetector
 import io.github.warleysr.dechainer.utils.ScreenRuleMatcher
 import io.github.warleysr.dechainer.utils.WindowHierarchyTracker
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import timber.log.Timber
 import kotlin.math.max
 import java.lang.ref.WeakReference
@@ -111,12 +107,9 @@ class DechainerAccessibilityService : AccessibilityService() {
 
     private val windowHierarchyTracker = WindowHierarchyTracker()
     private val activityClassCache = HashMap<String, Boolean>()
-    private val browserRestrictionsSupportCache = HashMap<String, Boolean>()
-    private var lastScreenBlockElapsedMs = 0L
-    private var lastEmbeddedBrowserScanElapsedMs = 0L
-    private var lastEmbeddedBrowserBlockElapsedMs = 0L
-
-    private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private var lastBlockedActivityElapsedMs = 0L
+    private var lastBlockedActivityPackage: String? = null
+    private var unboundHandled = false
 
     private var usageWarningEnabled: Boolean = UsageWarningSettings.DEFAULT_ENABLED
     private var usageWarningStages: List<UsageAlertStage> = emptyList()
@@ -133,7 +126,6 @@ class DechainerAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != Intent.ACTION_PACKAGE_ADDED) return
             val packageName = intent.data?.encodedSchemeSpecificPart ?: return
-            browserRestrictionsSupportCache.remove(packageName)
 
             // ACTION_PACKAGE_ADDED is intentionally registered dynamically only (Android blocks
             // static implicit receivers for it). App updates must pass through untouched.
@@ -531,9 +523,7 @@ class DechainerAccessibilityService : AccessibilityService() {
             }
         }
 
-        private const val SCREEN_BLOCK_DEBOUNCE_MS = 450L
-        private const val EMBEDDED_BROWSER_SCAN_INTERVAL_MS = 500L
-        private const val EMBEDDED_BROWSER_BLOCK_DEBOUNCE_MS = 1500L
+        private const val BLOCKED_ACTIVITY_DEBOUNCE_MS = 450L
     }
 
     override fun onServiceConnected() {
@@ -576,10 +566,15 @@ class DechainerAccessibilityService : AccessibilityService() {
             Settings.Secure.getUriFor(Settings.Secure.ENABLED_INPUT_METHODS), false, inputMethodObserver
         )
 
+        unboundHandled = false
+        WatchdogManager.onAccessibilityServiceConnected(applicationContext)
+        ActivitySpamBreaker.reconcile(applicationContext)
         val blockedPackages = getControlledPackages()
         AccessibilityBootProtection.recordExpectedEnabled(applicationContext, true)
         persistControlledPackages()
-        suspendPackages(blockedPackages, false)
+        val heldByWatchdogs = WatchdogManager.getHeldPackages(applicationContext) +
+            ActivitySpamBreaker.getSuspendedPackages(applicationContext)
+        suspendPackages(blockedPackages.filter { it !in heldByWatchdogs }.toTypedArray(), false)
 
         // Must run after the un-suspend above, which would otherwise release a package that is
         // still serving an impulse block.
@@ -697,11 +692,20 @@ class DechainerAccessibilityService : AccessibilityService() {
 
         // Saved so a penalty applied while the service is off (or during Direct Boot) covers the same apps.
         persistControlledPackages()
+        unboundHandled = true
+        WatchdogManager.onAccessibilityServiceLost(applicationContext)
         if (!disablingService && !AccessibilityBootProtection.tryAutoReenable(this)) {
             applyDisablePenalty(this)
         }
 
         return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        if (!unboundHandled) {
+            WatchdogManager.onAccessibilityServiceLost(applicationContext)
+        }
+        super.onDestroy()
     }
 
     override fun onInterrupt() {
@@ -733,49 +737,113 @@ class DechainerAccessibilityService : AccessibilityService() {
         }
 
         // App tracking to control time limits and time between re-openings
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val newPackage = event.packageName?.toString() ?: return
-            val className = event.className?.toString() ?: ""
-            if (!isSwitch) return
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> handleWindowStateChanged(event, isSwitch)
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> inspectActiveWindowsForBlockedActivities()
+        }
+    }
 
-            if (newPackage != currentPackage) switchTo(newPackage)
+    private fun handleWindowStateChanged(event: AccessibilityEvent, isSwitch: Boolean) {
+        val newPackage = event.packageName?.toString() ?: return
+        val className = event.className?.toString() ?: ""
 
-            // Checked on every launcher event, not just on a package change: going from recents to home stays in the launcher.
-            if (pendingLeaves.isNotEmpty() && homeScreenDetector.isHomeScreen(event, rootInActiveWindow)) {
-                pendingLeaves.forEach { (pkg, leftAt) -> lastClosedTimes[pkg] = leftAt }
-                pendingLeaves.clear()
-            }
+        if (isSwitch && newPackage != currentPackage) switchTo(newPackage)
 
-            if (className.isNotBlank()) {
+        // Checked on every launcher event, not just on a package change: going from recents to home stays in the launcher.
+        if (isSwitch && pendingLeaves.isNotEmpty() && homeScreenDetector.isHomeScreen(event, null)) {
+            pendingLeaves.forEach { (pkg, leftAt) -> lastClosedTimes[pkg] = leftAt }
+            pendingLeaves.clear()
+        }
+
+        val currentPath: List<String> = if (className.isNotBlank()) {
+            if (isSwitch) {
                 val isActivity = isActivityClass(newPackage, className)
                 val liveWindowIds = getLiveAppWindowIds(newPackage)
-                val currentPath = windowHierarchyTracker.onWindowStateChanged(
+                windowHierarchyTracker.onWindowStateChanged(
                     packageName = newPackage,
                     className = className,
                     windowId = event.windowId,
                     isActivity = isActivity,
                     liveWindowIds = liveWindowIds
                 )
-                ScreenBlockerRepository.recordPath(applicationContext, newPackage, currentPath)
+            } else {
+                val tracked = windowHierarchyTracker.currentPath()
+                if (tracked.lastOrNull() == className) tracked else listOf(className)
+            }
+        } else {
+            windowHierarchyTracker.currentPath()
+        }
 
-                val totalMatch = compiledScreenRules.firstOrNull {
-                    it.mode == ScreenBlockMode.TOTAL &&
-                        ScreenRuleMatcher.matches(it, newPackage, currentPath)
-                }
-                if (totalMatch != null) {
-                    val nowMs = SystemClock.elapsedRealtime()
-                    if (nowMs - lastScreenBlockElapsedMs >= SCREEN_BLOCK_DEBOUNCE_MS) {
-                        lastScreenBlockElapsedMs = nowMs
-                        performGlobalAction(GLOBAL_ACTION_BACK)
-                    }
-                    return
+        if (isSwitch && className.isNotBlank()) {
+            ScreenBlockerRepository.recordPath(applicationContext, newPackage, currentPath)
+        }
+
+        val totalMatch = compiledScreenRules.firstOrNull {
+            it.mode == ScreenBlockMode.TOTAL &&
+                ScreenRuleMatcher.matches(it, newPackage, currentPath)
+        }
+        if (totalMatch != null) {
+            onBlockedActivityDetected(newPackage, currentPath)
+            return
+        }
+    }
+
+    /**
+     * On `TYPE_WINDOWS_CHANGED` every active application window is inspected (split-screen and
+     * floating windows included) so a blocked activity cannot hide in a secondary window.
+     */
+    private fun inspectActiveWindowsForBlockedActivities() {
+        if (compiledScreenRules.isEmpty()) return
+        val snapshots = runCatching {
+            windows.orEmpty().mapNotNull { window ->
+                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@mapNotNull null
+                val root = window.root ?: return@mapNotNull null
+                try {
+                    val pkg = root.packageName?.toString() ?: return@mapNotNull null
+                    if (pkg == packageName || pkg == SYSTEM_UI_PACKAGE) return@mapNotNull null
+                    WindowHierarchyTracker.ActiveWindowSnapshot(
+                        packageName = pkg,
+                        className = root.className?.toString(),
+                        windowId = window.id,
+                        isFocused = window.isFocused
+                    )
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    root.recycle()
                 }
             }
-            checkEmbeddedBrowser(newPackage, forceImmediate = true)
-        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            val pkg = currentPackage ?: return
-            checkEmbeddedBrowser(pkg)
+        }.getOrDefault(emptyList())
+
+        if (snapshots.isEmpty()) return
+        val match = windowHierarchyTracker.findBlockedActiveWindow(snapshots, compiledScreenRules)
+            ?: return
+        onBlockedActivityDetected(match.packageName, match.hierarchyPath)
+    }
+
+    private fun onBlockedActivityDetected(pkg: String, hierarchyPath: List<String>) {
+        val nowMs = SystemClock.elapsedRealtime()
+        if (pkg == lastBlockedActivityPackage && nowMs - lastBlockedActivityElapsedMs < BLOCKED_ACTIVITY_DEBOUNCE_MS) {
+            return
         }
+        lastBlockedActivityPackage = pkg
+        lastBlockedActivityElapsedMs = nowMs
+
+        ActivitySpamBreaker.recordBlockedActivity(applicationContext, pkg)
+        launchBlockerActivity(pkg)
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        Timber.d("Blocked activity: pkg=%s path=%s", pkg, hierarchyPath)
+    }
+
+    private fun launchBlockerActivity(pkg: String) {
+        val intent = Intent(this, BlockedActivityActivity::class.java).apply {
+            flags = FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+            putExtra(BlockedActivityActivity.EXTRA_BLOCKED_PACKAGE, pkg)
+        }
+        runCatching { startActivity(intent) }
     }
 
     private fun switchTo(newPackage: String) {
@@ -809,7 +877,6 @@ class DechainerAccessibilityService : AccessibilityService() {
         }.getOrNull() ?: return
         if (pkg == packageName || pkg == SYSTEM_UI_PACKAGE || pkg == currentPackage) return
         switchTo(pkg)
-        checkEmbeddedBrowser(pkg, forceImmediate = true)
     }
 
     /** Evaluates whether [event] is an app switch for app tracking. */
@@ -900,56 +967,6 @@ class DechainerAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
         }
         return result
-    }
-
-    private fun supportsBrowserRestrictionsCached(pkg: String): Boolean {
-        browserRestrictionsSupportCache[pkg]?.let { return it }
-        val supported = BrowserRestrictionsManager(applicationContext).supportsRestrictions(pkg)
-        if (browserRestrictionsSupportCache.size > 200) browserRestrictionsSupportCache.clear()
-        browserRestrictionsSupportCache[pkg] = supported
-        return supported
-    }
-
-    private fun checkEmbeddedBrowser(pkg: String, forceImmediate: Boolean = false) {
-        if (pkg == packageName || EmbeddedBrowserDetector.isExemptPackage(pkg)) return
-        if (supportsBrowserRestrictionsCached(pkg)) return
-        if (AppRepository.isManuallyUnsuspended(pkg)) return
-
-        val nowMs = SystemClock.elapsedRealtime()
-        if (nowMs - lastEmbeddedBrowserBlockElapsedMs < EMBEDDED_BROWSER_BLOCK_DEBOUNCE_MS) return
-        if (!forceImmediate && nowMs - lastEmbeddedBrowserScanElapsedMs < EMBEDDED_BROWSER_SCAN_INTERVAL_MS) return
-        lastEmbeddedBrowserScanElapsedMs = nowMs
-
-        val root = rootInActiveWindow ?: return
-        val result = try {
-            if (root.packageName?.toString() != pkg) null
-            else EmbeddedBrowserDetector.detect(pkg, root)
-        } finally {
-            root.recycle()
-        } ?: return
-
-        lastEmbeddedBrowserBlockElapsedMs = nowMs
-        Timber.d(
-            "Embedded browser detected in $pkg (signal=${result.signal}, host=${result.detectedHost})"
-        )
-        suspendPackage(pkg, reason = SuspensionReason.UNSUPPORTED_BROWSER, details = result.detectedHost)
-        showEmbeddedBrowserBlockedActivity(result.detectedHost)
-    }
-
-    private fun showEmbeddedBrowserBlockedActivity(detectedHost: String?) {
-        serviceScope.launch {
-            withContext(Dispatchers.Main) {
-                val intent = Intent(
-                    this@DechainerAccessibilityService, EmbeddedBrowserBlockedActivity::class.java
-                ).apply {
-                    flags = FLAG_ACTIVITY_NEW_TASK
-                    if (!detectedHost.isNullOrBlank()) {
-                        putExtra(EmbeddedBrowserBlockedActivity.EXTRA_HOST, detectedHost)
-                    }
-                }
-                startActivity(intent)
-            }
-        }
     }
 
     /**
@@ -1050,10 +1067,11 @@ class DechainerAccessibilityService : AccessibilityService() {
 
     private fun getControlledPackages(): Array<String> {
         val restrictedGroupPackages = AppGroupRepository.getGroups()
-            .filter { it.timeLimit.isSet || it.timeWindows.isNotEmpty() }
+            .filter { it.timeLimit.isSet || it.timeWindows.isNotEmpty() || it.trackBackgroundMedia }
             .flatMap { it.packageNames }
         val screenRulePackages = compiledScreenRules
             .mapNotNull { it.packageName.takeIf { pkg -> pkg.isNotBlank() } }
+        val mediaPackages = AppBackgroundMediaSettings.readAll(backgroundMediaPrefs)
 
         return screenRulePackages
             .union(limitPrefs.all.keys)
@@ -1062,6 +1080,7 @@ class DechainerAccessibilityService : AccessibilityService() {
             .union(timeWindowPrefs.all.keys)
             .union(weeklyTimeWindowPrefs.all.keys)
             .union(restrictedGroupPackages)
+            .union(mediaPackages)
             .toTypedArray()
     }
 

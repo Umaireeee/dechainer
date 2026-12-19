@@ -256,9 +256,9 @@ class MainActivity : ComponentActivity() {
                         if (!authenticated.value) return@Scaffold
 
                         val tabs = listOf(
-                            Pair("restrictions", stringResource(R.string.restrictions)),
-                            Pair("apps", stringResource(R.string.apps)),
-                            Pair("config", stringResource(R.string.config))
+                            Pair("restrictions", stringResource(R.string.tab_protection)),
+                            Pair("apps", stringResource(R.string.tab_apps)),
+                            Pair("config", stringResource(R.string.tab_lock_settings))
                         )
 
                         val selectedBaseTab = when (currentScreen) {

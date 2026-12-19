@@ -14,6 +14,20 @@ class WindowHierarchyTracker {
         val isActivity: Boolean
     )
 
+    data class ActiveWindowSnapshot(
+        val packageName: String,
+        val className: String?,
+        val windowId: Int,
+        val isFocused: Boolean
+    )
+
+    data class BlockedWindowMatch(
+        val packageName: String,
+        val hierarchyPath: List<String>,
+        val windowId: Int,
+        val className: String?
+    )
+
     private var activePackage: String? = null
     private val activeStack = mutableListOf<StackEntry>()
 
@@ -87,6 +101,70 @@ class WindowHierarchyTracker {
         if (packageName != activePackage) return emptyList()
         pruneClosedWindows(liveWindowIds, keepWindowId = -1)
         return currentPath()
+    }
+
+    /**
+     * Inspects every active application window (split-screen halves, floating/freeform windows
+     * included) on `TYPE_WINDOWS_CHANGED` and returns the first blocked-window match, if any.
+     * Only package/class metadata is inspected; no view hierarchy is traversed.
+     */
+    fun findBlockedActiveWindow(
+        windows: List<ActiveWindowSnapshot>,
+        rules: List<ScreenBlockRule>
+    ): BlockedWindowMatch? {
+        if (rules.isEmpty()) return null
+        windowLoop@ for (window in windows) {
+            val pkg = window.packageName
+            if (pkg.isBlank()) continue@windowLoop
+            val candidatePaths = candidatePathsFor(window)
+            ruleLoop@ for (rule in rules) {
+                if (rule.isLegacyClassOnly) {
+                    val targetClass = rule.hierarchyPath.firstOrNull() ?: continue@ruleLoop
+                    if (candidatePaths.any { it.lastOrNull() == targetClass } || window.className == targetClass) {
+                        return BlockedWindowMatch(
+                            packageName = pkg,
+                            hierarchyPath = listOf(targetClass),
+                            windowId = window.windowId,
+                            className = window.className
+                        )
+                    }
+                } else if (rule.packageName == pkg) {
+                    val matches = if (rule.hierarchyPath.isEmpty()) {
+                        true
+                    } else {
+                        candidatePaths.any { ScreenRuleMatcher.matches(rule, pkg, it) }
+                    }
+                    if (matches) {
+                        return BlockedWindowMatch(
+                            packageName = pkg,
+                            hierarchyPath = if (rule.hierarchyPath.isEmpty()) {
+                                candidatePaths.firstOrNull() ?: emptyList()
+                            } else {
+                                rule.hierarchyPath
+                            },
+                            windowId = window.windowId,
+                            className = window.className
+                        )
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun candidatePathsFor(window: ActiveWindowSnapshot): List<List<String>> {
+        val paths = mutableListOf<List<String>>()
+        if (activePackage == window.packageName && activeStack.isNotEmpty()) {
+            paths.add(currentPath())
+        }
+        val className = window.className
+        if (!className.isNullOrBlank()) {
+            paths.add(listOf(className))
+        }
+        if (paths.isEmpty()) {
+            paths.add(emptyList())
+        }
+        return paths.distinct()
     }
 
     private fun pruneClosedWindows(liveWindowIds: Set<Int>, keepWindowId: Int) {

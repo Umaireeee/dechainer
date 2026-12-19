@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeViewTextChanged|typeViewFocused|typeViewClicked|typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackSpoken"
-    android:accessibilityFlags="flagIncludeNotImportantViews|flagRetrieveInteractiveWindows|flagReportViewIds"
-    android:notificationTimeout="100"
-    android:settingsActivity="io.github.warleysr.dechainer.MainActivity"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
+    android:notificationTimeout="0"
+    android:settingsActivity="io.github.warleysr.dechainer.activities.MainActivity"
     android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_description"
-    android:canTakeScreenshot="true"
+    android:canTakeScreenshot="false"
     />

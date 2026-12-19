@@ -19,6 +19,7 @@ import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
 import io.github.warleysr.dechainer.data.LockPolicyEngine
+import io.github.warleysr.dechainer.data.WatchdogManager
 import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
 import io.github.warleysr.dechainer.utils.LocaleUtils
 import kotlinx.coroutines.CoroutineScope
@@ -54,7 +55,14 @@ class DechainerApplication : Application() {
 
     private val accessibilitySettingObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
+            WatchdogManager.onAccessibilitySettingChanged(this@DechainerApplication)
             AccessibilityBootProtection.enforceIfUnexpectedlyDisabled(this@DechainerApplication)
+        }
+    }
+
+    private val notificationAccessObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            WatchdogManager.onNotificationAccessChanged(this@DechainerApplication)
         }
     }
 
@@ -131,6 +139,13 @@ class DechainerApplication : Application() {
             false,
             accessibilitySettingObserver
         )
+        contentResolver.registerContentObserver(
+            Settings.Secure.getUriFor("enabled_notification_listeners"),
+            false,
+            notificationAccessObserver
+        )
+        WatchdogManager.onAccessibilitySettingChanged(this)
+        WatchdogManager.onNotificationAccessChanged(this)
 
         applicationScope.launch {
             CrashLogRepository.captureHistoricalProcessExits(this@DechainerApplication)

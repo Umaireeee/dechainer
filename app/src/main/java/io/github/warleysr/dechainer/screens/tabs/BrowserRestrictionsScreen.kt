@@ -24,12 +24,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.screens.common.PermanentRestrictionBanner
+import io.github.warleysr.dechainer.screens.common.RecoveryGate
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
@@ -150,6 +152,22 @@ fun BrowserRestrictionsScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(24.dp))
+            }
+
+            item {
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    stringResource(R.string.browser_titanium_policies),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    stringResource(R.string.browser_titanium_policies_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                BrowserPolicyToggles(recoveryGate = recoveryGate)
+                Spacer(Modifier.height(24.dp))
             }
 
             item {
@@ -285,6 +303,95 @@ fun BrowserRestrictionsScreen(
     }
 
     RecoveryGateDialog(recoveryGate)
+}
+
+private data class BrowserPolicyOption(
+    val key: String,
+    val titleRes: Int,
+    val descriptionRes: Int
+)
+
+@Composable
+fun BrowserPolicyToggles(
+    recoveryGate: RecoveryGate,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val manager = remember { BrowserRestrictionsManager(context) }
+    var flags by remember { mutableStateOf(manager.readPolicyFlags()) }
+
+    LifecycleResumeEffect(Unit) {
+        flags = manager.readPolicyFlags()
+        onPauseOrDispose { }
+    }
+
+    val options = listOf(
+        BrowserPolicyOption(
+            BrowserRestrictionsManager.POLICY_LOCK_EXTENSIONS,
+            R.string.browser_policy_lock_extensions,
+            R.string.browser_policy_lock_extensions_desc
+        ),
+        BrowserPolicyOption(
+            BrowserRestrictionsManager.POLICY_DISABLE_INCOGNITO,
+            R.string.browser_policy_disable_incognito,
+            R.string.browser_policy_disable_incognito_desc
+        ),
+        BrowserPolicyOption(
+            BrowserRestrictionsManager.POLICY_FORCE_SAFESEARCH,
+            R.string.browser_policy_force_safesearch,
+            R.string.browser_policy_force_safesearch_desc
+        ),
+        BrowserPolicyOption(
+            BrowserRestrictionsManager.POLICY_DISABLE_DOH,
+            R.string.browser_policy_disable_doh,
+            R.string.browser_policy_disable_doh_desc
+        )
+    )
+
+    DechainerCard(modifier = modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+            options.forEachIndexed { index, option ->
+                if (index > 0) SettingsGroupDivider()
+                val enabled = flags[option.key] ?: true
+                val toggle: (Boolean) -> Unit = { checked ->
+                    val loosening = enabled && !checked
+                    recoveryGate.change(
+                        loosening = loosening,
+                        actionType = LockPolicyEngine.ACTION_SET_BROWSER_POLICY,
+                        targetKey = option.key,
+                        label = context.getString(option.titleRes),
+                        payload = LockPolicyEngine.payload(checked, enabled)
+                    ) {
+                        manager.setPolicyEnabled(option.key, checked)
+                        flags = manager.readPolicyFlags()
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { toggle(!enabled) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            stringResource(option.titleRes),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            stringResource(option.descriptionRes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { checked -> toggle(checked) }
+                    )
+                }
+            }
+        }
+    }
 }
 
 private fun encodeBlockedLists(lists: List<BlockedList>): String {

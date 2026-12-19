@@ -10,6 +10,8 @@ enum class SuspensionReason(val titleResId: Int) {
     IMPULSE_LOCK(R.string.suspension_reason_impulse),
     FOCUS_MODE(R.string.suspension_reason_focus),
     ACCESSIBILITY_DISABLED(R.string.suspension_reason_accessibility_disabled),
+    NOTIFICATION_ACCESS_REVOKED(R.string.suspension_reason_notification_access_revoked),
+    BLOCKED_ACTIVITY_SPAM(R.string.suspension_reason_blocked_activity_spam),
     QUARANTINE(R.string.suspension_reason_quarantine),
     MANUAL(R.string.suspension_reason_manual);
 

@@ -97,6 +97,15 @@
             android:noHistory="true"
             android:launchMode="singleInstance"
             android:taskAffinity="" />
+        <activity
+            android:name=".activities.BlockedActivityActivity"
+            android:exported="false"
+            android:showOnLockScreen="true"
+            android:theme="@style/Theme.Dechainer"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="" />
         <receiver
             android:name=".DechainerDeviceAdminReceiver"
             android:exported="true"
@@ -129,6 +138,14 @@
 
         <receiver
             android:name=".notifications.DelayQueueReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".notifications.WatchdogAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".notifications.ActivitySpamAlarmReceiver"
             android:exported="false" />
 
         <service

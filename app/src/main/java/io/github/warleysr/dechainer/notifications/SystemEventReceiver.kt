@@ -8,6 +8,7 @@ import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.MonotonicClockEngine
+import io.github.warleysr.dechainer.data.WatchdogManager
 
 /** Restarts optional services and re-arms policy alarms after a reboot, an app update or a clock change. */
 class SystemEventReceiver : BroadcastReceiver() {
@@ -16,6 +17,7 @@ class SystemEventReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED -> {
                 MonotonicClockEngine.onBootCompleted(context)
                 LockPolicyEngine.onBootCompleted(context)
+                WatchdogManager.onLockedBootCompleted(context)
                 AutoQuarantineManager.reconcile(context)
                 restartKeepAliveIfNeeded(context)
             }

@@ -5,8 +5,10 @@ import android.content.RestrictionsManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
 import android.os.Bundle
+import androidx.core.content.edit
 import org.json.JSONArray
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -24,7 +26,62 @@ class BrowserRestrictionsManager(
         const val EXTENSION_INSTALL_BLOCKLIST_KEY = "ExtensionInstallBlocklist"
         const val INCOGNITO_MODE_AVAILABILITY_KEY = "IncognitoModeAvailability"
         const val INCOGNITO_MODE_DISABLED = 1
+        const val URL_BLOCKLIST_KEY = "URLBlocklist"
+        const val FORCE_GOOGLE_SAFE_SEARCH_KEY = "ForceGoogleSafeSearch"
+        const val DNS_OVER_HTTPS_MODE_KEY = "DnsOverHttpsMode"
+        const val DNS_OVER_HTTPS_MODE_OFF = "off"
+
+        const val POLICY_LOCK_EXTENSIONS = "policy_lock_extensions"
+        const val POLICY_DISABLE_INCOGNITO = "policy_disable_incognito"
+        const val POLICY_FORCE_SAFESEARCH = "policy_force_safesearch"
+        const val POLICY_DISABLE_DOH = "policy_disable_doh"
+
+        const val TITANIUM_BROWSER_PACKAGE = "io.github.jqssun.helium"
+
+        val CHROMIUM_BROWSER_PACKAGES: Set<String> = setOf(
+            "com.android.chrome",
+            "com.chrome.beta",
+            "com.chrome.dev",
+            "com.chrome.canary",
+            "org.chromium.chrome",
+            "com.brave.browser",
+            "com.brave.browser_beta",
+            "com.brave.browser_nightly",
+            "com.microsoft.emmx",
+            "app.vanadium.browser",
+            TITANIUM_BROWSER_PACKAGE
+        )
+
+        val LOCKED_CHROME_URLS: List<String> = listOf(
+            "chrome://extensions",
+            "chrome://flags",
+            "chrome://chrome-urls"
+        )
+
+        val ALL_POLICY_KEYS: List<String> = listOf(
+            POLICY_LOCK_EXTENSIONS,
+            POLICY_DISABLE_INCOGNITO,
+            POLICY_FORCE_SAFESEARCH,
+            POLICY_DISABLE_DOH
+        )
     }
+
+    private val browserPrefs
+        get() = context.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE)
+
+    fun isPolicyEnabled(policyKey: String): Boolean =
+        browserPrefs.getBoolean(policyKey, true)
+
+    fun readPolicyFlags(): Map<String, Boolean> =
+        ALL_POLICY_KEYS.associateWith { isPolicyEnabled(it) }
+
+    fun setPolicyEnabled(policyKey: String, enabled: Boolean) {
+        browserPrefs.edit { putBoolean(policyKey, enabled) }
+        applyRestrictions()
+    }
+
+    fun isKnownChromiumBrowser(packageName: String): Boolean =
+        packageName in CHROMIUM_BROWSER_PACKAGES
 
     private fun isGenericWebFilter(filter: IntentFilter?): Boolean {
         if (filter == null) return false
@@ -96,6 +153,25 @@ class BrowserRestrictionsManager(
             }
         }
 
+        // First-class Chromium-family browsers (including Titanium/Helium) are always recognized
+        // when installed, even if their manifest filters are unusual.
+        CHROMIUM_BROWSER_PACKAGES.forEach { packageName ->
+            if (packageName == context.packageName || !resolvedPackages.add(packageName)) return@forEach
+            val installed = runCatching { pm.getApplicationInfo(packageName, 0) }.isSuccess
+            if (!installed) {
+                resolvedPackages.remove(packageName)
+                return@forEach
+            }
+            results.add(
+                ResolveInfo().apply {
+                    activityInfo = ActivityInfo().apply {
+                        this.packageName = packageName
+                        name = ""
+                    }
+                }
+            )
+        }
+
         return results
     }
 
@@ -148,10 +224,11 @@ class BrowserRestrictionsManager(
     }
 
     fun supportsRestrictions(packageName: String): Boolean {
+        if (packageName in CHROMIUM_BROWSER_PACKAGES) return true
         return try {
             val restrictions = manifestRestrictionsProvider(packageName) ?: return false
-            restrictions.any { it.key == "URLBlocklist" }
-                    && restrictions.any { it.key == "ForceGoogleSafeSearch" }
+            restrictions.any { it.key == URL_BLOCKLIST_KEY }
+                    && restrictions.any { it.key == FORCE_GOOGLE_SAFE_SEARCH_KEY }
                     && restrictions.any { it.key == EXTENSION_INSTALL_BLOCKLIST_KEY }
         } catch (_: Exception) {
             false
@@ -169,7 +246,8 @@ class BrowserRestrictionsManager(
     }
 
     fun supportsIncognitoRestriction(packageName: String): Boolean {
-        return getIncognitoRestrictionEntry(packageName) != null
+        return packageName in CHROMIUM_BROWSER_PACKAGES ||
+            getIncognitoRestrictionEntry(packageName) != null
     }
 
     private fun putIncognitoDisabled(bundle: Bundle, entry: RestrictionEntry?) {
@@ -193,7 +271,8 @@ class BrowserRestrictionsManager(
         val applied = mutableListOf<String>()
 
         targets.forEach { packageName ->
-            val entry = getIncognitoRestrictionEntry(packageName) ?: return@forEach
+            val entry = getIncognitoRestrictionEntry(packageName)
+            if (entry == null && packageName !in CHROMIUM_BROWSER_PACKAGES) return@forEach
             val bundle = Bundle().apply {
                 putIncognitoDisabled(this, entry)
             }
@@ -209,41 +288,66 @@ class BrowserRestrictionsManager(
     }
 
     fun applyRestrictions(installed: Boolean = false) {
-        val prefs = context.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE)
-        val json = prefs.getString("blocked_lists_json", null)
-        val disableIncognito = installed
+        val json = browserPrefs.getString("blocked_lists_json", null)
+        val lockExtensions = isPolicyEnabled(POLICY_LOCK_EXTENSIONS)
+        val disableIncognito = isPolicyEnabled(POLICY_DISABLE_INCOGNITO)
+        val forceSafeSearch = isPolicyEnabled(POLICY_FORCE_SAFESEARCH)
+        val disableDoh = isPolicyEnabled(POLICY_DISABLE_DOH)
 
-        val baseRestrictions = Bundle().apply {
-            if (json != null) {
-                val allSites = mutableSetOf<String>()
-                try {
-                    val array = JSONArray(json)
-                    for (i in 0 until array.length()) {
-                        val sitesArray = array.getJSONObject(i).getJSONArray("sites")
-                        for (j in 0 until sitesArray.length()) {
-                            allSites.add(sitesArray.getString(j))
-                        }
+        val blockedSites = mutableSetOf<String>()
+        if (json != null) {
+            try {
+                val array = JSONArray(json)
+                for (i in 0 until array.length()) {
+                    val sitesArray = array.getJSONObject(i).getJSONArray("sites")
+                    for (j in 0 until sitesArray.length()) {
+                        blockedSites.add(sitesArray.getString(j))
                     }
-                } catch (e: Exception) { e.printStackTrace() }
-                putStringArray("URLBlocklist", allSites.toTypedArray())
+                }
+            } catch (_: Exception) {
             }
+        }
 
-            putStringArray(EXTENSION_INSTALL_BLOCKLIST_KEY, arrayOf("*"))
-
-            if (installed)
-                putBoolean("ForceGoogleSafeSearch", true)
+        val urlBlocklist = mutableSetOf<String>().apply {
+            addAll(blockedSites)
+            if (lockExtensions) addAll(LOCKED_CHROME_URLS)
         }
 
         getPossibleBrowsers().forEach { info ->
             val packageName = info.activityInfo.packageName
-            val browserRestrictions = Bundle(baseRestrictions)
-            if (disableIncognito) {
-                val incognitoEntry = getIncognitoRestrictionEntry(packageName)
-                if (incognitoEntry != null) {
-                    putIncognitoDisabled(browserRestrictions, incognitoEntry)
-                }
+            if (packageName !in CHROMIUM_BROWSER_PACKAGES && !supportsRestrictions(packageName)) return@forEach
+
+            val current = runCatching { AppRepository.getApplicationRestrictions(packageName) }
+                .getOrDefault(Bundle())
+            val browserRestrictions = Bundle(current)
+            // Rebuild managed policy keys from scratch so turning a toggle off actually clears it.
+            browserRestrictions.remove(URL_BLOCKLIST_KEY)
+            browserRestrictions.remove(EXTENSION_INSTALL_BLOCKLIST_KEY)
+            browserRestrictions.remove(INCOGNITO_MODE_AVAILABILITY_KEY)
+            browserRestrictions.remove(FORCE_GOOGLE_SAFE_SEARCH_KEY)
+            browserRestrictions.remove(DNS_OVER_HTTPS_MODE_KEY)
+
+            if (urlBlocklist.isNotEmpty()) {
+                browserRestrictions.putStringArray(URL_BLOCKLIST_KEY, urlBlocklist.toTypedArray())
             }
-            AppRepository.setApplicationRestrictions(packageName, browserRestrictions, merge = true)
+            if (lockExtensions) {
+                browserRestrictions.putStringArray(EXTENSION_INSTALL_BLOCKLIST_KEY, arrayOf("*"))
+            }
+            if (forceSafeSearch) {
+                browserRestrictions.putBoolean(FORCE_GOOGLE_SAFE_SEARCH_KEY, true)
+            }
+            if (disableDoh) {
+                browserRestrictions.putString(DNS_OVER_HTTPS_MODE_KEY, DNS_OVER_HTTPS_MODE_OFF)
+            }
+            if (disableIncognito) {
+                putIncognitoDisabled(browserRestrictions, getIncognitoRestrictionEntry(packageName))
+            }
+
+            try {
+                AppRepository.setApplicationRestrictions(packageName, browserRestrictions, merge = false)
+            } catch (_: SecurityException) {
+                // App is not currently Device Owner; skip silently.
+            }
         }
     }
 }

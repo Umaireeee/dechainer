@@ -343,6 +343,14 @@ fun LockPolicyScreen() {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            TextButton(
+                                onClick = {
+                                    LockPolicyEngine.cancelItem(context, item.id)
+                                    refresh()
+                                }
+                            ) {
+                                Text(stringResource(R.string.cancel))
+                            }
                         }
                     }
                 }

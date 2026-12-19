@@ -29,3 +29,19 @@ fun durationText(minutes: Long, style: DurationStyle = DurationStyle.FULL): Stri
         else -> stringResource(if (style == DurationStyle.FULL) R.string.time_minutes else R.string.time_minutes_short, m)
     }
 }
+
+/** Live countdown text from monotonic milliseconds, e.g. "1d 2h", "3h 12m", "4m 05s", "12s". */
+@Composable
+fun countdownText(ms: Long): String {
+    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
+    val days = totalSeconds / 86_400L
+    val hours = (totalSeconds % 86_400L) / 3_600L
+    val minutes = (totalSeconds % 3_600L) / 60L
+    val seconds = totalSeconds % 60L
+    return when {
+        days > 0 -> stringResource(R.string.time_days_hours, days, hours)
+        hours > 0 -> stringResource(R.string.time_hours_minutes, hours, minutes)
+        minutes > 0 -> stringResource(R.string.time_minutes_seconds, minutes, seconds)
+        else -> stringResource(R.string.time_seconds, seconds)
+    }
+}

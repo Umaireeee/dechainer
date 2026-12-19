@@ -59,7 +59,9 @@ object AccessibilityBootProtection {
      */
     fun suspendControlledForBoot(context: Context): Boolean {
         if (!isExpectedEnabled(context)) return false
-        val packages = getControlledPackages(context)
+        val packages = getControlledPackages(context) +
+            WatchdogManager.getControlledPackages(context) +
+            WatchdogManager.getHeldPackages(context)
         if (packages.isEmpty()) return false
 
         val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return false
@@ -99,6 +101,9 @@ object AccessibilityBootProtection {
      */
     fun enforceIfUnexpectedlyDisabled(context: Context): Outcome {
         if (!shouldEnforceProtection(context)) return Outcome.NO_ACTION
+        // Suspend controlled apps and start the mandatory monotonic penalty cooldown before any
+        // re-enable attempt: even if Accessibility comes right back, apps stay suspended.
+        WatchdogManager.enforceAccessibilityPenalty(context)
         if (tryAutoReenable(context)) {
             Timber.i("Accessibility service was unexpectedly disabled; re-enabled via WRITE_SECURE_SETTINGS")
             return Outcome.REENABLED
