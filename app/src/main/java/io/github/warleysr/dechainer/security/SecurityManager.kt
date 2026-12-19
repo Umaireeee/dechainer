@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.warleysr.dechainer.BuildConfig
 import io.github.warleysr.dechainer.data.DeviceAdmin
+import io.github.warleysr.dechainer.data.LockPolicyEngine
+import io.github.warleysr.dechainer.data.MonotonicClockEngine
 import io.github.warleysr.dechainer.tiles.ImpulseLockTileService
 import java.security.SecureRandom
 import androidx.core.content.edit
@@ -34,16 +36,23 @@ class SecurityManager {
         const val DEBUG_AUTO_START_SESSION_KEY = "debug_auto_start_session"
 
         private const val DEBUG_RESTORE_UNKNOWN_SOURCES_KEY = "debug_restore_unknown_sources_restriction"
+        private const val TIMER_IMPULSE_BLOCK = "impulse_block"
 
         private val isRecoveryKeySet = mutableStateOf(false)
-        
+
+        /** Elapsed-realtime deadline of the current recovery session (never wall-clock). */
         var sessionEndTime by mutableLongStateOf(0L)
             private set
 
-        fun isSessionActive(): Boolean = System.currentTimeMillis() < sessionEndTime
+        fun isSessionActive(): Boolean =
+            sessionEndTime > 0L && SystemClock.elapsedRealtime() < sessionEndTime
+
+        fun getSessionRemainingMs(): Long =
+            if (sessionEndTime <= 0L) 0L
+            else (sessionEndTime - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
 
         fun startSession() {
-            sessionEndTime = System.currentTimeMillis() + (10 * 60 * 1000) // 10 minutes
+            sessionEndTime = SystemClock.elapsedRealtime() + (10 * 60 * 1000) // 10 minutes
         }
 
         /** Restarts the 10-minute countdown of a session that is still active; an expired one needs the code again. */
@@ -180,10 +189,8 @@ class SecurityManager {
         fun startImpulseBlock(context: Context) {
             val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
             val duration = getImpulseDurationMinutes(context) * 60 * 1000L
+            MonotonicClockEngine.startTimer(context, TIMER_IMPULSE_BLOCK, duration)
             prefs.edit {
-                putLong("impulse_block_start_rtc", System.currentTimeMillis())
-                putLong("impulse_block_start_elapsed", SystemClock.elapsedRealtime())
-                putLong("impulse_block_duration", duration)
                 putBoolean("impulse_block_active", true)
             }
             ImpulseLockTileService.requestUpdate(context)
@@ -193,35 +200,10 @@ class SecurityManager {
             val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
             if (!prefs.getBoolean("impulse_block_active", false)) return -1L
 
-            val startRtc = prefs.getLong("impulse_block_start_rtc", 0L)
-            val startElapsed = prefs.getLong("impulse_block_start_elapsed", 0L)
-            val duration = prefs.getLong("impulse_block_duration", 0L)
-
-            val nowRtc = System.currentTimeMillis()
-            val nowElapsed = SystemClock.elapsedRealtime()
-
-            // Resistance logic:
-            // 1. If elapsed time says it's over, it's over.
-            // 2. If RTC says it's over, but elapsed time says it's NOT, 
-            //    it means the user moved the clock forward. Trust elapsed time.
-            // 3. If elapsed time is LESS than startElapsed, a reboot happened.
-            //    In this case, we have to trust RTC but cross-reference if possible.
-            
-            val remainingElapsed = (startElapsed + duration) - nowElapsed
-            val remainingRtc = (startRtc + duration) - nowRtc
-
-            val remaining = if (nowElapsed < startElapsed) {
-                // Reboot occurred, fallback to RTC but ensure it didn't jump forward illegally
-                // Actually, without a secure remote clock, we can only do so much.
-                // But we can at least detect if they moved it backwards.
-                remainingRtc
-            } else {
-                // No reboot, trust elapsed time as it's resistant to clock changes
-                remainingElapsed
-            }
-
-            if (remaining <= 0) {
-                prefs.edit { putBoolean("impulse_block_active", false) }
+            val remaining = MonotonicClockEngine.getRemainingMs(context, TIMER_IMPULSE_BLOCK)
+            if (remaining == null || remaining <= 0L) {
+                MonotonicClockEngine.cancelTimer(context, TIMER_IMPULSE_BLOCK)
+                prefs.edit(commit = true) { putBoolean("impulse_block_active", false) }
                 ImpulseLockTileService.requestUpdate(context)
                 return -1L
             }
@@ -257,39 +239,19 @@ class SecurityManager {
         }
 
         fun startForcedRemoval(context: Context) {
-            val prefs = context.getSharedPreferences("recovery_prefs", Context.MODE_PRIVATE)
-            prefs.edit {
-                putBoolean("forced_removal_active", true)
-                putLong("forced_removal_accumulated", 0L)
-                putLong("forced_removal_last_elapsed", SystemClock.elapsedRealtime())
-            }
+            LockPolicyEngine.startNuclearRemoval(context)
         }
 
         fun cancelForcedRemoval(context: Context) {
-            val prefs = context.getSharedPreferences("recovery_prefs", Context.MODE_PRIVATE)
-            prefs.edit {
-                putBoolean("forced_removal_active", false)
-            }
+            LockPolicyEngine.cancelNuclearRemoval(context)
         }
 
         fun getForcedRemovalRemainingTime(context: Context): Long {
-            val prefs = context.getSharedPreferences("recovery_prefs", Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("forced_removal_active", false)) return -1L
+            return LockPolicyEngine.getNuclearRemovalRemainingMs(context)
+        }
 
-            var accumulated = prefs.getLong("forced_removal_accumulated", 0L)
-            val lastElapsed = prefs.getLong("forced_removal_last_elapsed", 0L)
-            val now = SystemClock.elapsedRealtime()
-
-            val diff = if (now >= lastElapsed) now - lastElapsed else now
-            accumulated += diff
-
-            prefs.edit {
-                putLong("forced_removal_accumulated", accumulated)
-                putLong("forced_removal_last_elapsed", now)
-            }
-
-            val target = 48L * 60 * 60 * 1000
-            return (target - accumulated).coerceAtLeast(0L)
+        fun completeForcedRemoval(context: Context) {
+            LockPolicyEngine.completeNuclearRemoval(context)
         }
 
     }

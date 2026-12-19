@@ -127,6 +127,10 @@
             android:name=".notifications.BackgroundMediaDeadlineReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".notifications.DelayQueueReceiver"
+            android:exported="false" />
+
         <service
             android:name=".notifications.MediaSessionMonitorService"
             android:exported="true"
@@ -163,6 +167,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
                 <action android:name="android.intent.action.ACTION_SHUTDOWN" />
                 <action android:name="android.intent.action.QUICKBOOT_POWEROFF" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWEROFF" />

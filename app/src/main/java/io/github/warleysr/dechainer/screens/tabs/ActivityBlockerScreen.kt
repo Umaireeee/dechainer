@@ -32,7 +32,9 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
+import io.github.warleysr.dechainer.data.ScreenBlockerRepository
 import io.github.warleysr.dechainer.models.ScreenBlockMode
 import io.github.warleysr.dechainer.models.ScreenBlockRule
 import io.github.warleysr.dechainer.models.WindowHierarchyNode
@@ -164,7 +166,18 @@ fun ActivityBlockerScreen(
                             )
                         },
                         onDelete = {
-                            recoveryGate.run { viewModel.removeRule(rule.id) }
+                            val oldRules = viewModel.rules
+                            val newRules = oldRules.filterNot { it.id == rule.id }
+                            recoveryGate.change(
+                                loosening = true,
+                                actionType = LockPolicyEngine.ACTION_SET_SCREEN_RULES,
+                                targetKey = "screen_rules",
+                                label = context.getString(R.string.blocked_activities),
+                                payload = LockPolicyEngine.payload(
+                                    ScreenBlockerRepository.encodeRules(newRules),
+                                    ScreenBlockerRepository.encodeRules(oldRules)
+                                )
+                            ) { viewModel.removeRule(rule.id) }
                         }
                     )
                     Spacer(Modifier.height(8.dp))
@@ -278,14 +291,41 @@ fun ActivityBlockerScreen(
                     mode = ScreenBlockMode.TOTAL
                 )
                 val loosening = ScreenRuleMatcher.isLoosening(target.existingRule, updated)
-                recoveryGate.change(loosening = loosening) {
+                val oldRules = viewModel.rules
+                val newRules = oldRules.toMutableList()
+                val existingIdx = newRules.indexOfFirst {
+                    it.id == updated.id || it.targetKey() == updated.targetKey()
+                }
+                if (existingIdx >= 0) newRules[existingIdx] = updated.copy(id = newRules[existingIdx].id)
+                else newRules.add(updated)
+                recoveryGate.change(
+                    loosening = loosening,
+                    actionType = LockPolicyEngine.ACTION_SET_SCREEN_RULES,
+                    targetKey = "screen_rules",
+                    label = target.appName,
+                    payload = LockPolicyEngine.payload(
+                        ScreenBlockerRepository.encodeRules(newRules),
+                        ScreenBlockerRepository.encodeRules(oldRules)
+                    )
+                ) {
                     viewModel.upsertRule(updated)
                 }
                 editTarget = null
             },
             onDelete = target.existingRule?.let { existing ->
                 {
-                    recoveryGate.run {
+                    val oldRules = viewModel.rules
+                    val newRules = oldRules.filterNot { it.id == existing.id }
+                    recoveryGate.change(
+                        loosening = true,
+                        actionType = LockPolicyEngine.ACTION_SET_SCREEN_RULES,
+                        targetKey = "screen_rules",
+                        label = target.appName,
+                        payload = LockPolicyEngine.payload(
+                            ScreenBlockerRepository.encodeRules(newRules),
+                            ScreenBlockerRepository.encodeRules(oldRules)
+                        )
+                    ) {
                         viewModel.removeRule(existing.id)
                     }
                     editTarget = null

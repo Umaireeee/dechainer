@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.security.SecurityManager
 import kotlinx.coroutines.delay
@@ -75,8 +76,21 @@ class RecoveryGate(
 
     fun runForFeature(featureKey: String?, onCancel: (() -> Unit)? = null, action: () -> Unit) {
         if (checkBlocked(featureKey, onCancel)) return
+        // While UNLOCKED every action is free: the user is still configuring the lock.
+        if (!LockPolicyEngine.isArmed(context)) {
+            action()
+            return
+        }
+        if (!LockPolicyEngine.requiresCode(context)) {
+            action()
+            return
+        }
         val storedCode = SecurityManager.getRecoveryCode(context)
-        if (storedCode == null || SecurityManager.isSessionActive()) {
+        if (storedCode == null) {
+            onCancel?.invoke()
+            return
+        }
+        if (SecurityManager.isSessionActive()) {
             action()
         } else {
             pendingAction = action
@@ -84,23 +98,126 @@ class RecoveryGate(
         }
     }
 
-    /** Loosening needs a session; anything stricter is applied after an undo window instead. [onCancel] runs on dismissed dialog or Undo. */
+    /** Loosening needs a session/active lock; anything stricter is applied after an undo window instead. [onCancel] runs on dismissed dialog or Undo. */
     fun change(loosening: Boolean, onCancel: (() -> Unit)? = null, action: () -> Unit) {
-        changeForFeature(permanentKey, loosening, onCancel, action)
+        changeForFeature(
+            permanentKey, loosening, null, null, null, null, onCancel, action
+        )
+    }
+
+    /**
+     * Queue-aware variant. Loosening actions that require a delay are persisted as their own
+     * per-item queue entry; tightening still happens instantly (with the 5-second undo snackbar).
+     */
+    fun change(
+        loosening: Boolean,
+        actionType: String?,
+        targetKey: String?,
+        label: String?,
+        payload: String?,
+        onCancel: (() -> Unit)? = null,
+        action: () -> Unit
+    ) {
+        changeForFeature(
+            permanentKey, loosening, actionType, targetKey, label, payload, onCancel, action
+        )
     }
 
     fun changeForFeature(featureKey: String?, loosening: Boolean, onCancel: (() -> Unit)? = null, action: () -> Unit) {
-        if (loosening && checkBlocked(featureKey, onCancel)) return
-        if (loosening) runForFeature(null, onCancel, action)
-        else if (SecurityManager.isSessionActive()) action()
-        else PendingChange.schedule(
-            messageForSeconds = { seconds ->
-                context.resources.getQuantityString(R.plurals.restriction_pending, seconds, seconds)
-            },
-            undoLabel = context.getString(R.string.undo),
-            onUndo = onCancel,
-            action = action
+        changeForFeature(
+            featureKey, loosening, null, null, null, null, onCancel, action
         )
+    }
+
+    fun changeForFeature(
+        featureKey: String?,
+        loosening: Boolean,
+        actionType: String?,
+        targetKey: String?,
+        label: String?,
+        payload: String?,
+        onCancel: (() -> Unit)? = null,
+        action: () -> Unit
+    ) {
+        if (loosening && checkBlocked(featureKey, onCancel)) return
+
+        if (!loosening) {
+            val armed = LockPolicyEngine.isArmed(context)
+            if (!armed && SecurityManager.isSessionActive()) {
+                action()
+            } else {
+                PendingChange.schedule(
+                    messageForSeconds = { seconds ->
+                        context.resources.getQuantityString(R.plurals.restriction_pending, seconds, seconds)
+                    },
+                    undoLabel = context.getString(R.string.undo),
+                    onUndo = onCancel,
+                    action = action
+                )
+            }
+            return
+        }
+
+        if (!LockPolicyEngine.isArmed(context)) {
+            if (actionType != null) {
+                LockPolicyEngine.executeImmediate(
+                    context = context,
+                    actionType = actionType,
+                    targetKey = targetKey.orEmpty(),
+                    label = label ?: actionType,
+                    payload = payload,
+                    fallback = action
+                )
+            } else {
+                action()
+            }
+            return
+        }
+
+        val performLoosening: () -> Unit = {
+            if (LockPolicyEngine.requiresDelay(context)) {
+                if (actionType != null) {
+                    LockPolicyEngine.enqueueUnlockItem(
+                        context = context,
+                        actionType = actionType,
+                        targetKey = targetKey.orEmpty(),
+                        label = label ?: actionType,
+                        payload = payload
+                    )
+                } else {
+                    LockPolicyEngine.enqueueEphemeral(context, label ?: "Unlock") { action() }
+                }
+            } else {
+                if (actionType != null) {
+                    LockPolicyEngine.executeImmediate(
+                        context = context,
+                        actionType = actionType,
+                        targetKey = targetKey.orEmpty(),
+                        label = label ?: actionType,
+                        payload = payload,
+                        fallback = action
+                    )
+                } else {
+                    action()
+                }
+            }
+        }
+
+        if (LockPolicyEngine.requiresCode(context)) {
+            val storedCode = SecurityManager.getRecoveryCode(context)
+            if (storedCode == null) {
+                onCancel?.invoke()
+                return
+            }
+            if (SecurityManager.isSessionActive()) {
+                performLoosening()
+            } else {
+                pendingAction = performLoosening
+                pendingCancel = onCancel
+            }
+        } else {
+            performLoosening()
+        }
     }
 
     fun confirm(code: String): Boolean {
@@ -139,7 +256,7 @@ fun rememberRecoveryGate(permanentKey: String? = null): RecoveryGate {
     LaunchedEffect(gate, SecurityManager.sessionEndTime) {
         gate.updateSessionActive()
         while (gate.isSessionActive) {
-            val remaining = SecurityManager.sessionEndTime - System.currentTimeMillis()
+            val remaining = SecurityManager.getSessionRemainingMs()
             if (remaining <= 0) {
                 gate.updateSessionActive()
                 break

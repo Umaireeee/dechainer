@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.screens.common.PermanentRestrictionBanner
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
@@ -53,7 +54,13 @@ fun SetupDeviceOwnerPrivileges(viewModel: DeviceOwnerViewModel = viewModel()) {
                 }
                 DeviceOwnerRemoveContent(
                     onRemoveAction = {
-                        recoveryGate.run { viewModel.processDeviceOwnerPrivileges(remove = true) }
+                        recoveryGate.change(
+                            loosening = true,
+                            actionType = LockPolicyEngine.ACTION_REMOVE_DEVICE_OWNER,
+                            targetKey = context.packageName,
+                            label = context.getString(R.string.remove_privileges),
+                            payload = null
+                        ) { viewModel.processDeviceOwnerPrivileges(remove = true) }
                     }
                 )
             }

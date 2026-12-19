@@ -335,15 +335,15 @@
     <string name="accessibility_request_message">The accessibility service was disabled. The apps with restrictions will remain blocked and new apps can\'t be installed until it\'s enabled again.</string>
     <string name="go_to_settings">Go to Settings</string>
 
-    <string name="forced_removal">Forced removal</string>
-    <string name="forced_removal_desc">Wait 48 hours to remove restrictions without the code</string>
-    <string name="forced_removal_dialog_title">Start forced removal?</string>
-    <string name="forced_removal_dialog_text">If you have lost your recovery code, you can start a 48-hour timer. After this period, you will be able to remove all restrictions. This process cannot be fast-forwarded.</string>
+    <string name="forced_removal">Nuclear removal</string>
+    <string name="forced_removal_desc">Wait 72 hours to remove restrictions without the code (monotonic, cannot be shortened)</string>
+    <string name="forced_removal_dialog_title">Start nuclear removal?</string>
+    <string name="forced_removal_dialog_text">If you have lost your recovery code, you can start a fixed 72-hour (3-day) timer tracked by the monotonic clock. After this period you can remove all restrictions and clear Device Owner. It cannot be shortened and can be cancelled at any time before it expires.</string>
     <string name="forced_removal_confirm_checkbox">I confirm that I want to remove the restrictions</string>
-    <string name="forced_removal_cancel_dialog_title">Cancel forced removal?</string>
-    <string name="forced_removal_cancel_dialog_text">Are you sure you want to cancel the forced removal process? The timer will be reset.</string>
-    <string name="forced_removal_finish_dialog_title">Finish forced removal?</string>
-    <string name="forced_removal_finish_dialog_text">The 48-hour period has passed. Do you want to remove all restrictions now?</string>
+    <string name="forced_removal_cancel_dialog_title">Cancel nuclear removal?</string>
+    <string name="forced_removal_cancel_dialog_text">Are you sure you want to cancel the nuclear removal process? The timer will be reset.</string>
+    <string name="forced_removal_finish_dialog_title">Finish nuclear removal?</string>
+    <string name="forced_removal_finish_dialog_text">The 72-hour period has passed. Do you want to remove all restrictions now?</string>
     <string name="time_hours">%1$dh</string>
     <string name="time_minutes">%1$dmin</string>
     <string name="time_seconds">%1$ds</string>
@@ -672,6 +672,7 @@
     <string name="suspension_reason_focus">Focus mode active</string>
     <string name="suspension_reason_accessibility_disabled">Accessibility service was disabled</string>
     <string name="suspension_reason_manual">Manual suspension</string>
+    <string name="suspension_reason_quarantine">New app quarantine</string>
     <string name="ensure_verify_apps">Enforce app verification (Play Protect)</string>
     <string name="add_item">Add item</string>
     <string name="remove_item">Remove item</string>
@@ -1001,6 +1002,35 @@
     <string name="session_limit_reached_description">You reached the %1$d min continuous session limit for %2$s.</string>
     <string name="session_warning_title">Session ending soon</string>
     <string name="session_warning_message">%1$s left in your %2$s session</string>
+    <string name="lock_policy">Lock policy</string>
+    <string name="lock_policy_desc">Arm Cold Turkey-style lock, delay queue, auto-relock, and new-app quarantine</string>
+    <string name="current_mode">Current mode: %1$s</string>
+    <string name="lock_mode">Lock mode</string>
+    <string name="lock_mode_unlocked">Unlocked</string>
+    <string name="lock_mode_unlocked_desc">Configure everything freely. No lock delay or code is required.</string>
+    <string name="lock_mode_delay_only">Delay only</string>
+    <string name="lock_mode_delay_only_desc">Loosening any setting enters the per-item delay queue.</string>
+    <string name="lock_mode_code_only">Code only</string>
+    <string name="lock_mode_code_only_desc">Loosening requires the recovery code, with no delay.</string>
+    <string name="lock_mode_delay_and_code">Delay and code</string>
+    <string name="lock_mode_delay_and_code_desc">Loosening requires the recovery code and the full monotonic delay.</string>
+    <string name="lock_recovery_code_hint">Set a recovery code in Config before arming modes that require the code.</string>
+    <string name="global_delay">Global delay</string>
+    <string name="auto_relock">Auto-relock</string>
+    <string name="auto_relock_desc">After an unlock expires, automatically re-apply the restriction</string>
+    <string name="auto_relock_duration">Auto-relock duration</string>
+    <string name="auto_quarantine_new_apps">Auto-Quarantine New Apps</string>
+    <string name="auto_quarantine_new_apps_desc">Suspend newly installed apps while locked until individually approved through the delay queue</string>
+    <string name="delay_queue">Delay queue</string>
+    <string name="delay_queue_empty">No pending unlocks or auto-relocks.</string>
+    <string name="auto_relock_pending">Auto-relock in %1$s</string>
+    <string name="unlock_pending">Unlocks in %1$s (monotonic)</string>
+    <string name="lock_arm_confirm_title">Arm the lock?</string>
+    <string name="lock_arm_confirm_text">Arming applies self-protection policies that disable ADB/USB debugging, sideloading of unknown apps, safe boot, new users, and factory reset until you pass the active lock and disarm. Play Store updates to installed apps keep working. Continue?</string>
+    <string name="lock_arm_confirm_button">Arm lock</string>
+    <string name="change">Change</string>
+    <string name="duration_minutes">Minutes</string>
+    <string name="duration_minutes_range">Enter minutes (%1$d to %2$d)</string>
 </resources>
 
 

@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.screens.common.NoDeviceOwnerPrivileges
@@ -40,6 +41,7 @@ fun RestrictionsTab(
     navViewModel: NavigationViewModel = viewModel()
 ) {
     val recoveryGate = rememberRecoveryGate()
+    val context = LocalContext.current
 
     if (!deviceOwnerViewModel.isDeviceOwner()) {
         NoDeviceOwnerPrivileges(navViewModel)
@@ -78,7 +80,24 @@ fun RestrictionsTab(
 
             Button(
                 onClick = {
-                    recoveryGate.change(restrictionsViewModel.isLoosening()) { restrictionsViewModel.applyChanges() }
+                    val applyObj = org.json.JSONObject()
+                    val relockObj = org.json.JSONObject()
+                    val keys = (
+                        SystemRestrictions.allKeys +
+                            restrictionsViewModel.draftRestrictions.keys +
+                            restrictionsViewModel.appliedRestrictions.keys
+                        ).distinct()
+                    keys.forEach { key ->
+                        applyObj.put(key, restrictionsViewModel.draftRestrictions[key] ?: false)
+                        relockObj.put(key, restrictionsViewModel.appliedRestrictions[key] ?: false)
+                    }
+                    recoveryGate.change(
+                        loosening = restrictionsViewModel.isLoosening(),
+                        actionType = LockPolicyEngine.ACTION_APPLY_DPM_RESTRICTIONS,
+                        targetKey = "dpm_restrictions",
+                        label = context.getString(R.string.restrictions),
+                        payload = LockPolicyEngine.payload(applyObj, relockObj)
+                    ) { restrictionsViewModel.applyChanges() }
                 },
                 enabled = restrictionsViewModel.hasPendingChanges(),
                 shape = RoundedCornerShape(16.dp),

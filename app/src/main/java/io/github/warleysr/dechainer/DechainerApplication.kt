@@ -15,8 +15,10 @@ import android.provider.Settings
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
 import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.AppRepository
+import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
 import io.github.warleysr.dechainer.utils.LocaleUtils
 import kotlinx.coroutines.CoroutineScope
@@ -62,6 +64,7 @@ class DechainerApplication : Application() {
                 val packageName = intent.data?.encodedSchemeSpecificPart
                 if (packageName != null) {
                     AppRepository.clearManualSuspension(packageName)
+                    AutoQuarantineManager.onPackageRemoved(this@DechainerApplication, packageName)
                 }
             }
             AppRepository.invalidateCache()
@@ -143,6 +146,11 @@ class DechainerApplication : Application() {
 
         // Applies any imported permanent restrictions whose 48-hour waiting period has elapsed.
         io.github.warleysr.dechainer.data.PermanentRestrictionsManager.applyPendingImportWithDefaults(this)
+
+        // Re-arm exact wakeups for any pending queue items and catch up on quarantining.
+        LockPolicyEngine.rescheduleAlarm(this)
+        LockPolicyEngine.enforceArmorIfArmed(this)
+        AutoQuarantineManager.reconcile(this)
 
         if (AccessibilityKeepAliveSettings.isEnabled(this) && DechainerAccessibilityService.isServiceEnabled(this)) {
             AccessibilityKeepAliveService.start(this)

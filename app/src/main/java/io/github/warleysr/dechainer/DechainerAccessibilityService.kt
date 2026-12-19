@@ -29,7 +29,6 @@ import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import java.time.LocalDate
 import java.time.LocalTime
 import java.util.concurrent.TimeUnit
 import androidx.core.content.edit
@@ -45,7 +44,9 @@ import io.github.warleysr.dechainer.data.AppGroupRepository
 import io.github.warleysr.dechainer.data.AppRepository
 import io.github.warleysr.dechainer.data.AppTimeLimits
 import io.github.warleysr.dechainer.data.AppTimeWindows
+import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
+import io.github.warleysr.dechainer.data.MonotonicClockEngine
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.DeviceAdmin
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
@@ -83,7 +84,6 @@ class DechainerAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var currentPackage: String? = null
-    private var lastCheckDate: String = LocalDate.now().toString()
     private val lastClosedTimes = HashMap<String, Long>();
 
     private var backgroundMediaMonitor: BackgroundMediaMonitor? = null
@@ -134,6 +134,15 @@ class DechainerAccessibilityService : AccessibilityService() {
             if (intent?.action != Intent.ACTION_PACKAGE_ADDED) return
             val packageName = intent.data?.encodedSchemeSpecificPart ?: return
             browserRestrictionsSupportCache.remove(packageName)
+
+            // ACTION_PACKAGE_ADDED is intentionally registered dynamically only (Android blocks
+            // static implicit receivers for it). App updates must pass through untouched.
+            val replacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+            if (!replacing && packageName != this@DechainerAccessibilityService.packageName) {
+                if (AutoQuarantineManager.onPackageAdded(applicationContext, packageName, replacing = false)) {
+                    return
+                }
+            }
 
             if (AppRepository.isManuallyUnsuspended(packageName)) {
                 Timber.d("Package $packageName is manually unsuspended by user, skipping automatic suspension")
@@ -503,7 +512,8 @@ class DechainerAccessibilityService : AccessibilityService() {
                     if (manuallySuspended) {
                         Timber.d("Skipping automatic un-suspension of $pkg: manually suspended by user")
                     }
-                    !manuallySuspended
+                    val quarantined = AutoQuarantineManager.isQuarantined(context, pkg)
+                    !manuallySuspended && !quarantined
                 }
             }.toTypedArray()
 
@@ -543,7 +553,6 @@ class DechainerAccessibilityService : AccessibilityService() {
         groupUsagePrefs = getSharedPreferences("group_usage_stats", MODE_PRIVATE)
         backgroundMediaPrefs = getSharedPreferences(AppBackgroundMediaSettings.PREFS_NAME, MODE_PRIVATE)
 
-        lastCheckDate = LocalDate.now().toString()
         checkDateReset()
         activityBlockerPrefs = getSharedPreferences(ScreenBlockerRepository.PREFS_NAME, MODE_PRIVATE)
         securityPrefs = getSharedPreferences("security_prefs", MODE_PRIVATE)
@@ -575,6 +584,9 @@ class DechainerAccessibilityService : AccessibilityService() {
         // Must run after the un-suspend above, which would otherwise release a package that is
         // still serving an impulse block.
         syncImpulseSuspension()
+
+        // Catch installs that completed while the service/boot was down.
+        AutoQuarantineManager.reconcile(applicationContext)
 
         if (AccessibilityKeepAliveSettings.isEnabled(this)) {
             AccessibilityKeepAliveService.start(this)
@@ -1524,8 +1536,9 @@ class DechainerAccessibilityService : AccessibilityService() {
     
     
     private fun checkDateReset() {
-        val today = LocalDate.now().toString()
-        if (today != lastCheckDate) {
+        // Both the local calendar day moving forward AND 20 monotonic hours must have elapsed, so
+        // jumping the system clock/timezone can never reset daily usage counters.
+        if (MonotonicClockEngine.shouldResetDaily(applicationContext)) {
             synchronized(usageLock) {
                 val delta = usageTracker.flush(SystemClock.elapsedRealtime()) { p ->
                     AppGroupRepository.getGroupForPackage(p)?.id
@@ -1537,7 +1550,6 @@ class DechainerAccessibilityService : AccessibilityService() {
             cancelActiveUsageWarning()
             activeStageId = null
             UsageWarningNotifier.resetAll(applicationContext)
-            lastCheckDate = today
         }
     }
 

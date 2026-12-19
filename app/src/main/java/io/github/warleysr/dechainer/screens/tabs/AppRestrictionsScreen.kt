@@ -39,6 +39,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.models.AppItem
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
@@ -432,7 +433,16 @@ fun AppRestrictionsScreen(
                 }
                 states.filter { it.isManaged }.forEach { it.writeToBundle(bundle) }
 
-                recoveryGate.change(isLooserRestrictions(currentRestrictions, bundle)) {
+                recoveryGate.change(
+                    loosening = isLooserRestrictions(currentRestrictions, bundle),
+                    actionType = LockPolicyEngine.ACTION_SET_APP_RESTRICTIONS,
+                    targetKey = app.packageName,
+                    label = app.name,
+                    payload = LockPolicyEngine.payload(
+                        LockPolicyEngine.serializeBundle(bundle),
+                        LockPolicyEngine.serializeBundle(currentRestrictions)
+                    )
+                ) {
                     viewModel.setApplicationRestrictions(app.packageName, bundle, merge = false)
                     onBack()
                 }

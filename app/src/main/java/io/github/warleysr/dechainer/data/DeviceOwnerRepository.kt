@@ -236,7 +236,7 @@ object DeviceOwnerRepository {
 
     /** Removes device-owner status, or requests it via Shizuku with setup bypass — returns the command output. */
     fun processDeviceOwnerPrivileges(remove: Boolean = false): String {
-        if (remove && dpm.isAdminActive(adminName)) {
+        if (remove && (dpm.isAdminActive(adminName) || dpm.isDeviceOwnerApp(packageName))) {
             dpm.clearDeviceOwnerApp(packageName)
             return ""
         }

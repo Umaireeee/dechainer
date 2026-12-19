@@ -27,6 +27,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.screens.common.PermanentRestrictionBanner
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
@@ -128,13 +129,18 @@ fun BrowserRestrictionsScreen(
                                         onCheckedChange = { checked ->
                                             val wasSuspended = browser.isSuspended
                                             viewModel.browsers[index] = browser.copy(isSuspended = !checked)
+                                            val newSuspended = !checked
                                             recoveryGate.change(
                                                 loosening = checked,
+                                                actionType = LockPolicyEngine.ACTION_SET_APP_SUSPENDED,
+                                                targetKey = browser.packageName,
+                                                label = browser.name,
+                                                payload = LockPolicyEngine.payload(newSuspended, wasSuspended),
                                                 onCancel = {
                                                     viewModel.browsers[index] = browser.copy(isSuspended = wasSuspended)
                                                 }
                                             ) {
-                                                appsViewModel.suspendApp(browser.packageName, !checked)
+                                                appsViewModel.suspendApp(browser.packageName, newSuspended)
                                             }
                                         }
                                     )
@@ -173,7 +179,18 @@ fun BrowserRestrictionsScreen(
                         showEditDialog = list 
                     },
                     onDelete = {
-                        recoveryGate.run { viewModel.removeList(list.id) }
+                        val oldLists = viewModel.blockedLists
+                        val newLists = oldLists.filterNot { it.id == list.id }
+                        recoveryGate.change(
+                            loosening = true,
+                            actionType = LockPolicyEngine.ACTION_SET_BROWSER_LISTS,
+                            targetKey = "browser_lists",
+                            label = list.title,
+                            payload = LockPolicyEngine.payload(
+                                encodeBlockedLists(newLists),
+                                encodeBlockedLists(oldLists)
+                            )
+                        ) { viewModel.removeList(list.id) }
                     }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -233,7 +250,22 @@ fun BrowserRestrictionsScreen(
                 TextButton(onClick = {
                     if (title.isNotBlank()) {
                         val newSites = sites.lines().filter { it.isNotBlank() }.map { it.trim() }
-                        recoveryGate.change(!isCreatingNew && !newSites.containsAll(currentList.sites)) {
+                        val oldLists = viewModel.blockedLists
+                        val newId = if (isCreatingNew) System.currentTimeMillis().toString() else currentList.id
+                        val newList = BlockedList(newId, title, newSites)
+                        val newLists = if (oldLists.any { it.id == newId }) {
+                            oldLists.map { if (it.id == newId) newList else it }
+                        } else oldLists + newList
+                        recoveryGate.change(
+                            loosening = !isCreatingNew && !newSites.containsAll(currentList.sites),
+                            actionType = LockPolicyEngine.ACTION_SET_BROWSER_LISTS,
+                            targetKey = "browser_lists",
+                            label = title,
+                            payload = LockPolicyEngine.payload(
+                                encodeBlockedLists(newLists),
+                                encodeBlockedLists(oldLists)
+                            )
+                        ) {
                             viewModel.saveOrUpdateList(
                                 if (isCreatingNew) null else currentList.id,
                                 title,
@@ -253,6 +285,20 @@ fun BrowserRestrictionsScreen(
     }
 
     RecoveryGateDialog(recoveryGate)
+}
+
+private fun encodeBlockedLists(lists: List<BlockedList>): String {
+    val array = org.json.JSONArray()
+    lists.forEach { list ->
+        array.put(
+            org.json.JSONObject().apply {
+                put("id", list.id)
+                put("title", list.title)
+                put("sites", org.json.JSONArray(list.sites))
+            }
+        )
+    }
+    return array.toString()
 }
 
 @Composable

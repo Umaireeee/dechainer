@@ -67,6 +67,7 @@ import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.BatteryOptimization
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
@@ -233,6 +234,19 @@ fun ConfigTab(
                 )
             }
         }
+        val lockTitle = stringResource(R.string.lock_policy)
+        val lockDesc = stringResource(R.string.lock_policy_desc)
+        if (matches(lockTitle, lockDesc)) {
+            add {
+                SettingsGroupItem(
+                    icon = Icons.Outlined.Lock,
+                    headline = { SettingsItemTitle(lockTitle) },
+                    supportingText = lockDesc,
+                    trailingContent = chevron,
+                    onClick = { navViewModel.navigateTo("lock_policy") }
+                )
+            }
+        }
         val advTitle = stringResource(R.string.activity_blocker)
         val advDesc = stringResource(R.string.activity_blocker_description)
         if (matches(advTitle, advDesc)) {
@@ -255,7 +269,14 @@ fun ConfigTab(
                                 }
                                 return@Switch
                             }
-                            recoveryGate.changeForFeature(PermanentRestrictionsManager.KEY_ACTIVITY_BLOCKER, loosening = !checked) {
+                            recoveryGate.changeForFeature(
+                                PermanentRestrictionsManager.KEY_ACTIVITY_BLOCKER,
+                                loosening = !checked,
+                                actionType = LockPolicyEngine.ACTION_SET_ACCESSIBILITY,
+                                targetKey = "accessibility",
+                                label = context.getString(R.string.activity_blocker),
+                                payload = LockPolicyEngine.payload(checked, !checked)
+                            ) {
                                 if (!checked) {
                                     AccessibilityKeepAliveService.stop(context)
                                     io.github.warleysr.dechainer.data.AccessibilityBootProtection.recordExpectedEnabled(context, false)
@@ -298,7 +319,13 @@ fun ConfigTab(
                                 }
                                 AccessibilityKeepAliveService.start(context)
                             } else {
-                                recoveryGate.change(loosening = true) {
+                                recoveryGate.change(
+                                    loosening = true,
+                                    actionType = LockPolicyEngine.ACTION_SET_PERSISTENT_NOTIFICATION,
+                                    targetKey = "persistent_notification",
+                                    label = context.getString(R.string.persistent_notification),
+                                    payload = LockPolicyEngine.payload(false, true)
+                                ) {
                                     persistentNotification = false
                                     AccessibilityKeepAliveSettings.setEnabled(context, false)
                                     AccessibilityKeepAliveService.stop(context)
@@ -430,7 +457,14 @@ fun ConfigTab(
                                 }
                                 return@Switch
                             }
-                            recoveryGate.changeForFeature(PermanentRestrictionsManager.KEY_BLOCK_TORRENTS, loosening = !checked) {
+                            recoveryGate.changeForFeature(
+                                PermanentRestrictionsManager.KEY_BLOCK_TORRENTS,
+                                loosening = !checked,
+                                actionType = LockPolicyEngine.ACTION_SET_BLOCK_TORRENTS,
+                                targetKey = "block_torrents",
+                                label = context.getString(R.string.block_torrents),
+                                payload = LockPolicyEngine.payload(checked, !checked)
+                            ) {
                                 blockTorrents = checked
                                 SecurityManager.setBlockTorrentsEnabled(context, checked)
                             }
@@ -811,7 +845,7 @@ fun ConfigTab(
                 TextButton(
                     enabled = confirmForcedRemoval,
                     onClick = {
-                        PermanentRestrictionsManager.clearAll(context)
+                        SecurityManager.completeForcedRemoval(context)
                         viewModel.removeDeviceOwner()
                         showFinishForcedRemovalDialog = false
                         confirmForcedRemoval = false
@@ -844,7 +878,17 @@ fun ConfigTab(
             isLoading = isApplyingDns,
             onDismiss = { if (!isApplyingDns) showDnsDialog = false },
             onApply = { host ->
-                recoveryGate.runForFeature(PermanentRestrictionsManager.KEY_DNS_SETTINGS) {
+                recoveryGate.changeForFeature(
+                    PermanentRestrictionsManager.KEY_DNS_SETTINGS,
+                    loosening = true,
+                    actionType = LockPolicyEngine.ACTION_SET_PRIVATE_DNS,
+                    targetKey = "private_dns",
+                    label = context.getString(R.string.dns_settings),
+                    payload = LockPolicyEngine.payload(
+                        host,
+                        currentDns ?: org.json.JSONObject.NULL
+                    )
+                ) {
                     dnsErrorRes = null
                     isApplyingDns = true
                     scope.launch {
@@ -885,7 +929,13 @@ fun ConfigTab(
             onDismiss = { showKeyboardDialog = false },
             onApply = { isShuffle ->
                 val loosening = shuffleKeyboard && !isShuffle
-                recoveryGate.change(loosening) {
+                recoveryGate.change(
+                    loosening = loosening,
+                    actionType = LockPolicyEngine.ACTION_SET_SHUFFLE_KEYBOARD,
+                    targetKey = "shuffle_keyboard",
+                    label = context.getString(R.string.keyboard_type),
+                    payload = LockPolicyEngine.payload(isShuffle, shuffleKeyboard)
+                ) {
                     shuffleKeyboard = isShuffle
                     SecurityManager.setShuffleKeyboardEnabled(context, isShuffle)
                     showKeyboardDialog = false

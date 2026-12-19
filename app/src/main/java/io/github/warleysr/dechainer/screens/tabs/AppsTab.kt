@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.screens.common.NoDeviceOwnerPrivileges
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.durationText
@@ -276,15 +277,49 @@ fun AppsScreen(
             app = app,
             onDismiss = { selectedApp = null },
             onToggleUninstall = {
-                recoveryGate.change(loosening = app.isUninstallBlocked) { viewModel.setUninstallBlocked(app.packageName, !app.isUninstallBlocked) }
+                val newValue = !app.isUninstallBlocked
+                recoveryGate.change(
+                    loosening = app.isUninstallBlocked,
+                    actionType = LockPolicyEngine.ACTION_SET_UNINSTALL_BLOCKED,
+                    targetKey = app.packageName,
+                    label = app.name,
+                    payload = LockPolicyEngine.payload(newValue, app.isUninstallBlocked)
+                ) { viewModel.setUninstallBlocked(app.packageName, newValue) }
                 selectedApp = null
             },
             onToggleUpdateBlock = {
-                recoveryGate.change(loosening = app.isUpdateBlocked) { viewModel.setUpdateBlocked(app.packageName, !app.isUpdateBlocked) }
+                val newValue = !app.isUpdateBlocked
+                recoveryGate.change(
+                    loosening = app.isUpdateBlocked,
+                    actionType = LockPolicyEngine.ACTION_SET_UPDATE_BLOCKED,
+                    targetKey = app.packageName,
+                    label = app.name,
+                    payload = LockPolicyEngine.payload(newValue, app.isUpdateBlocked)
+                ) { viewModel.setUpdateBlocked(app.packageName, newValue) }
                 selectedApp = null
             },
             onSuspend = {
-                recoveryGate.change(loosening = app.isSuspended) { viewModel.suspendApp(app.packageName, !app.isSuspended) }
+                val newValue = !app.isSuspended
+                val quarantined = io.github.warleysr.dechainer.data.AutoQuarantineManager.isQuarantined(context, app.packageName)
+                recoveryGate.change(
+                    loosening = app.isSuspended,
+                    actionType = if (quarantined && !newValue) LockPolicyEngine.ACTION_UNQUARANTINE_APP else LockPolicyEngine.ACTION_SET_APP_SUSPENDED,
+                    targetKey = app.packageName,
+                    label = app.name,
+                    payload = if (quarantined && !newValue) {
+                        LockPolicyEngine.payload(true, false)
+                    } else {
+                        LockPolicyEngine.payload(newValue, app.isSuspended)
+                    }
+                ) {
+                    if (quarantined && !newValue) {
+                        io.github.warleysr.dechainer.data.AutoQuarantineManager
+                            .approveAndUnsuspend(context, app.packageName)
+                        viewModel.loadApps()
+                    } else {
+                        viewModel.suspendApp(app.packageName, newValue)
+                    }
+                }
                 selectedApp = null
             },
             onSetTimeLimit = {
@@ -294,7 +329,13 @@ fun AppsScreen(
                 showTimeWindowsDialog = app
             },
             onToggleBackgroundMedia = { enabled ->
-                recoveryGate.change(loosening = app.trackBackgroundMedia && !enabled) {
+                recoveryGate.change(
+                    loosening = app.trackBackgroundMedia && !enabled,
+                    actionType = LockPolicyEngine.ACTION_SET_APP_TRACK_BG,
+                    targetKey = app.packageName,
+                    label = app.name,
+                    payload = LockPolicyEngine.payload(enabled, app.trackBackgroundMedia)
+                ) {
                     viewModel.setAppTrackBackgroundMedia(app.packageName, enabled)
                 }
                 if (enabled && !MediaSessionMonitorService.isEnabled(context)) {
@@ -332,9 +373,19 @@ fun AppsScreen(
             app = app,
             onDismiss = { showTimeLimitDialog = null },
             onConfirm = { limit, reopeningSeconds ->
+                val applyObj = org.json.JSONObject()
+                    .put("limit", LockPolicyEngine.encodeTimeLimit(limit))
+                    .put("reopen", reopeningSeconds)
+                val relockObj = org.json.JSONObject()
+                    .put("limit", LockPolicyEngine.encodeTimeLimit(app.timeLimit))
+                    .put("reopen", app.reopeningSeconds)
                 recoveryGate.change(
-                    isLooserLimit(app.timeLimit, limit) ||
-                        reopeningSeconds < app.reopeningSeconds
+                    loosening = isLooserLimit(app.timeLimit, limit) ||
+                        reopeningSeconds < app.reopeningSeconds,
+                    actionType = LockPolicyEngine.ACTION_SET_APP_LIMIT,
+                    targetKey = app.packageName,
+                    label = app.name,
+                    payload = LockPolicyEngine.payload(applyObj, relockObj)
                 ) {
                     viewModel.setAppTimeLimit(app.packageName, limit)
                     viewModel.setAppReopenTime(app.packageName, reopeningSeconds)
@@ -351,7 +402,16 @@ fun AppsScreen(
             initialWindows = app.timeWindows,
             onDismiss = { showTimeWindowsDialog = null },
             onConfirm = { windows ->
-                recoveryGate.change(isLooserWindows(app.timeWindows, windows)) {
+                recoveryGate.change(
+                    loosening = isLooserWindows(app.timeWindows, windows),
+                    actionType = LockPolicyEngine.ACTION_SET_APP_WINDOWS,
+                    targetKey = app.packageName,
+                    label = app.name,
+                    payload = LockPolicyEngine.payload(
+                        LockPolicyEngine.encodeTimeWindows(windows),
+                        LockPolicyEngine.encodeTimeWindows(app.timeWindows)
+                    )
+                ) {
                     viewModel.setAppTimeWindows(app.packageName, windows)
                 }
                 showTimeWindowsDialog = null
@@ -382,8 +442,18 @@ fun AppsScreen(
             onDismiss = { showGroupPickerDialog = null },
             onSelect = { groupId ->
                 // Leaving a group (to none or to another) takes its restrictions away.
-                val leaving = viewModel.groupFor(app.packageName)?.id.let { it != null && it != groupId }
-                recoveryGate.change(leaving) { viewModel.setPackageGroup(app.packageName, groupId) }
+                val oldGroupId = viewModel.groupFor(app.packageName)?.id
+                val leaving = oldGroupId != null && oldGroupId != groupId
+                recoveryGate.change(
+                    loosening = leaving,
+                    actionType = LockPolicyEngine.ACTION_SET_APP_GROUP,
+                    targetKey = app.packageName,
+                    label = app.name,
+                    payload = LockPolicyEngine.payload(
+                        groupId ?: org.json.JSONObject.NULL,
+                        oldGroupId ?: org.json.JSONObject.NULL
+                    )
+                ) { viewModel.setPackageGroup(app.packageName, groupId) }
                 showGroupPickerDialog = null
             },
             onCreateNew = {
@@ -429,7 +499,23 @@ fun AppsScreen(
                     isLooserWindows(group.timeWindows, windows) ||
                     !packageNames.containsAll(group.packageNames) ||
                     (group.trackBackgroundMedia && !trackBackgroundMedia)
-                recoveryGate.change(loosening) {
+                val updatedGroup = group.copy(
+                    name = name,
+                    timeLimit = limit,
+                    timeWindows = windows,
+                    packageNames = packageNames,
+                    trackBackgroundMedia = trackBackgroundMedia
+                )
+                recoveryGate.change(
+                    loosening = loosening,
+                    actionType = LockPolicyEngine.ACTION_SET_GROUP_STATE,
+                    targetKey = group.id,
+                    label = group.name,
+                    payload = LockPolicyEngine.payload(
+                        LockPolicyEngine.encodeGroup(updatedGroup),
+                        LockPolicyEngine.encodeGroup(group)
+                    )
+                ) {
                     if (name != group.name) viewModel.renameGroup(group.id, name)
                     viewModel.setGroupTimeLimit(group.id, limit)
                     viewModel.setGroupTimeWindows(group.id, windows)
@@ -439,7 +525,13 @@ fun AppsScreen(
                 showEditGroupDialog = null
             },
             onDelete = {
-                recoveryGate.run { viewModel.deleteGroup(group.id) }
+                recoveryGate.change(
+                    loosening = true,
+                    actionType = LockPolicyEngine.ACTION_SET_GROUP_STATE,
+                    targetKey = group.id,
+                    label = group.name,
+                    payload = LockPolicyEngine.payload(null, LockPolicyEngine.encodeGroup(group))
+                ) { viewModel.deleteGroup(group.id) }
                 showEditGroupDialog = null
             }
         )

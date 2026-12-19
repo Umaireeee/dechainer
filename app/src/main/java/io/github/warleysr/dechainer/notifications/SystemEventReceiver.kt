@@ -5,24 +5,41 @@ import android.content.Context
 import android.content.Intent
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
+import io.github.warleysr.dechainer.data.AutoQuarantineManager
+import io.github.warleysr.dechainer.data.LockPolicyEngine
+import io.github.warleysr.dechainer.data.MonotonicClockEngine
 
-/** Restarts optional services after a reboot, an app update or a clock change. */
+/** Restarts optional services and re-arms policy alarms after a reboot, an app update or a clock change. */
 class SystemEventReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_BOOT_COMPLETED -> {
+                MonotonicClockEngine.onBootCompleted(context)
+                LockPolicyEngine.onBootCompleted(context)
+                AutoQuarantineManager.reconcile(context)
+                restartKeepAliveIfNeeded(context)
+            }
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                MonotonicClockEngine.checkpointAll(context)
+                LockPolicyEngine.enforceArmorIfArmed(context)
+                LockPolicyEngine.processDueItems(context)
+                LockPolicyEngine.rescheduleAlarm(context)
+                restartKeepAliveIfNeeded(context)
+            }
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             "android.intent.action.TIME_SET" -> {
-                if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-                    if (AccessibilityKeepAliveSettings.isEnabled(context) &&
-                        DechainerAccessibilityService.isServiceEnabled(context)
-                    ) {
-                        AccessibilityKeepAliveService.start(context)
-                    }
-                }
+                // Monotonic timers ignore wall-clock changes; just re-arm exact wakeups.
+                LockPolicyEngine.rescheduleAlarm(context)
             }
+        }
+    }
+
+    private fun restartKeepAliveIfNeeded(context: Context) {
+        if (AccessibilityKeepAliveSettings.isEnabled(context) &&
+            DechainerAccessibilityService.isServiceEnabled(context)
+        ) {
+            AccessibilityKeepAliveService.start(context)
         }
     }
 }
