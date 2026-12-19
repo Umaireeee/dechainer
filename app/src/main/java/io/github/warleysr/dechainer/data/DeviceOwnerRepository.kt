@@ -286,7 +286,6 @@ object DeviceOwnerRepository {
 
         val granted = dpm.isDeviceOwnerApp(packageName)
         if (granted) {
-            ColorFilterController.grantPermissionViaShizuku(context)
             BatteryOptimization.grantViaShizuku(context)
             MediaSessionMonitorService.grantViaShizuku(context)
         }
@@ -485,7 +484,6 @@ object DeviceOwnerRepository {
             })
 
         if (grant) {
-            ColorFilterController.grantPermissionViaShizuku(context)
             BatteryOptimization.grantViaShizuku(context)
             MediaSessionMonitorService.grantViaShizuku(context)
         }

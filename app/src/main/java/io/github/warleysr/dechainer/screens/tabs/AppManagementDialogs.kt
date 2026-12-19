@@ -15,7 +15,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.isLooserLimit
-import io.github.warleysr.dechainer.screens.common.isLooserSessionLimit
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
 import io.github.warleysr.dechainer.screens.common.isLooserWindows
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
@@ -48,10 +47,6 @@ fun AppManagementDialogs(
         AppActionDialog(
             app = app,
             onDismiss = onDismissSelectedApp,
-            onBlock = {
-                recoveryGate.change(loosening = app.isHidden) { viewModel.blockApp(app.packageName, !app.isHidden) }
-                onDismissSelectedApp()
-            },
             onToggleUninstall = {
                 recoveryGate.change(loosening = app.isUninstallBlocked) { viewModel.setUninstallBlocked(app.packageName, !app.isUninstallBlocked) }
                 onDismissSelectedApp()
@@ -109,14 +104,12 @@ fun AppManagementDialogs(
         TimeLimitDialog(
             app = app,
             onDismiss = { showTimeLimitDialog = null },
-            onConfirm = { limit, sessionLimit, reopeningSeconds ->
+            onConfirm = { limit, reopeningSeconds ->
                 recoveryGate.change(
                     isLooserLimit(app.timeLimit, limit) ||
-                        isLooserSessionLimit(app.sessionLimit, sessionLimit) ||
                         reopeningSeconds < app.reopeningSeconds
                 ) {
                     viewModel.setAppTimeLimit(app.packageName, limit)
-                    viewModel.setAppSessionLimit(app.packageName, sessionLimit)
                     viewModel.setAppReopenTime(app.packageName, reopeningSeconds)
                 }
                 showTimeLimitDialog = null
@@ -202,16 +195,14 @@ fun AppManagementDialogs(
             group = group,
             allApps = viewModel.apps,
             onDismiss = { showEditGroupDialog = null },
-            onSave = { name, limit, sessionLimit, windows, packageNames, trackBackgroundMedia ->
+            onSave = { name, limit, windows, packageNames, trackBackgroundMedia ->
                 val loosening = isLooserLimit(group.timeLimit, limit) ||
-                    isLooserSessionLimit(group.sessionLimit, sessionLimit) ||
                     isLooserWindows(group.timeWindows, windows) ||
                     !packageNames.containsAll(group.packageNames) ||
                     (group.trackBackgroundMedia && !trackBackgroundMedia)
                 recoveryGate.change(loosening) {
                     if (name != group.name) viewModel.renameGroup(group.id, name)
                     viewModel.setGroupTimeLimit(group.id, limit)
-                    viewModel.setGroupSessionLimit(group.id, sessionLimit)
                     viewModel.setGroupTimeWindows(group.id, windows)
                     viewModel.setGroupPackages(group.id, packageNames)
                     viewModel.setGroupTrackBackgroundMedia(group.id, trackBackgroundMedia)

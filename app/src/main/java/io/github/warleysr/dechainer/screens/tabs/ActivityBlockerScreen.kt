@@ -270,13 +270,12 @@ fun ActivityBlockerScreen(
         WindowRuleEditorDialog(
             target = target,
             onDismiss = { editTarget = null },
-            onSave = { mode, words ->
+            onSave = {
                 val updated = ScreenBlockRule(
                     id = target.existingRule?.id ?: java.util.UUID.randomUUID().toString(),
                     packageName = target.packageName,
                     hierarchyPath = target.hierarchyPath,
-                    mode = mode,
-                    words = if (mode == ScreenBlockMode.PASSIVE_WORDS) words else emptySet()
+                    mode = ScreenBlockMode.TOTAL
                 )
                 val loosening = ScreenRuleMatcher.isLoosening(target.existingRule, updated)
                 recoveryGate.change(loosening = loosening) {
@@ -408,19 +407,7 @@ private fun ScreenBlockRuleCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                RuleModeBadge(mode = rule.mode, wordCount = rule.words.size)
-                if (rule.mode == ScreenBlockMode.PASSIVE_WORDS && rule.words.isNotEmpty()) {
-                    val preview = rule.words.sorted().take(4).joinToString(", ") +
-                        if (rule.words.size > 4) "…" else ""
-                    Text(
-                        text = preview,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                RuleModeBadge(mode = rule.mode)
             }
         }
     }
@@ -482,26 +469,11 @@ private fun HierarchyBreadcrumb(
 @Composable
 private fun RuleModeBadge(
     mode: ScreenBlockMode,
-    wordCount: Int,
     compact: Boolean = false
 ) {
-    val isTotal = mode == ScreenBlockMode.TOTAL
-    val bgColor = if (isTotal) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.secondaryContainer
-    }
-    val contentColor = if (isTotal) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    }
-    val text = when {
-        isTotal && compact -> stringResource(R.string.block_mode_total_short)
-        isTotal -> stringResource(R.string.block_mode_total)
-        compact -> stringResource(R.string.block_mode_passive_short, wordCount)
-        else -> stringResource(R.string.block_mode_passive_count, wordCount)
-    }
+    val bgColor = MaterialTheme.colorScheme.errorContainer
+    val contentColor = MaterialTheme.colorScheme.onErrorContainer
+    val text = if (compact) stringResource(R.string.block_mode_total_short) else stringResource(R.string.block_mode_total)
 
     Surface(
         color = bgColor,
@@ -512,7 +484,7 @@ private fun RuleModeBadge(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         ) {
             Icon(
-                imageVector = if (isTotal) Icons.Default.Block else Icons.Outlined.TextFields,
+                imageVector = Icons.Default.Block,
                 contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier.size(13.dp)
@@ -628,7 +600,6 @@ private fun AppHierarchyAccordion(
                         if (appRootRule != null) {
                             RuleModeBadge(
                                 mode = appRootRule.mode,
-                                wordCount = appRootRule.words.size,
                                 compact = true
                             )
                         } else {
@@ -758,7 +729,6 @@ private fun HierarchyTreeNode(
                 if (rule != null) {
                     RuleModeBadge(
                         mode = rule.mode,
-                        wordCount = rule.words.size,
                         compact = true
                     )
                 } else {
@@ -793,23 +763,9 @@ private fun HierarchyTreeNode(
 private fun WindowRuleEditorDialog(
     target: RuleEditTarget,
     onDismiss: () -> Unit,
-    onSave: (ScreenBlockMode, Set<String>) -> Unit,
+    onSave: () -> Unit,
     onDelete: (() -> Unit)?
 ) {
-    var selectedMode by remember(target) {
-        mutableStateOf(
-            target.existingRule?.mode
-                ?: if (target.hierarchyPath.isEmpty()) ScreenBlockMode.PASSIVE_WORDS else ScreenBlockMode.TOTAL
-        )
-    }
-    var wordsText by remember(target) {
-        mutableStateOf(target.existingRule?.words?.sorted()?.joinToString("\n") ?: "")
-    }
-    val parsedWords = remember(wordsText) {
-        wordsText.lines().map { it.trim() }.filter { it.isNotBlank() }.toSet()
-    }
-    val canSave = selectedMode == ScreenBlockMode.TOTAL || parsedWords.isNotEmpty()
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.configure_screen_rule)) },
@@ -820,34 +776,6 @@ private fun WindowRuleEditorDialog(
                     hierarchyPath = target.hierarchyPath,
                     isLegacyClassOnly = target.packageName.isEmpty()
                 )
-
-                ModeOptionCard(
-                    selected = selectedMode == ScreenBlockMode.TOTAL,
-                    title = stringResource(R.string.block_mode_total),
-                    description = stringResource(R.string.block_mode_total_desc),
-                    icon = Icons.Default.Block,
-                    onClick = { selectedMode = ScreenBlockMode.TOTAL }
-                )
-
-                ModeOptionCard(
-                    selected = selectedMode == ScreenBlockMode.PASSIVE_WORDS,
-                    title = stringResource(R.string.block_mode_passive),
-                    description = stringResource(R.string.block_mode_passive_desc),
-                    icon = Icons.Outlined.TextFields,
-                    onClick = { selectedMode = ScreenBlockMode.PASSIVE_WORDS }
-                )
-
-                AnimatedVisibility(visible = selectedMode == ScreenBlockMode.PASSIVE_WORDS) {
-                    OutlinedTextField(
-                        value = wordsText,
-                        onValueChange = { wordsText = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 140.dp, max = 200.dp),
-                        placeholder = { Text(stringResource(R.string.word_hint)) },
-                        supportingText = { Text(stringResource(R.string.one_word_per_line)) }
-                    )
-                }
 
                 if (onDelete != null) {
                     TextButton(
@@ -863,10 +791,7 @@ private fun WindowRuleEditorDialog(
             }
         },
         confirmButton = {
-            Button(
-                enabled = canSave,
-                onClick = { onSave(selectedMode, parsedWords) }
-            ) {
+            Button(onClick = onSave) {
                 Text(stringResource(R.string.confirm))
             }
         },
@@ -876,54 +801,6 @@ private fun WindowRuleEditorDialog(
             }
         }
     )
-}
-
-@Composable
-private fun ModeOptionCard(
-    selected: Boolean,
-    title: String,
-    description: String,
-    icon: ImageVector,
-    onClick: () -> Unit
-) {
-    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-    val bgColor = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-    } else {
-        Color.Transparent
-    }
-
-    Surface(
-        color = bgColor,
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RadioButton(selected = selected, onClick = onClick)
-            Spacer(Modifier.width(6.dp))
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
 }
 
 @Composable

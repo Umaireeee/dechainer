@@ -9,19 +9,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.warleysr.dechainer.BuildConfig
 import io.github.warleysr.dechainer.data.DeviceAdmin
-import io.github.warleysr.dechainer.data.ReadingPassage
 import io.github.warleysr.dechainer.tiles.ImpulseLockTileService
-import org.json.JSONArray
-import org.json.JSONObject
 import java.security.SecureRandom
-import java.util.Locale
 import androidx.core.content.edit
 
 class SecurityManager {
-
-    enum class ChallengeType {
-        MATH, WORDS, TETRIS, READING
-    }
 
     /** What the "I'm having impulses" panic button does on top of locking Dechainer itself. */
     enum class ImpulseAction {
@@ -32,29 +24,12 @@ class SecurityManager {
         TIMER_AND_SUSPEND
     }
 
-    /** Where the reading challenge takes its texts from. */
-    enum class ReadingSource {
-        BIBLE, QURAN, QUOTES, CUSTOM
-    }
-
-    /** Language built-in texts are shown in. Arabic falls back to English where no Arabic exists. */
-    enum class ReadingLanguage {
-        ENGLISH, PORTUGUESE, SPANISH, FRENCH, GERMAN, ARABIC
-    }
-
     companion object {
         private const val CHAR_POOL = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
         const val IMPULSE_MIN_DURATION_MINUTES = 15
         const val IMPULSE_MAX_DURATION_MINUTES = 360
         const val IMPULSE_DEFAULT_DURATION_MINUTES = 60
-
-        const val TETRIS_MIN_MINUTES = 1
-        const val TETRIS_MAX_MINUTES = 15
-        const val TETRIS_DEFAULT_MINUTES = 3
-
-        const val READING_MIN_COUNT = 1
-        const val READING_DEFAULT_COUNT = 5
 
         const val DEBUG_AUTO_START_SESSION_KEY = "debug_auto_start_session"
 
@@ -141,130 +116,6 @@ class SecurityManager {
         fun setBlockTorrentsEnabled(context: Context, enabled: Boolean) {
             val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
             prefs.edit { putBoolean("block_torrents", enabled) }
-        }
-
-        fun getAccessChallenges(context: Context): List<ChallengeType> {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            val stored = prefs.getStringSet("access_challenges", null)
-                ?: return when (prefs.getString("impulse_lock_mode", null)) {
-                    "NORMAL" -> listOf(ChallengeType.MATH)
-                    "HARD" -> listOf(ChallengeType.WORDS)
-                    else -> emptyList()
-                }
-            return stored
-                .mapNotNull { runCatching { ChallengeType.valueOf(it) }.getOrNull() }
-                .sortedBy { it.ordinal }
-        }
-
-        fun setAccessChallenges(context: Context, challenges: Set<ChallengeType>) {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            prefs.edit {
-                putStringSet("access_challenges", challenges.map { it.name }.toSet())
-                remove("impulse_lock_mode")
-            }
-        }
-
-        fun getTetrisMinutes(context: Context): Int {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            return prefs.getInt("tetris_minutes", TETRIS_DEFAULT_MINUTES)
-                .coerceIn(TETRIS_MIN_MINUTES, TETRIS_MAX_MINUTES)
-        }
-
-        fun setTetrisMinutes(context: Context, minutes: Int) {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            prefs.edit { putInt("tetris_minutes", minutes.coerceIn(TETRIS_MIN_MINUTES, TETRIS_MAX_MINUTES)) }
-        }
-
-        fun isTetrisSoundEnabled(context: Context): Boolean {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            return prefs.getBoolean("tetris_sound", true)
-        }
-
-        fun setTetrisSoundEnabled(context: Context, enabled: Boolean) {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            prefs.edit { putBoolean("tetris_sound", enabled) }
-        }
-
-        fun getReadingSource(context: Context): ReadingSource {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            val stored = prefs.getString("reading_source", ReadingSource.BIBLE.name)!!
-            return runCatching { ReadingSource.valueOf(stored) }.getOrDefault(ReadingSource.BIBLE)
-        }
-
-        fun setReadingSource(context: Context, source: ReadingSource) {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            prefs.edit { putString("reading_source", source.name) }
-        }
-
-        /**
-         * Language for the reading challenge. Defaults from the device language on first run
-         * (supported device languages get their own, everything else English), then stays whatever
-         * was picked here. Null-safe: an unparsable stored value falls back to the device default.
-         */
-        fun getReadingLanguage(context: Context): ReadingLanguage {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            prefs.getString("reading_language", null)?.let { stored ->
-                runCatching { ReadingLanguage.valueOf(stored) }.getOrNull()?.let { return it }
-            }
-            return when (Locale.getDefault().language) {
-                "ar" -> ReadingLanguage.ARABIC
-                "pt" -> ReadingLanguage.PORTUGUESE
-                "es" -> ReadingLanguage.SPANISH
-                "fr" -> ReadingLanguage.FRENCH
-                "de" -> ReadingLanguage.GERMAN
-                else -> ReadingLanguage.ENGLISH
-            }
-        }
-
-        fun setReadingLanguage(context: Context, language: ReadingLanguage) {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            prefs.edit { putString("reading_language", language.name) }
-        }
-
-        /** Arabic text is only carried by the Quran, so the choice means nothing for other sources. */
-        fun supportsArabic(source: ReadingSource) = source == ReadingSource.QURAN
-
-        /**
-         * The language actually used for [source]: Arabic is clamped to English where it does not
-         * exist, so an Arabic device (or a choice left over from another source) never renders
-         * English text as if it were Arabic.
-         */
-        fun readingLanguageFor(source: ReadingSource, chosen: ReadingLanguage) =
-            if (chosen == ReadingLanguage.ARABIC && !supportsArabic(source)) ReadingLanguage.ENGLISH
-            else chosen
-
-        /**
-         * How many texts the reading challenge shows. Stored as chosen; callers cap it to what the
-         * selected source actually has, so switching sources doesn't lose the setting.
-         */
-        fun getReadingCount(context: Context): Int {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            return prefs.getInt("reading_count", READING_DEFAULT_COUNT).coerceAtLeast(READING_MIN_COUNT)
-        }
-
-        fun setReadingCount(context: Context, count: Int) {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            prefs.edit { putInt("reading_count", count.coerceAtLeast(READING_MIN_COUNT)) }
-        }
-
-        /** Phrases the user wrote for the reading challenge, in the order they were added. */
-        fun getCustomReadingPassages(context: Context): List<ReadingPassage> {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            val json = prefs.getString("reading_custom_passages", null) ?: return emptyList()
-            return runCatching {
-                val array = JSONArray(json)
-                List(array.length()) { i ->
-                    val item = array.getJSONObject(i)
-                    ReadingPassage(item.getString("text"), item.optString("source"))
-                }
-            }.getOrDefault(emptyList())
-        }
-
-        fun setCustomReadingPassages(context: Context, passages: List<ReadingPassage>) {
-            val array = JSONArray()
-            passages.forEach { array.put(JSONObject().put("text", it.text).put("source", it.source)) }
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            prefs.edit { putString("reading_custom_passages", array.toString()) }
         }
 
         fun getImpulseAction(context: Context): ImpulseAction {

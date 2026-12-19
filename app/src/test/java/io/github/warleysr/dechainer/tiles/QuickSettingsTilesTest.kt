@@ -8,7 +8,6 @@ import android.service.quicksettings.Tile
 import androidx.test.core.app.ApplicationProvider
 import io.github.warleysr.dechainer.DechainerDeviceAdminReceiver
 import io.github.warleysr.dechainer.R
-import io.github.warleysr.dechainer.data.FocusMode
 import io.github.warleysr.dechainer.security.SecurityManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,7 +33,6 @@ class QuickSettingsTilesTest {
     fun setUp() {
         context.getSharedPreferences("recovery_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE).edit().clear().commit()
-        context.getSharedPreferences(FocusMode.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
 
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         shadowDpm = shadowOf(dpm)
@@ -101,69 +99,4 @@ class QuickSettingsTilesTest {
         assertTrue(SecurityManager.getImpulseBlockRemainingTime(context) <= 0L)
     }
 
-    @Test
-    fun `focus mode tile requires two taps to start pause and resume`() {
-        grantSetupAndDeviceOwner()
-        val service = Robolectric.buildService(FocusModeTileService::class.java).create().get()
-
-        service.onStartListening()
-        assertEquals(Tile.STATE_INACTIVE, service.qsTile.state)
-
-        // First tap arms start without starting focus
-        service.onClick()
-        assertNull(FocusMode.getStatus(context))
-        assertEquals(Tile.STATE_INACTIVE, service.qsTile.state)
-        assertEquals(context.getString(R.string.tile_focus_tap_again_start), service.qsTile.subtitle)
-
-        // Second tap starts focus
-        service.onClick()
-        val started = FocusMode.getStatus(context)
-        assertNotNull(started)
-        assertEquals(FocusMode.Phase.FOCUS, started!!.phase)
-        assertFalse(started.paused)
-        assertEquals(Tile.STATE_ACTIVE, service.qsTile.state)
-
-        // First tap while running arms pause without pausing yet
-        service.onClick()
-        assertFalse(FocusMode.getStatus(context)!!.paused)
-        assertEquals(context.getString(R.string.tile_tap_again_confirm), service.qsTile.subtitle)
-
-        // Second tap pauses (apps stay suspended)
-        service.onClick()
-        val paused = FocusMode.getStatus(context)!!
-        assertTrue(paused.paused)
-        assertFalse(paused.releasedApps)
-        assertEquals(Tile.STATE_ACTIVE, service.qsTile.state)
-
-        // Two taps resume focus
-        service.onClick()
-        assertTrue(FocusMode.getStatus(context)!!.paused)
-        service.onClick()
-        val resumed = FocusMode.getStatus(context)!!
-        assertFalse(resumed.paused)
-        assertEquals(Tile.STATE_ACTIVE, service.qsTile.state)
-    }
-
-    @Test
-    fun `focus mode tile disarms confirmation after timeout or closing panel`() {
-        grantSetupAndDeviceOwner()
-        val service = Robolectric.buildService(FocusModeTileService::class.java).create().get()
-
-        service.onStartListening()
-        service.onClick()
-        assertEquals(context.getString(R.string.tile_focus_tap_again_start), service.qsTile.subtitle)
-
-        // Timeout disarms confirmation
-        shadowOf(Looper.getMainLooper()).idleFor(FocusModeTileService.CONFIRM_WINDOW_MS + 100L, TimeUnit.MILLISECONDS)
-        service.onClick()
-        assertNull(FocusMode.getStatus(context))
-        assertEquals(Tile.STATE_INACTIVE, service.qsTile.state)
-
-        // Closing the panel disarms confirmation
-        service.onStopListening()
-        service.onStartListening()
-        service.onClick()
-        assertNull(FocusMode.getStatus(context))
-        assertEquals(Tile.STATE_INACTIVE, service.qsTile.state)
-    }
 }

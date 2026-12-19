@@ -8,9 +8,14 @@ import androidx.core.content.edit
 import io.github.warleysr.dechainer.data.AppRepository
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.models.AppItem
-import io.github.warleysr.dechainer.models.BlockedList
 import org.json.JSONArray
 import org.json.JSONObject
+
+data class BlockedList(
+    val id: String,
+    val title: String,
+    val sites: List<String>
+)
 
 class BrowserRestrictionsViewModel : ViewModel() {
     private val context = DechainerApplication.getInstance()

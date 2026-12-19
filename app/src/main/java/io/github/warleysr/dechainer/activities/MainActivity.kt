@@ -49,11 +49,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
-import io.github.warleysr.dechainer.data.ApkUpdateInstaller
-import io.github.warleysr.dechainer.data.CalendarDisguiseManager
-import io.github.warleysr.dechainer.data.GitHubUpdater
 import io.github.warleysr.dechainer.data.UsageWarningSettings
-import io.github.warleysr.dechainer.screens.common.GitHubUpdateDialog
 import io.github.warleysr.dechainer.screens.common.PendingChange
 import io.github.warleysr.dechainer.screens.setup.SetupDeviceOwnerPrivileges
 import io.github.warleysr.dechainer.screens.setup.SetupRecovery
@@ -75,27 +71,17 @@ class MainActivity : ComponentActivity() {
 
     private val lockViewModel: LockViewModel by viewModels()
     private val authenticated get() = lockViewModel.authenticated
-    private val disguiseUnlocked = mutableStateOf(false)
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        disguiseUnlocked.value = savedInstanceState?.getBoolean(KEY_DISGUISE_UNLOCKED)
-            ?: !CalendarDisguiseManager.isEnabled(this)
         if (SecurityManager.consumeDebugAutoStartSession(this)) {
             authenticated.value = true
-            disguiseUnlocked.value = true
         }
         SecurityManager.consumeDebugRestoreUnknownSourcesRestriction(this)
-        ApkUpdateInstaller.restoreUnknownSourcesRestrictionsIfIdle(this)
         enableEdgeToEdge()
         setContent {
             DechainerTheme {
-                if (!disguiseUnlocked.value) {
-                    CalendarDisguiseScreen(onUnlock = { disguiseUnlocked.value = true })
-                    return@DechainerTheme
-                }
-
                 val viewModel: DeviceOwnerViewModel = viewModel()
                 viewModel.addShizukuListener()
                 val navViewModel: NavigationViewModel = viewModel()
@@ -121,18 +107,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val context = LocalContext.current
-                var pendingAutoUpdateRelease by remember {
-                    mutableStateOf<GitHubUpdater.GitHubRelease?>(null)
-                }
-                LaunchedEffect(Unit) {
-                    if (!GitHubUpdater.isAutoCheckEnabled(context)) return@LaunchedEffect
-                    val result = withContext(Dispatchers.IO) { GitHubUpdater.checkForUpdate() }
-                    if (result is GitHubUpdater.CheckResult.UpdateAvailable &&
-                        GitHubUpdater.shouldPromptForRelease(context, result.release)
-                    ) {
-                        pendingAutoUpdateRelease = result.release
-                    }
-                }
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) {}
@@ -291,7 +265,7 @@ class MainActivity : ComponentActivity() {
                         val selectedBaseTab = when (currentScreen) {
                             "restrictions" -> "restrictions"
                             "apps", "app_restrictions" -> "apps"
-                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "blocked_words", "visual_blocking", "impulse_lock", "focus_mode", "usage_warning", "color_filters", "suspension_logs", "stats_dashboard", "permanent_restrictions", "hide_apps", "trusted_apps", "block_history", "appearance", "config_backup" -> "config"
+                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "impulse_lock", "usage_warning", "suspension_logs", "permanent_restrictions", "appearance" -> "config"
                             else -> "restrictions"
                         }
 
@@ -361,20 +335,11 @@ class MainActivity : ComponentActivity() {
                                         "device_owner_texts" -> DeviceOwnerTextsScreen()
                                         "activity_blocker" -> ActivityBlockerScreen()
                                         "browser_restrictions" -> BrowserRestrictionsScreen()
-                                        "blocked_words" -> BlockedWordsScreen()
-                                        "visual_blocking" -> VisualBlockingScreen()
-                                        "block_history" -> BlockHistoryScreen()
                                         "impulse_lock" -> ImpulseLockScreen()
-                                        "focus_mode" -> FocusModeScreen()
                                         "usage_warning" -> UsageWarningScreen()
-                                        "color_filters" -> ColorFilterScreen()
                                         "suspension_logs" -> SuspensionLogsScreen()
-                                        "stats_dashboard" -> StatsDashboardScreen()
                                         "permanent_restrictions" -> PermanentRestrictionsScreen()
-                                        "hide_apps" -> HideAppsScreen()
-                                        "trusted_apps" -> TrustedAppsScreen()
                                         "appearance" -> AppearanceScreen()
-                                        "config_backup" -> ConfigBackupScreen()
                                         "app_restrictions" -> {
                                             navViewModel.selectedAppForRestrictions?.let { app ->
                                                 AppRestrictionsScreen(
@@ -390,32 +355,15 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                     }
-
-                    pendingAutoUpdateRelease?.let { release ->
-                        GitHubUpdateDialog(
-                            onDismiss = { pendingAutoUpdateRelease = null },
-                            preloadedRelease = release,
-                            isAutoPrompt = true
-                        )
-                    }
                 }
                 }
             }
         }
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putBoolean(KEY_DISGUISE_UNLOCKED, disguiseUnlocked.value)
-    }
-
     override fun onDestroy() {
         super.onDestroy()
         SecurityManager.endSession()
-    }
-
-    companion object {
-        private const val KEY_DISGUISE_UNLOCKED = "disguise_unlocked"
     }
 }
 
@@ -429,20 +377,11 @@ private fun resolveScreenTitle(currentScreen: String, navViewModel: NavigationVi
         "device_owner_texts" -> stringResource(R.string.device_owner_texts)
         "activity_blocker" -> stringResource(R.string.blocked_activities)
         "browser_restrictions" -> stringResource(R.string.browser_restrictions)
-        "blocked_words" -> stringResource(R.string.blocked_words_feat)
-        "visual_blocking" -> stringResource(R.string.visual_blocking)
-        "block_history" -> stringResource(R.string.visual_blocking_recent_triggers)
         "impulse_lock" -> stringResource(R.string.impulse_lock)
-        "focus_mode" -> stringResource(R.string.focus_mode)
         "usage_warning" -> stringResource(R.string.usage_warning_settings)
-        "color_filters" -> stringResource(R.string.color_filter_settings)
         "suspension_logs" -> stringResource(R.string.suspension_logs)
-        "stats_dashboard" -> stringResource(R.string.stats_dashboard)
         "permanent_restrictions" -> stringResource(R.string.permanent_restrictions)
-        "hide_apps" -> stringResource(R.string.hide_apps)
-        "trusted_apps" -> stringResource(R.string.trusted_apps)
         "appearance" -> stringResource(R.string.appearance_settings)
-        "config_backup" -> stringResource(R.string.config_backup_title)
         "app_restrictions" -> navViewModel.selectedAppForRestrictions?.let {
             stringResource(R.string.manage_restrictions, it.name)
         } ?: stringResource(R.string.manage_app_restrictions)

@@ -19,9 +19,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
-import io.github.warleysr.dechainer.data.StatsRepository
 import io.github.warleysr.dechainer.security.SecurityManager
-import io.github.warleysr.dechainer.ui.theme.DechainerBackdrop
 import kotlinx.coroutines.delay
 
 /**
@@ -37,13 +35,10 @@ class RecoveryGate(
     private var pendingAction by mutableStateOf<(() -> Unit)?>(null)
     private var pendingCancel: (() -> Unit)? = null
 
-    var isChallenging by mutableStateOf(false)
-        private set
-
     var isPermanentBlockedDialogVisible by mutableStateOf(false)
         private set
 
-    val isDialogVisible: Boolean get() = pendingAction != null && !isChallenging
+    val isDialogVisible: Boolean get() = pendingAction != null
 
     /** Whether a recovery session is active — screens use this to enable/disable gated controls. */
     var isSessionActive by mutableStateOf(SecurityManager.isSessionActive())
@@ -111,18 +106,13 @@ class RecoveryGate(
     fun confirm(code: String): Boolean {
         val storedCode = SecurityManager.getRecoveryCode(context) ?: return true
         if (!SecurityManager.validateRecoveryCode(code, storedCode)) return false
-        if (SecurityManager.isSessionActive() || SecurityManager.getAccessChallenges(context).isEmpty()) {
-            challengesDone()
-        } else {
-            isChallenging = true
-        }
+        challengesDone()
         return true
     }
 
     fun challengesDone() {
         if (!SecurityManager.isSessionActive()) {
             SecurityManager.startSession()
-            StatsRepository.recordRecoverySessionOpened(context)
         }
         updateSessionActive()
         pendingAction?.invoke()
@@ -137,7 +127,6 @@ class RecoveryGate(
     private fun clear() {
         pendingAction = null
         pendingCancel = null
-        isChallenging = false
     }
 }
 
@@ -183,19 +172,5 @@ fun RecoveryGateDialog(gate: RecoveryGate) {
             onConfirm = { code -> gate.confirm(code) },
             onDismiss = { gate.dismiss() }
         )
-    }
-    if (gate.isChallenging) {
-        Dialog(
-            onDismissRequest = { gate.dismiss() },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) {
-            DechainerBackdrop {
-                ChallengeRunner(
-                    challenges = remember { SecurityManager.getAccessChallenges(context) },
-                    onDone = { gate.challengesDone() },
-                    onGiveUp = { gate.dismiss() }
-                )
-            }
-        }
     }
 }

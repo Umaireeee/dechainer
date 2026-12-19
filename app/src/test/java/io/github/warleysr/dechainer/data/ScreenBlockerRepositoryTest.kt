@@ -26,29 +26,17 @@ class ScreenBlockerRepositoryTest {
     }
 
     @Test
-    fun `migrates legacy blocked_activities and passive_words into unified rules`() {
+    fun `migrates legacy blocked_activities into unified rules`() {
         context.getSharedPreferences(ScreenBlockerRepository.PREFS_NAME, Context.MODE_PRIVATE).edit {
             putStringSet("blocked_activities", setOf("com.android.settings.Settings"))
         }
-        context.getSharedPreferences("blocked_words_prefs", Context.MODE_PRIVATE).edit {
-            putStringSet("passive_words_com.reddit.frontpage", setOf("nsfw", "18+"))
-        }
 
         val rules = ScreenBlockerRepository.getRules(context, forceRefresh = true)
-        assertEquals(2, rules.size)
+        assertEquals(1, rules.size)
 
         val legacyActivityRule = rules.first { it.isLegacyClassOnly }
         assertEquals(listOf("com.android.settings.Settings"), legacyActivityRule.hierarchyPath)
         assertEquals(ScreenBlockMode.TOTAL, legacyActivityRule.mode)
-
-        val passiveAppRule = rules.first { it.packageName == "com.reddit.frontpage" }
-        assertEquals(emptyList<String>(), passiveAppRule.hierarchyPath)
-        assertEquals(ScreenBlockMode.PASSIVE_WORDS, passiveAppRule.mode)
-        assertEquals(setOf("nsfw", "18+"), passiveAppRule.words)
-
-        // Legacy passive key should be cleaned up after migration
-        val remainingWordsPrefs = context.getSharedPreferences("blocked_words_prefs", Context.MODE_PRIVATE).all
-        assertTrue(remainingWordsPrefs.keys.none { it.startsWith("passive_words_") })
     }
 
     @Test
@@ -97,21 +85,9 @@ class ScreenBlockerRepositoryTest {
                 mode = ScreenBlockMode.TOTAL
             )
         )
-        // Updating the same path to PASSIVE_WORDS replaces instead of duplicating
-        ScreenBlockerRepository.upsertRule(
-            context,
-            ScreenBlockRule(
-                packageName = pkg,
-                hierarchyPath = dialogPath,
-                mode = ScreenBlockMode.PASSIVE_WORDS,
-                words = setOf("confirmar")
-            )
-        )
-
         val rules = ScreenBlockerRepository.getRules(context, forceRefresh = true)
         assertEquals(1, rules.size)
-        assertEquals(ScreenBlockMode.PASSIVE_WORDS, rules[0].mode)
-        assertEquals(setOf("confirmar"), rules[0].words)
+        assertEquals(ScreenBlockMode.TOTAL, rules[0].mode)
 
         val kept = ScreenBlockerRepository.clearUnusedHierarchies(context)
         assertEquals(1, kept.size)

@@ -1,6 +1,5 @@
 package io.github.warleysr.dechainer.utils
 
-import io.github.warleysr.dechainer.models.ScreenBlockMode
 import io.github.warleysr.dechainer.models.ScreenBlockRule
 
 /**
@@ -117,10 +116,7 @@ object ScreenRuleMatcher {
     fun matches(rule: ScreenBlockRule, packageName: String, activePath: List<String>): Boolean {
         if (rule.isLegacyClassOnly) {
             val targetClass = rule.hierarchyPath.firstOrNull() ?: return false
-            return when (rule.mode) {
-                ScreenBlockMode.TOTAL -> activePath.lastOrNull() == targetClass
-                ScreenBlockMode.PASSIVE_WORDS -> targetClass in activePath
-            }
+            return activePath.lastOrNull() == targetClass
         }
 
         if (rule.packageName != packageName) return false
@@ -142,12 +138,6 @@ object ScreenRuleMatcher {
     fun isLoosening(existing: ScreenBlockRule?, updated: ScreenBlockRule?): Boolean {
         if (existing == null) return false
         if (updated == null) return true
-        return when {
-            existing.mode == ScreenBlockMode.TOTAL && updated.mode == ScreenBlockMode.PASSIVE_WORDS -> true
-            existing.mode == ScreenBlockMode.PASSIVE_WORDS && updated.mode == ScreenBlockMode.TOTAL -> false
-            existing.mode == ScreenBlockMode.PASSIVE_WORDS && updated.mode == ScreenBlockMode.PASSIVE_WORDS ->
-                !updated.words.containsAll(existing.words)
-            else -> false
-        }
+        return false
     }
 }

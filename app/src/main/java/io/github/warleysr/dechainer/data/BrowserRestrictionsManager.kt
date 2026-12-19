@@ -14,9 +14,6 @@ import androidx.core.net.toUri
 
 class BrowserRestrictionsManager(
     private val context: Context,
-    private val nonCompliantPackageChecker: (String) -> Boolean = { packageName ->
-        NonCompliantBrowsers.isNonCompliant(context, packageName)
-    },
     private val manifestRestrictionsProvider: (String) -> List<RestrictionEntry>? = { packageName ->
         val rm = context.getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager
         rm.getManifestRestrictions(packageName)
@@ -151,7 +148,6 @@ class BrowserRestrictionsManager(
     }
 
     fun supportsRestrictions(packageName: String): Boolean {
-        if (nonCompliantPackageChecker(packageName)) return false
         return try {
             val restrictions = manifestRestrictionsProvider(packageName) ?: return false
             restrictions.any { it.key == "URLBlocklist" }
@@ -215,7 +211,7 @@ class BrowserRestrictionsManager(
     fun applyRestrictions(installed: Boolean = false) {
         val prefs = context.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE)
         val json = prefs.getString("blocked_lists_json", null)
-        val disableIncognito = installed && VisualBlockingSettings.isEnabled(context)
+        val disableIncognito = installed
 
         val baseRestrictions = Bundle().apply {
             if (json != null) {

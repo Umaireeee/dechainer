@@ -14,13 +14,11 @@ import java.util.UUID
  * Persists unified screen/window blocking rules ([ScreenBlockRule]) and discovered
  * per-app window hierarchies ([AppScreenHierarchy]).
  *
- * Also migrates legacy `blocked_activities` and `passive_words_<pkg>` entries once.
+ * Also migrates legacy `blocked_activities` entries once.
  */
 object ScreenBlockerRepository {
     const val PREFS_NAME = "activity_blocker_prefs"
-    private const val LEGACY_BLOCKED_WORDS_PREFS = "blocked_words_prefs"
     private const val LEGACY_BLOCKED_ACTIVITIES_KEY = "blocked_activities"
-    private const val LEGACY_PASSIVE_PREFIX = "passive_words_"
 
     const val KEY_RULES = "screen_block_rules_v2"
     const val KEY_HIERARCHIES = "screen_hierarchies_v1"
@@ -74,44 +72,6 @@ object ScreenBlockerRepository {
                 }
             }
 
-            // 2. Migrate legacy per-package passive_words_<pkg> from blocked_words_prefs
-            val wordsPrefs = context.getSharedPreferences(LEGACY_BLOCKED_WORDS_PREFS, Context.MODE_PRIVATE)
-            val legacyPassiveKeys = wordsPrefs.all.keys.filter { it.startsWith(LEGACY_PASSIVE_PREFIX) }
-            if (legacyPassiveKeys.isNotEmpty()) {
-                wordsPrefs.edit {
-                    legacyPassiveKeys.forEach { key ->
-                        val pkg = key.substringAfter(LEGACY_PASSIVE_PREFIX)
-                        val wordsSet = (wordsPrefs.all[key] as? Set<*>)
-                            ?.filterIsInstance<String>()
-                            ?.map { it.trim() }
-                            ?.filter { it.isNotBlank() }
-                            ?.toSet()
-                            ?: emptySet()
-                        if (pkg.isNotBlank() && wordsSet.isNotEmpty()) {
-                            val existingIdx = migratedRules.indexOfFirst {
-                                it.packageName == pkg && it.hierarchyPath.isEmpty()
-                            }
-                            if (existingIdx >= 0) {
-                                val existing = migratedRules[existingIdx]
-                                if (existing.mode == ScreenBlockMode.PASSIVE_WORDS) {
-                                    migratedRules[existingIdx] = existing.copy(words = existing.words + wordsSet)
-                                }
-                            } else {
-                                migratedRules.add(
-                                    ScreenBlockRule(
-                                        packageName = pkg,
-                                        hierarchyPath = emptyList(),
-                                        mode = ScreenBlockMode.PASSIVE_WORDS,
-                                        words = wordsSet
-                                    )
-                                )
-                            }
-                        }
-                        remove(key)
-                    }
-                }
-            }
-
             prefs.edit {
                 putString(KEY_RULES, encodeRules(migratedRules))
                 putBoolean(KEY_MIGRATED, true)
@@ -137,22 +97,14 @@ object ScreenBlockerRepository {
         migrateIfNeeded(context)
         synchronized(lock) {
             val current = getRules(context).toMutableList()
-            val cleanedRule = if (rule.mode == ScreenBlockMode.PASSIVE_WORDS) {
-                rule.copy(words = rule.words.map { it.trim() }.filter { it.isNotBlank() }.toSet())
-            } else {
-                rule.copy(words = emptySet())
-            }
-
             val existingIdx = current.indexOfFirst {
-                it.id == cleanedRule.id || it.targetKey() == cleanedRule.targetKey()
+                it.id == rule.id || it.targetKey() == rule.targetKey()
             }
 
-            if (cleanedRule.mode == ScreenBlockMode.PASSIVE_WORDS && cleanedRule.words.isEmpty()) {
-                if (existingIdx >= 0) current.removeAt(existingIdx)
-            } else if (existingIdx >= 0) {
-                current[existingIdx] = cleanedRule.copy(id = current[existingIdx].id)
+            if (existingIdx >= 0) {
+                current[existingIdx] = rule.copy(id = current[existingIdx].id)
             } else {
-                current.add(cleanedRule)
+                current.add(rule)
             }
 
             persistRules(context, current)
@@ -318,9 +270,6 @@ object ScreenBlockerRepository {
                 put("packageName", rule.packageName)
                 put("hierarchyPath", JSONArray(rule.hierarchyPath))
                 put("mode", rule.mode.name)
-                if (rule.words.isNotEmpty()) {
-                    put("words", JSONArray(rule.words.sorted()))
-                }
             })
         }
         return array.toString()
@@ -348,15 +297,7 @@ object ScreenBlockerRepository {
                 } catch (_: Exception) {
                     ScreenBlockMode.TOTAL
                 }
-                val words = mutableSetOf<String>()
-                val wordsArr = obj.optJSONArray("words")
-                if (wordsArr != null) {
-                    for (j in 0 until wordsArr.length()) {
-                        val w = wordsArr.optString(j).trim()
-                        if (w.isNotBlank()) words.add(w)
-                    }
-                }
-                list.add(ScreenBlockRule(id, packageName, path, mode, words))
+                list.add(ScreenBlockRule(id, packageName, path, mode))
             }
         } catch (_: Exception) {
             return emptyList()

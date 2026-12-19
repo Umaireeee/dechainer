@@ -2,8 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="ManifestOrder,PackageVisibilityPolicy,QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions"/>
@@ -60,84 +58,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity-alias
-            android:name=".activities.CalendarLauncherEnAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_calendar_launcher"
-            android:label="@string/calendar_app_name_en"
-            android:roundIcon="@mipmap/ic_calendar_launcher_round"
-            android:targetActivity=".activities.MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".activities.CalendarLauncherPtAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_calendar_launcher"
-            android:label="@string/calendar_app_name_pt"
-            android:roundIcon="@mipmap/ic_calendar_launcher_round"
-            android:targetActivity=".activities.MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".activities.CalendarLauncherEsAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_calendar_launcher"
-            android:label="@string/calendar_app_name_es"
-            android:roundIcon="@mipmap/ic_calendar_launcher_round"
-            android:targetActivity=".activities.MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".activities.CalendarLauncherFrAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_calendar_launcher"
-            android:label="@string/calendar_app_name_fr"
-            android:roundIcon="@mipmap/ic_calendar_launcher_round"
-            android:targetActivity=".activities.MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".activities.CalendarLauncherDeAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_calendar_launcher"
-            android:label="@string/calendar_app_name_de"
-            android:roundIcon="@mipmap/ic_calendar_launcher_round"
-            android:targetActivity=".activities.MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".activities.CalendarLauncherArAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_calendar_launcher"
-            android:label="@string/calendar_app_name_ar"
-            android:roundIcon="@mipmap/ic_calendar_launcher_round"
-            android:targetActivity=".activities.MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
         <activity
             android:name=".activities.TimeUpActivity"
             android:showOnLockScreen="true"
@@ -148,30 +68,6 @@
             android:taskAffinity="" />
         <activity
             android:name=".activities.ReopeningLimitActivity"
-            android:showOnLockScreen="true"
-            android:theme="@style/Theme.Dechainer"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:launchMode="singleInstance"
-            android:taskAffinity="" />
-        <activity
-            android:name=".activities.SessionLimitActivity"
-            android:showOnLockScreen="true"
-            android:theme="@style/Theme.Dechainer"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:launchMode="singleInstance"
-            android:taskAffinity="" />
-        <activity
-            android:name=".activities.BlockedWordActivity"
-            android:showOnLockScreen="true"
-            android:theme="@style/Theme.Dechainer"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:launchMode="singleInstance"
-            android:taskAffinity="" />
-        <activity
-            android:name=".activities.NsfwContentBlockedActivity"
             android:showOnLockScreen="true"
             android:theme="@style/Theme.Dechainer"
             android:excludeFromRecents="true"
@@ -201,29 +97,6 @@
             android:noHistory="true"
             android:launchMode="singleInstance"
             android:taskAffinity="" />
-        <activity
-            android:name=".activities.FocusReminderActivity"
-            android:showOnLockScreen="true"
-            android:theme="@style/Theme.Dechainer"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:launchMode="singleInstance"
-            android:taskAffinity="" />
-        <activity
-            android:name=".activities.ApkInstallActivity"
-            android:exported="true"
-            android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:theme="@style/Theme.Dechainer.Transparent">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-                <data android:mimeType="application/vnd.android.package-archive" />
-            </intent-filter>
-        </activity>
-
         <receiver
             android:name=".DechainerDeviceAdminReceiver"
             android:exported="true"
@@ -251,22 +124,6 @@
             android:exported="false" />
 
         <receiver
-            android:name=".notifications.FocusReceiver"
-            android:exported="false" />
-
-        <receiver
-            android:name=".notifications.FocusScheduleReceiver"
-            android:exported="false" />
-
-        <receiver
-            android:name=".notifications.ApkUpdateResultReceiver"
-            android:exported="false" />
-
-        <receiver
-            android:name=".notifications.HiddenAppsReceiver"
-            android:exported="false" />
-
-        <receiver
             android:name=".notifications.BackgroundMediaDeadlineReceiver"
             android:exported="false" />
 
@@ -281,44 +138,6 @@
         </service>
 
         <service
-            android:name=".notifications.FocusService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Pomodoro focus timer: keeps the countdown of the current focus or break period on screen" />
-        </service>
-
-        <activity
-            android:name=".activities.TrustedAppsLauncherActivity"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_trusted_apps"
-            android:label="@string/trusted_apps_launcher_label"
-            android:roundIcon="@mipmap/ic_trusted_apps"
-            android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:theme="@style/Theme.Dechainer">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <service
-            android:name=".notifications.TrustedAppsPauseService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Trusted apps: turns the accessibility service back on when the user leaves an app that refuses to run alongside it" />
-        </service>
-
-        <receiver
-            android:name=".notifications.TrustedAppsPauseReceiver"
-            android:exported="false" />
-
-        <service
             android:name=".notifications.AccessibilityKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
@@ -327,7 +146,7 @@
                 android:value="Maintains accessibility service running to prevent OEM background process termination" />
         </service>
         <receiver
-            android:name=".notifications.FocusSystemReceiver"
+            android:name=".notifications.SystemEventReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -385,17 +204,6 @@
             android:exported="true"
             android:icon="@drawable/ic_tile_impulse_lock"
             android:label="@string/impulse_lock"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".tiles.FocusModeTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_notification_focus"
-            android:label="@string/focus_mode"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

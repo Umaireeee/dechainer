@@ -60,7 +60,7 @@ class ActivityBlockerViewModel : ViewModel() {
 
         val hierarchyMap = loadedHierarchies.associateBy { it.packageName }.toMutableMap()
 
-        // Ensure apps that have rules (e.g. migrated passive-word rules) are also shown in the hierarchy list.
+        // Ensure apps that have rules are also shown in the hierarchy list.
         rulesByPkg.keys.forEach { pkg ->
             if (pkg !in hierarchyMap) {
                 hierarchyMap[pkg] = io.github.warleysr.dechainer.models.AppScreenHierarchy(

@@ -35,13 +35,11 @@ import io.github.warleysr.dechainer.screens.common.NoDeviceOwnerPrivileges
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.durationText
 import io.github.warleysr.dechainer.screens.common.isLooserLimit
-import io.github.warleysr.dechainer.screens.common.isLooserSessionLimit
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
 import io.github.warleysr.dechainer.screens.common.isLooserWindows
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.models.AppGroup
 import io.github.warleysr.dechainer.models.AppItem
-import io.github.warleysr.dechainer.models.SessionLimit
 import io.github.warleysr.dechainer.models.TimeLimit
 import io.github.warleysr.dechainer.models.TimeWindow
 import io.github.warleysr.dechainer.models.TimeWindows
@@ -151,7 +149,7 @@ fun AppsScreen(
 
     val filteredApps = remember(viewModel.apps, viewModel.groups, searchQuery, showSystemApps, selectedGroupFilter) {
         viewModel.apps.filter {
-            (showSystemApps || !it.isSystem || it.isHidden || it.isQuickHidden || it.isUninstallBlocked ||
+            (showSystemApps || !it.isSystem || it.isUninstallBlocked ||
                 it.isUpdateBlocked || it.timeLimit.isSet || it.timeWindows.isNotEmpty() ||
                 it.packageName in restrictedGroupPackages) &&
             (it.name.contains(searchQuery, ignoreCase = true) ||
@@ -277,10 +275,6 @@ fun AppsScreen(
         AppActionDialog(
             app = app,
             onDismiss = { selectedApp = null },
-            onBlock = {
-                recoveryGate.change(loosening = app.isHidden) { viewModel.blockApp(app.packageName, !app.isHidden) }
-                selectedApp = null
-            },
             onToggleUninstall = {
                 recoveryGate.change(loosening = app.isUninstallBlocked) { viewModel.setUninstallBlocked(app.packageName, !app.isUninstallBlocked) }
                 selectedApp = null
@@ -337,14 +331,12 @@ fun AppsScreen(
         TimeLimitDialog(
             app = app,
             onDismiss = { showTimeLimitDialog = null },
-            onConfirm = { limit, sessionLimit, reopeningSeconds ->
+            onConfirm = { limit, reopeningSeconds ->
                 recoveryGate.change(
                     isLooserLimit(app.timeLimit, limit) ||
-                        isLooserSessionLimit(app.sessionLimit, sessionLimit) ||
                         reopeningSeconds < app.reopeningSeconds
                 ) {
                     viewModel.setAppTimeLimit(app.packageName, limit)
-                    viewModel.setAppSessionLimit(app.packageName, sessionLimit)
                     viewModel.setAppReopenTime(app.packageName, reopeningSeconds)
                 }
                 showTimeLimitDialog = null
@@ -432,16 +424,14 @@ fun AppsScreen(
             group = group,
             allApps = viewModel.apps,
             onDismiss = { showEditGroupDialog = null },
-            onSave = { name, limit, sessionLimit, windows, packageNames, trackBackgroundMedia ->
+            onSave = { name, limit, windows, packageNames, trackBackgroundMedia ->
                 val loosening = isLooserLimit(group.timeLimit, limit) ||
-                    isLooserSessionLimit(group.sessionLimit, sessionLimit) ||
                     isLooserWindows(group.timeWindows, windows) ||
                     !packageNames.containsAll(group.packageNames) ||
                     (group.trackBackgroundMedia && !trackBackgroundMedia)
                 recoveryGate.change(loosening) {
                     if (name != group.name) viewModel.renameGroup(group.id, name)
                     viewModel.setGroupTimeLimit(group.id, limit)
-                    viewModel.setGroupSessionLimit(group.id, sessionLimit)
                     viewModel.setGroupTimeWindows(group.id, windows)
                     viewModel.setGroupPackages(group.id, packageNames)
                     viewModel.setGroupTrackBackgroundMedia(group.id, trackBackgroundMedia)
@@ -562,28 +552,12 @@ fun AppRow(app: AppItem, viewModel: AppsViewModel, usageRefreshTick: Int = 0, on
                     )
                 }
 
-                if (app.sessionLimit.isSet) {
-                    Text(
-                        stringResource(R.string.session_limit_row, sessionLimitSummary(app.sessionLimit, compact = true)),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
                 if (group != null && group.timeLimit.isSet) {
                     LimitUsageRow(
                         limit = group.timeLimit,
                         usedMinutes = groupUsedMinutes,
                         limitLabelRes = R.string.group_limit,
                         usedLabelRes = R.string.group_used
-                    )
-                }
-
-                if (group != null && group.sessionLimit.isSet) {
-                    Text(
-                        stringResource(R.string.group_session_limit_row, sessionLimitSummary(group.sessionLimit, compact = true)),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
                     )
                 }
 
@@ -600,32 +574,10 @@ fun AppRow(app: AppItem, viewModel: AppsViewModel, usageRefreshTick: Int = 0, on
                     )
                 }
 
-                if (app.hasExplicitContent) {
-                    Text(
-                        stringResource(R.string.explicit_content),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-
-                val hasBadges = app.isHidden || (app.isQuickHidden && !app.isHidden) || app.isUninstallBlocked || app.isUpdateBlocked || app.isSuspended
+                val hasBadges = app.isUninstallBlocked || app.isUpdateBlocked || app.isSuspended
                 if (hasBadges) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (app.isHidden) {
-                            StatusBadge(
-                                text = stringResource(R.string.blocked),
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                        if (app.isQuickHidden && !app.isHidden) {
-                            StatusBadge(
-                                text = stringResource(R.string.hidden_label),
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                        }
                         if (app.isUninstallBlocked) {
                             StatusBadge(
                                 text = stringResource(R.string.protected_label),
@@ -673,7 +625,6 @@ private fun StatusBadge(text: String, containerColor: Color, contentColor: Color
 fun AppActionDialog(
     app: AppItem,
     onDismiss: () -> Unit,
-    onBlock: () -> Unit,
     onToggleUninstall: () -> Unit,
     onToggleUpdateBlock: () -> Unit,
     onSuspend: () -> Unit,
@@ -783,11 +734,6 @@ fun AppActionDialog(
                     label = if (app.isUpdateBlocked) stringResource(R.string.allow_update) else stringResource(R.string.prevent_update),
                     onClick = onToggleUpdateBlock
                 )
-                AppActionItem(
-                    icon = if (app.isHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                    label = if (app.isHidden) stringResource(R.string.unblock) else stringResource(R.string.block),
-                    onClick = onBlock
-                )
             }
         }
     }
@@ -842,11 +788,9 @@ fun NotificationAccessDialog(
 fun TimeLimitDialog(
     app: AppItem,
     onDismiss: () -> Unit,
-    onConfirm: (TimeLimit, SessionLimit, Int) -> Unit
+    onConfirm: (TimeLimit, Int) -> Unit
 ) {
     val limitState = rememberTimeLimitEditorState(app.timeLimit)
-    val sessionState = rememberSessionLimitEditorState(app.sessionLimit)
-    var showSessionEditor by remember { mutableStateOf(app.sessionLimit.isSet) }
     var reopeningSeconds by remember { mutableIntStateOf(app.reopeningSeconds) }
 
     AlertDialog(
@@ -860,41 +804,6 @@ fun TimeLimitDialog(
                 TimeLimitEditor(limitState)
                 Spacer(Modifier.height(16.dp))
                 HorizontalDivider()
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showSessionEditor = !showSessionEditor }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            stringResource(R.string.session_limit_title),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        val currentSession = sessionState.toSessionLimit()
-                        if (currentSession.isSet) {
-                            Text(
-                                sessionLimitSummary(currentSession),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    Text(
-                        if (showSessionEditor) "▲" else "▼",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (showSessionEditor) {
-                    Spacer(Modifier.height(8.dp))
-                    SessionLimitEditor(sessionState)
-                }
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider()
                 Spacer(Modifier.height(16.dp))
                 Text(stringResource(R.string.reopen_time))
                 SecondInputField(
@@ -904,7 +813,7 @@ fun TimeLimitDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(limitState.toTimeLimit(), sessionState.toSessionLimit(), reopeningSeconds) }) {
+            TextButton(onClick = { onConfirm(limitState.toTimeLimit(), reopeningSeconds) }) {
                 Text(stringResource(R.string.confirm))
             }
         },

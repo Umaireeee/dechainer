@@ -75,15 +75,12 @@ object AccessibilityBootProtection {
     }
 
     /**
-     * True when Accessibility should be active (not legitimately disabled and not in an active
-     * [TrustedAppsPause]) yet is missing from `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES`.
+     * True when Accessibility should be active (not legitimately disabled) yet is missing from
+     * `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES`.
      */
     fun shouldEnforceProtection(context: Context): Boolean {
         if (!isExpectedEnabled(context)) return false
         if (DechainerAccessibilityService.disablingService) return false
-        if (TrustedAppsPause.isPaused(context) && TrustedAppsPause.remainingMillis(context) > 0L) {
-            return false
-        }
         return !DechainerAccessibilityService.isEnabledInSettings(context)
     }
 

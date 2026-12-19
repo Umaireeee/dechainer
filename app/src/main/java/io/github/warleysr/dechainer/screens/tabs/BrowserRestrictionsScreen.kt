@@ -33,8 +33,8 @@ import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.models.AppItem
-import io.github.warleysr.dechainer.models.BlockedList
 import io.github.warleysr.dechainer.viewmodels.AppsViewModel
+import io.github.warleysr.dechainer.viewmodels.BlockedList
 import io.github.warleysr.dechainer.viewmodels.BrowserRestrictionsViewModel
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
@@ -97,7 +97,6 @@ fun BrowserRestrictionsScreen(
                                                 packageName = browser.packageName,
                                                 icon = browser.icon,
                                                 isSystem = false,
-                                                isHidden = false,
                                                 isUninstallBlocked = false
                                             )
                                         )

@@ -6,6 +6,5 @@ data class AppGroup(
     val packageNames: Set<String> = emptySet(),
     val timeLimit: TimeLimit = TimeLimit.NONE,
     val timeWindows: TimeWindows = TimeWindows.NONE,
-    val trackBackgroundMedia: Boolean = false,
-    val sessionLimit: SessionLimit = SessionLimit.NONE
+    val trackBackgroundMedia: Boolean = false
 )

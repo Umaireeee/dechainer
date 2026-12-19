@@ -92,20 +92,11 @@ class WindowHierarchyTrackerTest {
             hierarchyPath = dialogPath,
             mode = ScreenBlockMode.TOTAL
         )
-        val passiveRule = ScreenBlockRule(
-            packageName = pkg,
-            hierarchyPath = dialogPath,
-            mode = ScreenBlockMode.PASSIVE_WORDS,
-            words = setOf("forbidden")
-        )
 
         assertFalse(ScreenRuleMatcher.matches(totalRule, pkg, listOf("com.example.app.MainActivity")))
         assertFalse(ScreenRuleMatcher.matches(totalRule, pkg, listOf("com.example.app.MainActivity", "android.widget.FrameLayout")))
         assertTrue(ScreenRuleMatcher.matches(totalRule, pkg, dialogPath))
-
-        assertFalse(ScreenRuleMatcher.matches(passiveRule, pkg, listOf("com.example.app.MainActivity")))
-        assertTrue(ScreenRuleMatcher.matches(passiveRule, pkg, dialogPath))
-        assertFalse(ScreenRuleMatcher.matches(passiveRule, "com.other.app", dialogPath))
+        assertFalse(ScreenRuleMatcher.matches(totalRule, "com.other.app", dialogPath))
     }
 
     @Test
@@ -114,8 +105,7 @@ class WindowHierarchyTrackerTest {
         val appRule = ScreenBlockRule(
             packageName = pkg,
             hierarchyPath = emptyList(),
-            mode = ScreenBlockMode.PASSIVE_WORDS,
-            words = setOf("nsfw")
+            mode = ScreenBlockMode.TOTAL
         )
 
         assertTrue(ScreenRuleMatcher.matches(appRule, pkg, emptyList()))
@@ -137,17 +127,11 @@ class WindowHierarchyTrackerTest {
     }
 
     @Test
-    fun `isLoosening detects mode downgrades and removed words`() {
+    fun `isLoosening detects removed rule`() {
         val total = ScreenBlockRule(packageName = "pkg", hierarchyPath = listOf("A"), mode = ScreenBlockMode.TOTAL)
-        val passive2 = ScreenBlockRule(packageName = "pkg", hierarchyPath = listOf("A"), mode = ScreenBlockMode.PASSIVE_WORDS, words = setOf("a", "b"))
-        val passive3 = ScreenBlockRule(packageName = "pkg", hierarchyPath = listOf("A"), mode = ScreenBlockMode.PASSIVE_WORDS, words = setOf("a", "b", "c"))
-        val passive1 = ScreenBlockRule(packageName = "pkg", hierarchyPath = listOf("A"), mode = ScreenBlockMode.PASSIVE_WORDS, words = setOf("a"))
 
         assertFalse(ScreenRuleMatcher.isLoosening(null, total))
         assertTrue(ScreenRuleMatcher.isLoosening(total, null))
-        assertTrue(ScreenRuleMatcher.isLoosening(total, passive2))
-        assertFalse(ScreenRuleMatcher.isLoosening(passive2, total))
-        assertFalse(ScreenRuleMatcher.isLoosening(passive2, passive3))
-        assertTrue(ScreenRuleMatcher.isLoosening(passive2, passive1))
+        assertFalse(ScreenRuleMatcher.isLoosening(total, total))
     }
 }

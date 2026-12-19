@@ -3,8 +3,7 @@ package io.github.warleysr.dechainer.models
 import java.util.UUID
 
 enum class ScreenBlockMode {
-    TOTAL,
-    PASSIVE_WORDS
+    TOTAL
 }
 
 data class ScreenBlockRule(
@@ -19,8 +18,7 @@ data class ScreenBlockRule(
      * and a single-element [hierarchyPath] holding the raw class name.
      */
     val hierarchyPath: List<String>,
-    val mode: ScreenBlockMode,
-    val words: Set<String> = emptySet()
+    val mode: ScreenBlockMode = ScreenBlockMode.TOTAL
 ) {
     val isLegacyClassOnly: Boolean
         get() = packageName.isEmpty() && hierarchyPath.size == 1

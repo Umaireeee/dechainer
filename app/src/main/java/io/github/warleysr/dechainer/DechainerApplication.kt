@@ -15,15 +15,9 @@ import android.provider.Settings
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
 import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.AppRepository
-import io.github.warleysr.dechainer.data.ColorFilterController
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
-import io.github.warleysr.dechainer.data.FocusMode
-import io.github.warleysr.dechainer.data.NonCompliantBrowsers
-import io.github.warleysr.dechainer.data.TrustedApps
-import io.github.warleysr.dechainer.data.TrustedAppsPause
 import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
-import io.github.warleysr.dechainer.notifications.HiddenAppsNotifier
 import io.github.warleysr.dechainer.utils.LocaleUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -147,36 +141,11 @@ class DechainerApplication : Application() {
             DeviceOwnerRepository.restoreStuckUserSetupComplete()
         }
 
-        applicationScope.launch {
-            NonCompliantBrowsers.syncIfNeeded(this@DechainerApplication)
-        }
-
-        releaseOrphanedColorFilters()
-
-        // Catches up with a focus phase that ran out while the process was dead, and re-arms its alarm.
-        FocusMode.sync(this)
-
         // Applies any imported permanent restrictions whose 48-hour waiting period has elapsed.
         io.github.warleysr.dechainer.data.PermanentRestrictionsManager.applyPendingImportWithDefaults(this)
-
-        // Keeps the persistent notification visible if Hide Apps has unhidden apps.
-        HiddenAppsNotifier.sync(this)
-
-        // Ends a trusted-apps pause that expired or outlived a reboot, otherwise resumes watching it.
-        // Runs off the main thread because resume() may fall back to a blocking Shizuku call.
-        applicationScope.launch {
-            TrustedAppsPause.sync(this@DechainerApplication)
-        }
-        TrustedApps.syncLauncherEntry(this)
 
         if (AccessibilityKeepAliveSettings.isEnabled(this) && DechainerAccessibilityService.isServiceEnabled(this)) {
             AccessibilityKeepAliveService.start(this)
         }
-    }
-
-    // A killed process skips the service's onUnbind, leaving the modes applied.
-    private fun releaseOrphanedColorFilters() {
-        if (!ColorFilterController.isApplied(this)) return
-        if (!DechainerAccessibilityService.isServiceEnabled(this)) ColorFilterController.release(this)
     }
 }

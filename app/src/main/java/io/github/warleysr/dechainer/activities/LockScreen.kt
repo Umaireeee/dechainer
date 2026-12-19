@@ -1,9 +1,6 @@
 package io.github.warleysr.dechainer.activities
 
-import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.AuthenticationRequest
 import androidx.biometric.AuthenticationResult
 import androidx.biometric.AuthenticationResultCallback
@@ -20,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,17 +31,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.warleysr.dechainer.R
-import io.github.warleysr.dechainer.data.ApkUpdateInstaller
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
-import io.github.warleysr.dechainer.data.FocusMode
-import io.github.warleysr.dechainer.screens.common.ApkUpdateDialog
-import io.github.warleysr.dechainer.screens.common.ApkUpdateIntroDialog
-import io.github.warleysr.dechainer.screens.common.GitHubUpdateDialog
 import io.github.warleysr.dechainer.screens.common.UsageLimitsOverview
-import io.github.warleysr.dechainer.screens.common.FocusSessionCard
-import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.durationText
-import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
 import io.github.warleysr.dechainer.ui.theme.LocalDechainerThemeStyle
@@ -66,18 +54,6 @@ fun LockScreen(onAuthenticated: () -> Unit) {
     var showingLimits by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
-    var focusStatus by remember { mutableStateOf(FocusMode.getStatus(context)) }
-    val recoveryGate = rememberRecoveryGate()
-
-    // Updating apps needs no authentication: only APKs of apps that are already installed go through.
-    // Without the unknown sources restriction APKs install normally, so the updater is not offered.
-    val apkUpdatesAvailable = remember { ApkUpdateInstaller.isUnknownSourcesRestricted(context) }
-    var showingApkIntro by remember { mutableStateOf(false) }
-    var checkingGitHubUpdate by remember { mutableStateOf(false) }
-    var pickedApk by remember { mutableStateOf<Uri?>(null) }
-    val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        pickedApk = uri
-    }
 
     fun proceedAfterAuthentication() {
         authError = null
@@ -134,8 +110,6 @@ fun LockScreen(onAuthenticated: () -> Unit) {
     LaunchedEffect(Unit) {
         while (true) {
             impulseRemaining = SecurityManager.getImpulseBlockRemainingTime(context)
-            FocusMode.syncIfDue(context)
-            focusStatus = FocusMode.getStatus(context)
             delay(1.seconds)
         }
     }
@@ -173,26 +147,8 @@ fun LockScreen(onAuthenticated: () -> Unit) {
                         onClick = { showingLimits = true },
                         modifier = Modifier.weight(1f)
                     )
-                    if (apkUpdatesAvailable) {
-                        QuietActionButton(
-                            icon = Icons.Outlined.SystemUpdate,
-                            title = stringResource(R.string.apk_update_button),
-                            onClick = { showingApkIntro = true },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
                 }
             }
-        }
-
-        // Works before authentication, like the panic button.
-        val focusSection: @Composable () -> Unit = {
-            FocusSessionCard(
-                status = focusStatus,
-                gate = recoveryGate,
-                onChanged = { focusStatus = FocusMode.getStatus(context) },
-                compact = true
-            )
         }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -207,8 +163,6 @@ fun LockScreen(onAuthenticated: () -> Unit) {
         ) {
             if (impulseRemaining > 0) {
                 ImpulseCountdown(impulseRemaining)
-                Spacer(modifier = Modifier.height(16.dp))
-                focusSection()
                 Spacer(modifier = Modifier.height(16.dp))
                 secondaryButtons(false)
             } else {
@@ -226,7 +180,6 @@ fun LockScreen(onAuthenticated: () -> Unit) {
                     Spacer(modifier = Modifier.height(16.dp))
                 }
 
-                focusSection()
                 Spacer(modifier = Modifier.height(16.dp))
                 secondaryButtons(true)
 
@@ -290,29 +243,6 @@ fun LockScreen(onAuthenticated: () -> Unit) {
             )
         }
 
-        if (showingApkIntro) {
-            ApkUpdateIntroDialog(
-                onSelect = {
-                    showingApkIntro = false
-                    apkPicker.launch(arrayOf("application/vnd.android.package-archive"))
-                },
-                onDismiss = { showingApkIntro = false },
-                onCheckGitHub = {
-                    showingApkIntro = false
-                    checkingGitHubUpdate = true
-                }
-            )
-        }
-
-        if (checkingGitHubUpdate) {
-            GitHubUpdateDialog(onDismiss = { checkingGitHubUpdate = false })
-        }
-
-        pickedApk?.let { uri ->
-            key(uri) { ApkUpdateDialog(uri = uri, onFinish = { pickedApk = null }) }
-        }
-
-        RecoveryGateDialog(recoveryGate)
     }
 }
 

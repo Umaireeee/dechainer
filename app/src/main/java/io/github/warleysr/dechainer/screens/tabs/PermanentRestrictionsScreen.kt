@@ -28,11 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
-import io.github.warleysr.dechainer.data.ColorFilterSettings
 import io.github.warleysr.dechainer.data.DeviceAdmin
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
-import io.github.warleysr.dechainer.data.VisualBlockingSettings
 import io.github.warleysr.dechainer.screens.common.PermanentBadge
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
@@ -590,21 +588,9 @@ private fun activateFeatureIfDisabled(
                 deviceOwnerViewModel.changeAccessibilityPermission(true)
             }
         }
-        PermanentRestrictionsManager.KEY_VISUAL_BLOCKING -> {
-            val prefs = context.getSharedPreferences(VisualBlockingSettings.PREFS_NAME, Context.MODE_PRIVATE)
-            if (!prefs.getBoolean(VisualBlockingSettings.KEY_ENABLED, false)) {
-                prefs.edit { putBoolean(VisualBlockingSettings.KEY_ENABLED, true) }
-            }
-        }
         PermanentRestrictionsManager.KEY_BLOCK_TORRENTS -> {
             if (!SecurityManager.isBlockTorrentsEnabled(context)) {
                 SecurityManager.setBlockTorrentsEnabled(context, true)
-            }
-        }
-        PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS -> {
-            val prefs = context.getSharedPreferences(ColorFilterSettings.PREFS_NAME, Context.MODE_PRIVATE)
-            if (!ColorFilterSettings.isEnabled(prefs)) {
-                prefs.edit { putBoolean(ColorFilterSettings.KEY_ENABLED, true) }
             }
         }
     }

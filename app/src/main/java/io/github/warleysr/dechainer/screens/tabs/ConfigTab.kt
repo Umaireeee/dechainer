@@ -63,17 +63,14 @@ import io.github.warleysr.dechainer.ui.theme.SettingsSectionHeader
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.warleysr.dechainer.BuildConfig
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.BatteryOptimization
-import io.github.warleysr.dechainer.data.CalendarDisguiseManager
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
-import io.github.warleysr.dechainer.screens.common.GitHubUpdateDialog
 import io.github.warleysr.dechainer.screens.common.PermanentBadge
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.RecoveryGenerateDialog
@@ -110,8 +107,6 @@ fun ConfigTab(
     var showCancelForcedRemovalDialog by remember { mutableStateOf(false) }
     var showFinishForcedRemovalDialog by remember { mutableStateOf(false) }
     var confirmForcedRemoval by remember { mutableStateOf(false) }
-    var showGitHubUpdateDialog by remember { mutableStateOf(false) }
-    var showEnableCalendarDisguiseDialog by remember { mutableStateOf(false) }
     var showCrashLogsDialog by remember { mutableStateOf(false) }
     var isExportingCrashLogs by remember { mutableStateOf(false) }
 
@@ -128,7 +123,6 @@ fun ConfigTab(
 
     var shuffleKeyboard by remember { mutableStateOf(SecurityManager.isShuffleKeyboardEnabled(context)) }
     var blockTorrents by remember { mutableStateOf(SecurityManager.isBlockTorrentsEnabled(context)) }
-    var calendarDisguise by remember { mutableStateOf(CalendarDisguiseManager.isEnabled(context)) }
     var batteryExempt by remember { mutableStateOf(BatteryOptimization.isExempt(context)) }
     var crashLogCount by remember { mutableIntStateOf(CrashLogRepository.getCrashLogCount(context)) }
     var latestCrashTimestamp by remember { mutableStateOf(CrashLogRepository.getLatestCrashTimestamp(context)) }
@@ -160,13 +154,11 @@ fun ConfigTab(
         }
     }
     var permanentKeys by remember { mutableStateOf(PermanentRestrictionsManager.getPermanentKeys(context)) }
-    var pendingImportRemaining by remember { mutableLongStateOf(PermanentRestrictionsManager.getPendingImportRemainingTime(context)) }
     LifecycleResumeEffect(Unit) {
         batteryExempt = BatteryOptimization.isExempt(context)
         refreshCrashLogState()
         PermanentRestrictionsManager.applyPendingImportWithDefaults(context)
         permanentKeys = PermanentRestrictionsManager.getPermanentKeys(context)
-        pendingImportRemaining = PermanentRestrictionsManager.getPendingImportRemainingTime(context)
         onPauseOrDispose { }
     }
 
@@ -391,58 +383,6 @@ fun ConfigTab(
                 )
             }
         }
-        val visualTitle = stringResource(R.string.visual_blocking)
-        val visualDesc = stringResource(R.string.visual_blocking_desc)
-        if (matches(visualTitle, visualDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.ImageSearch,
-                    headline = {
-                        ConfigHeadline(
-                            visualTitle,
-                            PermanentRestrictionsManager.KEY_VISUAL_BLOCKING in permanentKeys
-                        )
-                    },
-                    supportingText = visualDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        if (!advancedBlocking) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(advancedBlockingRequiredMsg)
-                            }
-                            return@SettingsGroupItem
-                        }
-                        navViewModel.navigateTo("visual_blocking")
-                    }
-                )
-            }
-        }
-        val wordsTitle = stringResource(R.string.blocked_words_feat)
-        val wordsDesc = stringResource(R.string.blocked_words_feat_description)
-        if (matches(wordsTitle, wordsDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.NoAdultContent,
-                    headline = {
-                        ConfigHeadline(
-                            wordsTitle,
-                            PermanentRestrictionsManager.KEY_BLOCKED_WORDS in permanentKeys
-                        )
-                    },
-                    supportingText = wordsDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        if (!advancedBlocking) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(advancedBlockingRequiredMsg)
-                            }
-                            return@SettingsGroupItem
-                        }
-                        navViewModel.navigateTo("blocked_words")
-                    }
-                )
-            }
-        }
         val actTitle = stringResource(R.string.blocked_activities)
         val actDesc = stringResource(R.string.blocked_activities_desc)
         if (matches(actTitle, actDesc)) {
@@ -520,42 +460,6 @@ fun ConfigTab(
                 )
             }
         }
-        val focusTitle = stringResource(R.string.focus_mode)
-        val focusDesc = stringResource(R.string.focus_mode_desc)
-        if (matches(focusTitle, focusDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Timer,
-                    headline = {
-                        ConfigHeadline(
-                            focusTitle,
-                            PermanentRestrictionsManager.KEY_FOCUS_MODE in permanentKeys
-                        )
-                    },
-                    supportingText = focusDesc,
-                    trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("focus_mode") }
-                )
-            }
-        }
-        val colorTitle = stringResource(R.string.color_filter_settings)
-        val colorDesc = stringResource(R.string.color_filter_settings_desc)
-        if (matches(colorTitle, colorDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Palette,
-                    headline = {
-                        ConfigHeadline(
-                            colorTitle,
-                            PermanentRestrictionsManager.KEY_COLOR_FILTER_SETTINGS in permanentKeys
-                        )
-                    },
-                    supportingText = colorDesc,
-                    trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("color_filters") }
-                )
-            }
-        }
         val warnTitle = stringResource(R.string.usage_warning_settings)
         val warnDesc = stringResource(R.string.usage_warning_settings_desc)
         if (matches(warnTitle, warnDesc)) {
@@ -569,88 +473,9 @@ fun ConfigTab(
                 )
             }
         }
-        val statsTitle = stringResource(R.string.stats_dashboard)
-        val statsDesc = stringResource(R.string.stats_dashboard_desc)
-        if (matches(statsTitle, statsDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.BarChart,
-                    headline = { SettingsItemTitle(statsTitle) },
-                    supportingText = statsDesc,
-                    trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("stats_dashboard") }
-                )
-            }
-        }
     }
 
     val privacyItems = buildList<@Composable () -> Unit> {
-        val hideTitle = stringResource(R.string.hide_apps)
-        val hideDesc = stringResource(R.string.hide_apps_desc)
-        if (matches(hideTitle, hideDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.VisibilityOff,
-                    headline = { SettingsItemTitle(hideTitle) },
-                    supportingText = hideDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        if (!viewModel.isDeviceOwner()) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(ownerPrivilegesFirstMsg)
-                            }
-                            return@SettingsGroupItem
-                        }
-                        navViewModel.navigateTo("hide_apps")
-                    }
-                )
-            }
-        }
-        val trustedTitle = stringResource(R.string.trusted_apps)
-        val trustedDesc = stringResource(R.string.trusted_apps_desc)
-        if (matches(trustedTitle, trustedDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.VerifiedUser,
-                    headline = { SettingsItemTitle(trustedTitle) },
-                    supportingText = trustedDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        if (!viewModel.isDeviceOwner()) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(ownerPrivilegesFirstMsg)
-                            }
-                            return@SettingsGroupItem
-                        }
-                        navViewModel.navigateTo("trusted_apps")
-                    }
-                )
-            }
-        }
-        val calTitle = stringResource(R.string.calendar_disguise)
-        val calDesc = stringResource(R.string.calendar_disguise_desc)
-        if (matches(calTitle, calDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.CalendarMonth,
-                    headline = { SettingsItemTitle(calTitle) },
-                    supportingText = calDesc,
-                    trailingContent = {
-                        Switch(
-                            checked = calendarDisguise,
-                            onCheckedChange = { checked ->
-                                if (checked) {
-                                    showEnableCalendarDisguiseDialog = true
-                                } else {
-                                    calendarDisguise = false
-                                    CalendarDisguiseManager.setEnabled(context, false)
-                                }
-                            }
-                        )
-                    }
-                )
-            }
-        }
         val textsTitle = stringResource(R.string.device_owner_texts)
         val textsDesc = stringResource(R.string.device_owner_texts_desc)
         if (matches(textsTitle, textsDesc)) {
@@ -750,39 +575,6 @@ fun ConfigTab(
                 )
             }
         }
-        val backupTitle = stringResource(R.string.config_backup_title)
-        val backupDesc = stringResource(R.string.config_backup_desc)
-        if (matches(backupTitle, backupDesc)) {
-            add {
-                val pendingText = if (pendingImportRemaining > 0L) {
-                    val hours = (pendingImportRemaining / (1000 * 60 * 60)).toInt()
-                    val minutes = ((pendingImportRemaining / (1000 * 60)) % 60).toInt()
-                    if (hours > 0) stringResource(R.string.time_hours_minutes, hours, minutes)
-                    else stringResource(R.string.time_minutes, minutes)
-                } else null
-                SettingsGroupItem(
-                    icon = Icons.Outlined.ImportExport,
-                    headline = { SettingsItemTitle(backupTitle) },
-                    supportingText = backupDesc,
-                    trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (pendingText != null) {
-                                Text(
-                                    text = pendingText,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.tertiary
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
-                            chevron()
-                        }
-                    },
-                    onClick = {
-                        navViewModel.navigateTo("config_backup")
-                    }
-                )
-            }
-        }
         val forcedTitle = stringResource(R.string.forced_removal)
         val forcedDesc = stringResource(R.string.forced_removal_desc)
         if (matches(forcedTitle, forcedDesc)) {
@@ -864,19 +656,6 @@ fun ConfigTab(
                             showCrashLogsDialog = true
                         }
                     }
-                )
-            }
-        }
-        val updateTitle = stringResource(R.string.app_update_check)
-        val updateDesc = stringResource(R.string.app_update_current_version, BuildConfig.VERSION_NAME)
-        if (matches(updateTitle, updateDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.SystemUpdate,
-                    headline = { SettingsItemTitle(updateTitle) },
-                    supportingText = updateDesc,
-                    trailingContent = chevron,
-                    onClick = { showGitHubUpdateDialog = true }
                 )
             }
         }
@@ -1126,10 +905,6 @@ fun ConfigTab(
         )
     }
 
-    if (showGitHubUpdateDialog) {
-        GitHubUpdateDialog(onDismiss = { showGitHubUpdateDialog = false })
-    }
-
     if (showCrashLogsDialog) {
         CrashLogsDialog(
             crashCount = crashLogCount,
@@ -1182,30 +957,6 @@ fun ConfigTab(
                     refreshCrashLogState()
                     showCrashLogsDialog = false
                     snackbarHostState.showSnackbar(crashLogsClearedMsg)
-                }
-            }
-        )
-    }
-
-    if (showEnableCalendarDisguiseDialog) {
-        AlertDialog(
-            onDismissRequest = { showEnableCalendarDisguiseDialog = false },
-            title = { Text(stringResource(R.string.calendar_disguise_enable_title)) },
-            text = { Text(stringResource(R.string.calendar_disguise_enable_text)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        calendarDisguise = true
-                        CalendarDisguiseManager.setEnabled(context, true)
-                        showEnableCalendarDisguiseDialog = false
-                    }
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEnableCalendarDisguiseDialog = false }) {
-                    Text(stringResource(R.string.cancel))
                 }
             }
         )
