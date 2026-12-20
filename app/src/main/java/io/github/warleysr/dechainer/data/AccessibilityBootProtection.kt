@@ -4,9 +4,10 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
+import android.provider.Settings
 import androidx.core.content.edit
 import io.github.warleysr.dechainer.DechainerAccessibilityService
-import io.github.warleysr.dechainer.DechainerDeviceAdminReceiver
+import io.github.warleysr.dechainer.notifications.MediaSessionMonitorService
 import timber.log.Timber
 
 /**
@@ -59,21 +60,19 @@ object AccessibilityBootProtection {
      */
     fun suspendControlledForBoot(context: Context): Boolean {
         if (!isExpectedEnabled(context)) return false
-        val packages = getControlledPackages(context) +
-            WatchdogManager.getControlledPackages(context) +
-            WatchdogManager.getHeldPackages(context)
+        val app = context.applicationContext
+        val packages = ProtectedPackages.filterAllowed(
+            app,
+            getControlledPackages(app) +
+                WatchdogManager.getControlledPackages(app) +
+                WatchdogManager.getHeldPackages(app)
+        )
         if (packages.isEmpty()) return false
 
-        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return false
-        val admin = ComponentName(context, DechainerDeviceAdminReceiver::class.java)
-        if (!dpm.isDeviceOwnerApp(context.packageName)) return false
+        val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return false
+        if (!dpm.isDeviceOwnerApp(app.packageName)) return false
 
-        return runCatching {
-            dpm.setPackagesSuspended(admin, packages.toTypedArray(), true)
-            true
-        }.onFailure { e ->
-            Timber.w(e, "Failed to suspend controlled packages for boot protection")
-        }.getOrDefault(false)
+        return SafeSuspension.setSuspended(app, packages, true).isNotEmpty()
     }
 
     /**
@@ -96,19 +95,79 @@ object AccessibilityBootProtection {
     }
 
     /**
-     * Called on `BOOT_COMPLETED` and when `ENABLED_ACCESSIBILITY_SERVICES` changes: re-enables the
-     * service automatically if permitted, otherwise applies the standard disable penalty.
+     * Removes Déchaîner from the system accessibility shortcut targets. Other targets are preserved.
+     */
+    fun scrubShortcutTargets(context: Context): Boolean {
+        if (!DechainerAccessibilityService.hasSecureSettingsPermission(context)) return false
+        val self = ComponentName(context, DechainerAccessibilityService::class.java)
+        val resolver = context.contentResolver
+        var changed = false
+        listOf(
+            "accessibility_shortcut_target_service",
+            "accessibility_button_targets",
+            "accessibility_gesture_targets"
+        ).forEach { key ->
+            val raw = runCatching { Settings.Secure.getString(resolver, key) }.getOrNull()
+            if (raw.isNullOrBlank()) return@forEach
+            val tokens = raw.split(':')
+            val filtered = tokens.filterNot { token ->
+                val trimmed = token.trim()
+                if (trimmed.isEmpty()) return@filterNot false
+                val parsed = ComponentName.unflattenFromString(trimmed)
+                parsed == self || trimmed.contains("DechainerAccessibilityService")
+            }
+            if (filtered.size != tokens.size) {
+                val updated = filtered.filter { it.isNotBlank() }.joinToString(":")
+                val newValue: String? = if (updated.isEmpty()) null else updated
+                runCatching {
+                    Settings.Secure.putString(resolver, key, newValue)
+                    changed = true
+                }.onFailure { Timber.w(it, "Failed to scrub %s", key) }
+            }
+        }
+        return changed
+    }
+
+    /**
+     * Auto-heals `enabled_notification_listeners` while preserving every other listener. Requires
+     * WRITE_SECURE_SETTINGS; returns true only when the listener is present afterwards.
+     */
+    fun tryAutoHealNotificationListener(context: Context): Boolean {
+        if (!DechainerAccessibilityService.hasSecureSettingsPermission(context)) return false
+        val app = context.applicationContext
+        val target = MediaSessionMonitorService.componentName(app)
+        val resolver = app.contentResolver
+        val raw = runCatching {
+            Settings.Secure.getString(resolver, "enabled_notification_listeners")
+        }.getOrNull().orEmpty()
+        val tokens = raw.split(':')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        val alreadyPresent = tokens.any { token ->
+            runCatching { ComponentName.unflattenFromString(token) == target }.getOrDefault(false)
+        }
+        if (alreadyPresent) return true
+        val updated = (tokens + target.flattenToString()).joinToString(":")
+        return runCatching {
+            Settings.Secure.putString(resolver, "enabled_notification_listeners", updated)
+            true
+        }.onFailure { Timber.w(it, "Failed to auto-heal notification listener access") }
+            .getOrDefault(false)
+    }
+
+    /**
+     * Called on `BOOT_COMPLETED` and when settings/access change: auto-heals first if permitted,
+     * otherwise applies the reactive disable penalty.
      */
     fun enforceIfUnexpectedlyDisabled(context: Context): Outcome {
         if (!shouldEnforceProtection(context)) return Outcome.NO_ACTION
-        // Suspend controlled apps and start the mandatory monotonic penalty cooldown before any
-        // re-enable attempt: even if Accessibility comes right back, apps stay suspended.
-        WatchdogManager.enforceAccessibilityPenalty(context)
+        scrubShortcutTargets(context)
         if (tryAutoReenable(context)) {
             Timber.i("Accessibility service was unexpectedly disabled; re-enabled via WRITE_SECURE_SETTINGS")
             return Outcome.REENABLED
         }
         Timber.w("Accessibility service was unexpectedly disabled; applying disable penalty")
+        WatchdogManager.enforceAccessibilityPenalty(context)
         DechainerAccessibilityService.applyDisablePenalty(context)
         return Outcome.PENALTY_APPLIED
     }

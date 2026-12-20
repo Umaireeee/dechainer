@@ -75,6 +75,7 @@ object LockPolicyEngine {
     const val ACTION_SET_LOCK_MODE = "set_lock_mode"
     const val ACTION_SET_AUTO_QUARANTINE = "set_auto_quarantine"
     const val ACTION_UNLOCK_IMPULSE_EDIT = "unlock_impulse_edit"
+    const val ACTION_DISABLE_SMART_DNS = "disable_smart_dns"
     const val ACTION_REMOVE_DEVICE_OWNER = "remove_device_owner"
     const val ACTION_EPHEMERAL = "ephemeral"
 
@@ -107,6 +108,7 @@ object LockPolicyEngine {
     }
 
     private val ephemeralExecutors = ConcurrentHashMap<String, () -> Unit>()
+    private val queueLock = Any()
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext
@@ -178,8 +180,26 @@ object LockPolicyEngine {
         }
     }
 
-    /** Arms the lock in [mode] without changing any restriction or toggle automatically. */
+    /** True only when [newMode] can be armed directly without recovery/delay gating. */
+    fun allowsDirectArm(current: LockMode, newMode: LockMode): Boolean =
+        newMode.isArmed && (current == LockMode.UNLOCKED || current == newMode)
+
+    /**
+     * Arms the lock in [mode] without changing any restriction or toggle automatically.
+     * A direct call can never bypass an armed DELAY_ONLY lock: switching from DELAY_ONLY to
+     * another mode must go through the recovery gate/delay queue (which uses the internal path).
+     */
     fun arm(context: Context, mode: LockMode) {
+        require(mode.isArmed) { "Use disarm() to leave the armed state" }
+        val current = getLockMode(context)
+        if (current == LockMode.DELAY_ONLY && mode != LockMode.DELAY_ONLY) {
+            Timber.w("Blocked direct arm(%s) while lock mode is %s", mode, current)
+            return
+        }
+        applyArmInternal(context, mode)
+    }
+
+    private fun applyArmInternal(context: Context, mode: LockMode) {
         require(mode.isArmed) { "Use disarm() to leave the armed state" }
         SecurityManager.setImpulseEditingUnlocked(context, false)
         prefs(context).edit(commit = true) { putString(KEY_LOCK_MODE, mode.name) }
@@ -209,7 +229,8 @@ object LockPolicyEngine {
     // Per-item delay queue
     // ---------------------------------------------------------------------------------------------
 
-    fun getPendingItems(context: Context): List<PendingUnlockItem> = loadQueue(context)
+    fun getPendingItems(context: Context): List<PendingUnlockItem> =
+        synchronized(queueLock) { loadQueue(context) }
 
     fun getRemainingMs(context: Context, item: PendingUnlockItem): Long {
         val nowElapsed = MonotonicClockEngine.nowElapsedRealtime()
@@ -231,14 +252,23 @@ object LockPolicyEngine {
         label: String,
         payload: String? = null,
         requiredMonotonicMs: Long = getGlobalDelayMs(context)
-    ): PendingUnlockItem {
+    ): PendingUnlockItem = synchronized(queueLock) {
         val queue = loadQueue(context).toMutableList()
-        val existing = queue.firstOrNull {
+        val index = queue.indexOfFirst {
             !it.isRelock && it.actionType == actionType && it.targetKey == targetKey
         }
-        if (existing != null) {
+        if (index >= 0) {
+            val existing = queue[index]
+            val updated = existing.copy(
+                label = label.ifBlank { existing.label },
+                payload = payload
+            )
+            if (updated != existing) {
+                queue[index] = updated
+                saveQueue(context, queue)
+            }
             rescheduleAlarm(context)
-            return existing
+            return@synchronized updated
         }
         val item = newItem(
             context = context,
@@ -251,7 +281,7 @@ object LockPolicyEngine {
         queue.add(item)
         saveQueue(context, queue)
         rescheduleAlarm(context)
-        return item
+        item
     }
 
     /**
@@ -270,37 +300,45 @@ object LockPolicyEngine {
             payload = null,
             requiredMonotonicMs = getGlobalDelayMs(context)
         )
-        val queue = loadQueue(context).toMutableList()
-        queue.add(item)
-        saveQueue(context, queue)
-        rescheduleAlarm(context)
+        synchronized(queueLock) {
+            val queue = loadQueue(context).toMutableList()
+            queue.add(item)
+            saveQueue(context, queue)
+            rescheduleAlarm(context)
+        }
     }
 
     fun cancelItem(context: Context, itemId: String) {
-        val queue = loadQueue(context)
-        if (queue.any { (it.id == itemId || it.targetKey == itemId) && it.isRelock }) return
-        val remaining = queue.filterNot { it.id == itemId || it.targetKey == itemId }
-        saveQueue(context, remaining)
-        ephemeralExecutors.remove(itemId)
-        rescheduleAlarm(context)
+        synchronized(queueLock) {
+            val queue = loadQueue(context)
+            if (queue.any { (it.id == itemId || it.targetKey == itemId) && it.isRelock }) return
+            val remaining = queue.filterNot { it.id == itemId || it.targetKey == itemId }
+            saveQueue(context, remaining)
+            ephemeralExecutors.remove(itemId)
+            rescheduleAlarm(context)
+        }
     }
 
     /** Applies an active auto-relock immediately instead of waiting for its countdown. */
     fun relockNow(context: Context, itemId: String) {
-        val queue = loadQueue(context)
-        val item = queue.firstOrNull { it.id == itemId && it.isRelock } ?: return
-        runCatching { executeItem(context, item) }
-            .onFailure { Timber.e(it, "Failed to relock %s now", item.targetKey) }
-        saveQueue(context, queue.filterNot { it.id == itemId })
-        ephemeralExecutors.remove(itemId)
-        rescheduleAlarm(context)
+        synchronized(queueLock) {
+            val queue = loadQueue(context)
+            val item = queue.firstOrNull { it.id == itemId && it.isRelock } ?: return
+            runCatching { executeItem(context, item) }
+                .onFailure { Timber.e(it, "Failed to relock %s now", item.targetKey) }
+            saveQueue(context, queue.filterNot { it.id == itemId })
+            ephemeralExecutors.remove(itemId)
+            rescheduleAlarm(context)
+        }
     }
 
     fun cancelAllQueueItems(context: Context) {
-        ephemeralExecutors.clear()
-        saveQueue(context, emptyList())
-        val am = context.getSystemService(AlarmManager::class.java)
-        runCatching { am?.cancel(alarmPendingIntent(context)) }
+        synchronized(queueLock) {
+            ephemeralExecutors.clear()
+            saveQueue(context, emptyList())
+            val am = context.getSystemService(AlarmManager::class.java)
+            runCatching { am?.cancel(alarmPendingIntent(context)) }
+        }
     }
 
     private fun newItem(
@@ -325,82 +363,102 @@ object LockPolicyEngine {
 
     /** Advances every queue item to "now", executing any that reached zero immediately. */
     fun processDueItems(context: Context) {
-        val nowElapsed = MonotonicClockEngine.nowElapsedRealtime()
-        val bootCount = MonotonicClockEngine.currentBootCount(context)
-        val queue = loadQueue(context)
+        synchronized(queueLock) {
+            val nowElapsed = MonotonicClockEngine.nowElapsedRealtime()
+            val bootCount = MonotonicClockEngine.currentBootCount(context)
+            val queue = loadQueue(context)
 
-        if (queue.isEmpty()) {
-            rescheduleAlarm(context)
-            return
-        }
-
-        val userUnlocked = runCatching {
-            context.getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
-        }.getOrDefault(true)
-        if (!userUnlocked) {
-            val checkpointed = queue.map { advanceItemClock(it, nowElapsed, bootCount) }
-            saveQueue(context, checkpointed)
-            rescheduleAlarm(context, minimumDelayMs = LOCKED_BOOT_RETRY_MS)
-            return
-        }
-
-        val remaining = mutableListOf<PendingUnlockItem>()
-        val autoRelocks = mutableListOf<PendingUnlockItem>()
-        var clearQueue = false
-
-        for (item in queue) {
-            val advanced = advanceItemClock(item, nowElapsed, bootCount)
-            if (advanced.accumulatedMs >= advanced.requiredMonotonicMs) {
-                val value = payloadApplyValue(advanced.payload)
-                val isDisarm = advanced.baseActionType == ACTION_SET_LOCK_MODE &&
-                    value == LockMode.UNLOCKED.name
-                val isRemoveDeviceOwner = advanced.baseActionType == ACTION_REMOVE_DEVICE_OWNER
-                runCatching { executeItem(context, advanced) }
-                    .onFailure { Timber.e(it, "Failed to execute queued action %s", advanced.actionType) }
-
-                if (!advanced.isRelock && getAutoRelockEnabled(context)) {
-                    buildRelockItem(context, advanced)?.let { autoRelocks.add(it) }
-                }
-                if (isDisarm || isRemoveDeviceOwner) {
-                    clearQueue = true
-                    break
-                }
-            } else {
-                remaining.add(advanced)
+            if (queue.isEmpty()) {
+                rescheduleAlarm(context)
+                return
             }
-        }
 
-        val nextQueue = if (clearQueue) {
-            if (autoRelocks.isNotEmpty()) autoRelocks.toList() else emptyList()
-        } else {
-            remaining + autoRelocks
+            val userUnlocked = runCatching {
+                context.getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
+            }.getOrDefault(true)
+            if (!userUnlocked) {
+                val checkpointed = queue.map { advanceItemClock(it, nowElapsed, bootCount) }
+                saveQueue(context, checkpointed)
+                rescheduleAlarm(context, minimumDelayMs = LOCKED_BOOT_RETRY_MS)
+                return
+            }
+
+            val remaining = mutableListOf<PendingUnlockItem>()
+            val autoRelocks = mutableListOf<PendingUnlockItem>()
+            var clearQueue = false
+
+            for (item in queue) {
+                val advanced = advanceItemClock(item, nowElapsed, bootCount)
+                if (advanced.accumulatedMs >= advanced.requiredMonotonicMs) {
+                    val value = payloadApplyValue(advanced.payload)
+                    val isDisarm = advanced.baseActionType == ACTION_SET_LOCK_MODE &&
+                        value == LockMode.UNLOCKED.name
+                    val isRemoveDeviceOwner = advanced.baseActionType == ACTION_REMOVE_DEVICE_OWNER
+                    runCatching { executeItem(context, advanced) }
+                        .onFailure { Timber.e(it, "Failed to execute queued action %s", advanced.actionType) }
+
+                    if (!advanced.isRelock && getAutoRelockEnabled(context)) {
+                        buildRelockItem(context, advanced)?.let { autoRelocks.add(it) }
+                    }
+                    if (isDisarm || isRemoveDeviceOwner) {
+                        clearQueue = true
+                        break
+                    }
+                } else {
+                    remaining.add(advanced)
+                }
+            }
+
+            val nextQueue = if (clearQueue) {
+                if (autoRelocks.isNotEmpty()) autoRelocks.toList() else emptyList()
+            } else {
+                remaining + autoRelocks
+            }
+            saveQueue(context, nextQueue)
+            rescheduleAlarm(context)
         }
-        saveQueue(context, nextQueue)
-        rescheduleAlarm(context)
     }
 
     /** Credits elapsed monotonic time for all queue entries without executing them. */
     fun checkpointAll(context: Context) {
         MonotonicClockEngine.checkpointAll(context)
-        val nowElapsed = MonotonicClockEngine.nowElapsedRealtime()
-        val bootCount = MonotonicClockEngine.currentBootCount(context)
-        val queue = loadQueue(context)
-        if (queue.isNotEmpty()) {
-            saveQueue(context, queue.map { advanceItemClock(it, nowElapsed, bootCount) })
+        synchronized(queueLock) {
+            val nowElapsed = MonotonicClockEngine.nowElapsedRealtime()
+            val bootCount = MonotonicClockEngine.currentBootCount(context)
+            val queue = loadQueue(context)
+            if (queue.isNotEmpty()) {
+                saveQueue(
+                    context,
+                    queue.map { advanceItemClock(it, nowElapsed, bootCount) },
+                    commit = false
+                )
+            }
         }
     }
 
     fun onBootCompleted(context: Context) {
-        MonotonicClockEngine.onBootCompleted(context)
-        val nowElapsed = MonotonicClockEngine.nowElapsedRealtime()
-        val bootCount = MonotonicClockEngine.currentBootCount(context)
-        val queue = loadQueue(context)
-        if (queue.isNotEmpty()) {
-            // On a new boot the advance function keeps the accumulated value and moves the baseline
-            // to now; BOTH boot broadcasts in the same boot keep counting monotonic time.
-            saveQueue(context, queue.map { advanceItemClock(it, nowElapsed, bootCount) })
+        val app = context.applicationContext
+        val bootCount = MonotonicClockEngine.currentBootCount(app)
+        val p = prefs(app)
+        synchronized(queueLock) {
+            if (p.getInt("lock_policy_boot_init_boot", Int.MIN_VALUE) == bootCount) return
+            p.edit(commit = true) { putInt("lock_policy_boot_init_boot", bootCount) }
         }
-        processDueItems(context)
+        MonotonicClockEngine.onBootCompleted(app)
+        synchronized(queueLock) {
+            val nowElapsed = MonotonicClockEngine.nowElapsedRealtime()
+            val queue = loadQueue(app)
+            if (queue.isNotEmpty()) {
+                // On a new boot the advance function keeps the accumulated value and moves the baseline
+                // to now; BOTH boot broadcasts in the same boot keep counting monotonic time.
+                saveQueue(
+                    app,
+                    queue.map { advanceItemClock(it, nowElapsed, bootCount) },
+                    commit = false
+                )
+            }
+        }
+        processDueItems(app)
     }
 
     fun onAlarmFired(context: Context) {
@@ -444,7 +502,9 @@ object LockPolicyEngine {
                 ACTION_SET_ACCESSIBILITY,
                 ACTION_SET_AUTO_RELOCK,
                 ACTION_SET_AUTO_QUARANTINE,
-                ACTION_SET_BROWSER_POLICY -> (applyValue as? Boolean)?.let { !it }
+                ACTION_SET_BROWSER_POLICY,
+                ACTION_UNLOCK_IMPULSE_EDIT,
+                ACTION_DISABLE_SMART_DNS -> (applyValue as? Boolean)?.let { !it }
                 else -> null
             }
             inferred ?: return null
@@ -485,14 +545,19 @@ object LockPolicyEngine {
             payload = payload
         )
         val relock = buildRelockItem(context, synthetic) ?: return
-        val queue = loadQueue(context).toMutableList()
-        val duplicate = queue.any {
-            it.isRelock && it.actionType == relock.actionType && it.targetKey == relock.targetKey
+        synchronized(queueLock) {
+            val queue = loadQueue(context).toMutableList()
+            val index = queue.indexOfFirst {
+                it.isRelock && it.actionType == relock.actionType && it.targetKey == relock.targetKey
+            }
+            if (index >= 0) {
+                queue[index] = relock
+            } else {
+                queue.add(relock)
+            }
+            saveQueue(context, queue)
+            rescheduleAlarm(context)
         }
-        if (duplicate) return
-        queue.add(relock)
-        saveQueue(context, queue)
-        rescheduleAlarm(context)
     }
 
     fun executeImmediate(
@@ -557,7 +622,7 @@ object LockPolicyEngine {
         }
     }
 
-    private fun saveQueue(context: Context, items: List<PendingUnlockItem>) {
+    private fun saveQueue(context: Context, items: List<PendingUnlockItem>, commit: Boolean = true) {
         val array = JSONArray()
         items.forEach { item ->
             array.put(JSONObject().apply {
@@ -572,7 +637,7 @@ object LockPolicyEngine {
                 put("payload", item.payload ?: JSONObject.NULL)
             })
         }
-        prefs(context).edit(commit = true) { putString(KEY_QUEUE, array.toString()) }
+        prefs(context).edit(commit = commit) { putString(KEY_QUEUE, array.toString()) }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -582,7 +647,7 @@ object LockPolicyEngine {
     fun rescheduleAlarm(context: Context, minimumDelayMs: Long = 0L) {
         val am = context.getSystemService(AlarmManager::class.java) ?: return
         val pi = alarmPendingIntent(context)
-        val queue = loadQueue(context)
+        val queue = synchronized(queueLock) { loadQueue(context) }
         if (queue.isEmpty()) {
             runCatching { am.cancel(pi) }
             return
@@ -806,14 +871,19 @@ object LockPolicyEngine {
                 val modeName = value as? String ?: return
                 val mode = parseStoredMode(modeName) ?: return
                 if (mode == LockMode.UNLOCKED) applyDisarmInternal(context)
-                else arm(context, mode)
+                else applyArmInternal(context, mode)
             }
             ACTION_SET_AUTO_QUARANTINE -> {
                 val enabled = value as? Boolean ?: return
                 setAutoQuarantineEnabled(context, enabled)
             }
             ACTION_UNLOCK_IMPULSE_EDIT -> {
-                SecurityManager.setImpulseEditingUnlocked(context, true)
+                val unlocked = value as? Boolean ?: true
+                SecurityManager.setImpulseEditingUnlocked(context, unlocked)
+            }
+            ACTION_DISABLE_SMART_DNS -> {
+                val disable = value as? Boolean ?: true
+                SmartPrivateDnsEngine.setEnabled(context, enabled = !disable)
             }
             ACTION_REMOVE_DEVICE_OWNER -> {
                 clearDeviceOwner(context)

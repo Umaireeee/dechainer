@@ -95,7 +95,9 @@ fun LockPolicyScreen(
     fun requestModeChange(newMode: LockMode) {
         if (newMode == lockMode) return
         val current = lockMode
-        if ((current == LockMode.UNLOCKED && newMode.isArmed) || newMode == LockMode.CODE_ONLY) {
+        // Direct arming is only allowed from UNLOCKED. Every change out of an armed mode
+        // (including DELAY_ONLY -> CODE_ONLY / UNLOCKED) must pass through RecoveryGate/delay queue.
+        if (LockPolicyEngine.allowsDirectArm(current, newMode)) {
             pendingMode = newMode
             return
         }
@@ -338,8 +340,10 @@ fun LockPolicyScreen(
             onDismiss = { pendingMode = null },
             onConfirm = {
                 pendingMode = null
-                if (targetMode == LockMode.UNLOCKED) LockPolicyEngine.disarm(context)
-                else LockPolicyEngine.arm(context, targetMode)
+                val currentMode = LockPolicyEngine.getLockMode(context)
+                if (targetMode.isArmed && LockPolicyEngine.allowsDirectArm(currentMode, targetMode)) {
+                    LockPolicyEngine.arm(context, targetMode)
+                }
                 refresh()
             }
         )

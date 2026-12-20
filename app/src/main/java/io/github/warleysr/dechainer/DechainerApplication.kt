@@ -15,10 +15,12 @@ import android.provider.Settings
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
 import io.github.warleysr.dechainer.data.AppRepository
 import io.github.warleysr.dechainer.data.AutoQuarantineManager
+import io.github.warleysr.dechainer.data.BootCoordinator
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
-import io.github.warleysr.dechainer.data.LockPolicyEngine
+import io.github.warleysr.dechainer.data.SmartPrivateDnsEngine
 import io.github.warleysr.dechainer.data.StartupMigrations
+import io.github.warleysr.dechainer.data.SuspensionCoordinator
 import io.github.warleysr.dechainer.data.WatchdogManager
 import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
 import io.github.warleysr.dechainer.utils.LocaleUtils
@@ -56,7 +58,12 @@ class DechainerApplication : Application() {
     private val accessibilitySettingObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             WatchdogManager.onAccessibilitySettingChanged(this@DechainerApplication)
-            AccessibilityBootProtection.enforceIfUnexpectedlyDisabled(this@DechainerApplication)
+        }
+    }
+
+    private val shortcutObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            AccessibilityBootProtection.scrubShortcutTargets(this@DechainerApplication)
         }
     }
 
@@ -68,16 +75,39 @@ class DechainerApplication : Application() {
 
     private val packageChangeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_PACKAGE_FULLY_REMOVED) {
-                val packageName = intent.data?.encodedSchemeSpecificPart
-                if (packageName != null) {
-                    AppRepository.clearManualSuspension(packageName)
-                    AutoQuarantineManager.onPackageRemoved(this@DechainerApplication, packageName)
+            val action = intent?.action ?: return
+            val packageName = intent.data?.encodedSchemeSpecificPart
+            val replacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+            when (action) {
+                Intent.ACTION_PACKAGE_ADDED -> {
+                    if (!replacing && packageName != null) {
+                        AutoQuarantineManager.onPackageAdded(
+                            this@DechainerApplication,
+                            packageName,
+                            replacing = false
+                        )
+                    }
+                }
+                Intent.ACTION_PACKAGE_REMOVED -> {
+                    if (!replacing && packageName != null) {
+                        cleanupRemovedPackage(packageName)
+                    }
+                }
+                Intent.ACTION_PACKAGE_FULLY_REMOVED -> {
+                    if (packageName != null) {
+                        cleanupRemovedPackage(packageName)
+                    }
                 }
             }
             AppRepository.invalidateCache()
             applicationScope.launch { AppRepository.getApps() }
         }
+    }
+
+    private fun cleanupRemovedPackage(packageName: String) {
+        AppRepository.clearManualSuspension(packageName)
+        AutoQuarantineManager.onPackageRemoved(this, packageName)
+        SuspensionCoordinator.forgetPackage(this, packageName)
     }
 
     override fun onCreate() {
@@ -141,15 +171,24 @@ class DechainerApplication : Application() {
             false,
             accessibilitySettingObserver
         )
+        listOf(
+            "accessibility_shortcut_target_service",
+            "accessibility_button_targets",
+            "accessibility_gesture_targets"
+        ).forEach { key ->
+            contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(key),
+                false,
+                shortcutObserver
+            )
+        }
         contentResolver.registerContentObserver(
             Settings.Secure.getUriFor("enabled_notification_listeners"),
             false,
             notificationAccessObserver
         )
-        val advancedBlockingOn =
-            DechainerAccessibilityService.isServiceEnabled(this) ||
-                DechainerAccessibilityService.isRunning
-        WatchdogManager.onAdvancedBlockingChanged(this, advancedBlockingOn)
+        AccessibilityBootProtection.scrubShortcutTargets(this)
+
         WatchdogManager.onAccessibilitySettingChanged(this)
         WatchdogManager.onNotificationAccessChanged(this)
 
@@ -165,10 +204,16 @@ class DechainerApplication : Application() {
             DeviceOwnerRepository.restoreStuckUserSetupComplete()
         }
 
-        // Re-arm exact wakeups for any pending queue items and catch up on quarantining.
-        LockPolicyEngine.rescheduleAlarm(this)
-        AutoQuarantineManager.reconcile(this)
+        applicationScope.launch {
+            SmartPrivateDnsEngine.startFromBackground(this@DechainerApplication)
+        }
 
+        // Single idempotent per-boot initialization shared with the boot receivers.
+        BootCoordinator.onUnlockedBoot(this)
+
+        val advancedBlockingOn =
+            DechainerAccessibilityService.isServiceEnabled(this) ||
+                DechainerAccessibilityService.isRunning
         if (advancedBlockingOn) {
             AccessibilityKeepAliveService.start(this)
         } else {

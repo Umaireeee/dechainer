@@ -222,12 +222,9 @@ class BrowserRestrictionsManagerTest {
             )
             assertFalse(urls.contains("chrome://policy"))
 
-            val incognito = when (val value = applied.get(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)) {
-                is String -> value
-                is Int -> value.toString()
-                else -> null
-            }
-            assertEquals("1", incognito)
+            val incognito = applied.get(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)
+            assertTrue("Incognito restriction must be an Int", incognito is Int)
+            assertEquals(1, incognito as Int)
             assertTrue(applied.getBoolean(BrowserRestrictionsManager.FORCE_GOOGLE_SAFE_SEARCH_KEY, false))
             assertEquals(
                 "off",
@@ -262,16 +259,12 @@ class BrowserRestrictionsManagerTest {
         val applied = customManager.applyIncognitoRestriction()
 
         assertEquals(listOf(chromePkg, edgePkg), applied)
-        assertEquals(
-            "1",
-            dpm.getApplicationRestrictions(DeviceAdmin.component, chromePkg)
-                .getString(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)
-        )
-        assertEquals(
-            1,
-            dpm.getApplicationRestrictions(DeviceAdmin.component, edgePkg)
-                .getInt(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)
-        )
+        listOf(chromePkg, edgePkg).forEach { pkg ->
+            val bundle = dpm.getApplicationRestrictions(DeviceAdmin.component, pkg)
+            val value = bundle.get(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)
+            assertTrue("Incognito restriction for $pkg must be stored as Int", value is Int)
+            assertEquals(1, value as Int)
+        }
         assertFalse(
             dpm.getApplicationRestrictions(DeviceAdmin.component, firefoxPkg)
                 .containsKey(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)

@@ -206,14 +206,8 @@ class BrowserRestrictionsManager(
     }
 
     private fun putIncognitoDisabled(bundle: Bundle, entry: RestrictionEntry?) {
-        when (entry?.type) {
-            RestrictionEntry.TYPE_CHOICE, RestrictionEntry.TYPE_STRING -> {
-                bundle.putString(INCOGNITO_MODE_AVAILABILITY_KEY, INCOGNITO_MODE_DISABLED.toString())
-            }
-            else -> {
-                bundle.putInt(INCOGNITO_MODE_AVAILABILITY_KEY, INCOGNITO_MODE_DISABLED)
-            }
-        }
+        // Chromium-family browsers expect the integer value 1 regardless of manifest entry type.
+        bundle.putInt(INCOGNITO_MODE_AVAILABILITY_KEY, INCOGNITO_MODE_DISABLED)
     }
 
     /**

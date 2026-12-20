@@ -48,6 +48,8 @@ object MonotonicClockEngine {
         val expired: Boolean get() = accumulatedMs >= durationMs
     }
 
+    private val prefsLock = Any()
+
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext
             .createDeviceProtectedStorageContext()
@@ -98,16 +100,18 @@ object MonotonicClockEngine {
     fun createTimer(context: Context, key: String, durationMs: Long): TimerState =
         startTimer(context, key, durationMs)
 
-    fun saveTimer(context: Context, state: TimerState) {
-        val prefs = prefs(context)
-        val keys = prefs.getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty().toMutableSet()
-        keys.add(state.key)
-        prefs.edit(commit = true) {
-            putStringSet(KEY_TIMER_KEYS, keys)
-            putLong("$TIMER_PREFIX${state.key}$TIMER_DURATION", state.durationMs)
-            putLong("$TIMER_PREFIX${state.key}$TIMER_ACCUMULATED", state.accumulatedMs)
-            putInt("$TIMER_PREFIX${state.key}$TIMER_BOOT", state.lastBootCount)
-            putLong("$TIMER_PREFIX${state.key}$TIMER_ELAPSED", state.lastElapsedRealtime)
+    fun saveTimer(context: Context, state: TimerState, commit: Boolean = true) {
+        synchronized(prefsLock) {
+            val prefs = prefs(context)
+            val keys = prefs.getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty().toMutableSet()
+            keys.add(state.key)
+            prefs.edit(commit = commit) {
+                putStringSet(KEY_TIMER_KEYS, keys)
+                putLong("$TIMER_PREFIX${state.key}$TIMER_DURATION", state.durationMs)
+                putLong("$TIMER_PREFIX${state.key}$TIMER_ACCUMULATED", state.accumulatedMs)
+                putInt("$TIMER_PREFIX${state.key}$TIMER_BOOT", state.lastBootCount)
+                putLong("$TIMER_PREFIX${state.key}$TIMER_ELAPSED", state.lastElapsedRealtime)
+            }
         }
     }
 
@@ -116,13 +120,14 @@ object MonotonicClockEngine {
         key: String,
         nowElapsed: Long = nowElapsedRealtime(),
         bootCount: Int = currentBootCount(context),
-        persist: Boolean = true
-    ): TimerState? {
+        persist: Boolean = false,
+        persistCommit: Boolean = false
+    ): TimerState? = synchronized(prefsLock) {
         val prefs = prefs(context)
         val keys = prefs.getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty()
-        if (key !in keys) return null
+        if (key !in keys) return@synchronized null
         val durationKey = "$TIMER_PREFIX$key$TIMER_DURATION"
-        if (!prefs.contains(durationKey)) return null
+        if (!prefs.contains(durationKey)) return@synchronized null
 
         val stored = TimerState(
             key = key,
@@ -143,8 +148,8 @@ object MonotonicClockEngine {
             lastBootCount = bootCount,
             lastElapsedRealtime = nowElapsed
         )
-        if (persist) saveTimer(context, advanced)
-        return advanced
+        if (persist) saveTimer(context, advanced, commit = persistCommit)
+        advanced
     }
 
     fun getRemainingMs(
@@ -158,15 +163,17 @@ object MonotonicClockEngine {
     }
 
     fun cancelTimer(context: Context, key: String) {
-        val prefs = prefs(context)
-        val keys = prefs.getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty().toMutableSet()
-        if (!keys.remove(key)) return
-        prefs.edit(commit = true) {
-            putStringSet(KEY_TIMER_KEYS, keys)
-            remove("$TIMER_PREFIX$key$TIMER_DURATION")
-            remove("$TIMER_PREFIX$key$TIMER_ACCUMULATED")
-            remove("$TIMER_PREFIX$key$TIMER_BOOT")
-            remove("$TIMER_PREFIX$key$TIMER_ELAPSED")
+        synchronized(prefsLock) {
+            val prefs = prefs(context)
+            val keys = prefs.getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty().toMutableSet()
+            if (!keys.remove(key)) return
+            prefs.edit(commit = false) {
+                putStringSet(KEY_TIMER_KEYS, keys)
+                remove("$TIMER_PREFIX$key$TIMER_DURATION")
+                remove("$TIMER_PREFIX$key$TIMER_ACCUMULATED")
+                remove("$TIMER_PREFIX$key$TIMER_BOOT")
+                remove("$TIMER_PREFIX$key$TIMER_ELAPSED")
+            }
         }
     }
 
@@ -178,14 +185,24 @@ object MonotonicClockEngine {
     fun checkpointAll(
         context: Context,
         nowElapsed: Long = nowElapsedRealtime(),
-        bootCount: Int = currentBootCount(context)
+        bootCount: Int = currentBootCount(context),
+        commit: Boolean = false
     ) {
-        val prefs = prefs(context)
-        val keys = prefs.getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty().toList()
-        keys.forEach { key ->
-            getTimer(context, key, nowElapsed, bootCount, persist = true)
+        synchronized(prefsLock) {
+            val prefs = prefs(context)
+            val keys = prefs.getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty().toList()
+            keys.forEach { key ->
+                getTimer(
+                    context,
+                    key,
+                    nowElapsed,
+                    bootCount,
+                    persist = true,
+                    persistCommit = commit
+                )
+            }
+            checkpointDaily(context, nowElapsed, bootCount, commit)
         }
-        checkpointDaily(context, nowElapsed, bootCount)
     }
 
     /**
@@ -193,7 +210,7 @@ object MonotonicClockEngine {
      * (hard reboot), only the time since the previous checkpoint is lost.
      */
     fun onShutdown(context: Context) {
-        checkpointAll(context)
+        checkpointAll(context, commit = true)
     }
 
     /**
@@ -206,44 +223,46 @@ object MonotonicClockEngine {
         nowElapsed: Long = nowElapsedRealtime(),
         bootCount: Int = currentBootCount(context)
     ) {
-        val prefs = prefs(context)
-        val keys = prefs.getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty().toList()
-        keys.forEach { key ->
-            val durationKey = "$TIMER_PREFIX$key$TIMER_DURATION"
-            if (!prefs.contains(durationKey)) return@forEach
-            val storedAccumulated = prefs.getLong("$TIMER_PREFIX$key$TIMER_ACCUMULATED", 0L)
-            val storedBoot = prefs.getInt("$TIMER_PREFIX$key$TIMER_BOOT", bootCount)
-            val storedElapsed = prefs.getLong("$TIMER_PREFIX$key$TIMER_ELAPSED", nowElapsed)
-            val accumulated = if (storedBoot == bootCount) {
-                advanceAccumulated(storedAccumulated, storedBoot, storedElapsed, bootCount, nowElapsed)
-            } else {
-                storedAccumulated
-            }
-            saveTimer(
-                context,
-                TimerState(
-                    key = key,
-                    durationMs = prefs.getLong(durationKey, 0L),
-                    accumulatedMs = accumulated,
-                    lastBootCount = bootCount,
-                    lastElapsedRealtime = nowElapsed
+        synchronized(prefsLock) {
+            val prefs = prefs(context)
+            val keys = prefs.getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty().toList()
+            keys.forEach { key ->
+                val durationKey = "$TIMER_PREFIX$key$TIMER_DURATION"
+                if (!prefs.contains(durationKey)) return@forEach
+                val storedAccumulated = prefs.getLong("$TIMER_PREFIX$key$TIMER_ACCUMULATED", 0L)
+                val storedBoot = prefs.getInt("$TIMER_PREFIX$key$TIMER_BOOT", bootCount)
+                val storedElapsed = prefs.getLong("$TIMER_PREFIX$key$TIMER_ELAPSED", nowElapsed)
+                val accumulated = if (storedBoot == bootCount) {
+                    advanceAccumulated(storedAccumulated, storedBoot, storedElapsed, bootCount, nowElapsed)
+                } else {
+                    storedAccumulated
+                }
+                saveTimer(
+                    context,
+                    TimerState(
+                        key = key,
+                        durationMs = prefs.getLong(durationKey, 0L),
+                        accumulatedMs = accumulated,
+                        lastBootCount = bootCount,
+                        lastElapsedRealtime = nowElapsed
+                    )
                 )
-            )
-        }
-
-        if (prefs.contains(KEY_DAILY_LAST_DAY)) {
-            val storedAccumulated = prefs.getLong(KEY_DAILY_ACCUMULATED, 0L)
-            val storedBoot = prefs.getInt(KEY_DAILY_BOOT, bootCount)
-            val storedElapsed = prefs.getLong(KEY_DAILY_ELAPSED, nowElapsed)
-            val accumulated = if (storedBoot == bootCount) {
-                advanceAccumulated(storedAccumulated, storedBoot, storedElapsed, bootCount, nowElapsed)
-            } else {
-                storedAccumulated
             }
-            prefs.edit(commit = true) {
-                putLong(KEY_DAILY_ACCUMULATED, accumulated)
-                putInt(KEY_DAILY_BOOT, bootCount)
-                putLong(KEY_DAILY_ELAPSED, nowElapsed)
+
+            if (prefs.contains(KEY_DAILY_LAST_DAY)) {
+                val storedAccumulated = prefs.getLong(KEY_DAILY_ACCUMULATED, 0L)
+                val storedBoot = prefs.getInt(KEY_DAILY_BOOT, bootCount)
+                val storedElapsed = prefs.getLong(KEY_DAILY_ELAPSED, nowElapsed)
+                val accumulated = if (storedBoot == bootCount) {
+                    advanceAccumulated(storedAccumulated, storedBoot, storedElapsed, bootCount, nowElapsed)
+                } else {
+                    storedAccumulated
+                }
+                prefs.edit(commit = true) {
+                    putLong(KEY_DAILY_ACCUMULATED, accumulated)
+                    putInt(KEY_DAILY_BOOT, bootCount)
+                    putLong(KEY_DAILY_ELAPSED, nowElapsed)
+                }
             }
         }
     }
@@ -251,21 +270,24 @@ object MonotonicClockEngine {
     private fun checkpointDaily(
         context: Context,
         nowElapsed: Long,
-        bootCount: Int
+        bootCount: Int,
+        commit: Boolean = false
     ) {
-        val prefs = prefs(context)
-        if (!prefs.contains(KEY_DAILY_LAST_DAY)) return
-        val accumulated = advanceAccumulated(
-            prefs.getLong(KEY_DAILY_ACCUMULATED, 0L),
-            prefs.getInt(KEY_DAILY_BOOT, bootCount),
-            prefs.getLong(KEY_DAILY_ELAPSED, nowElapsed),
-            bootCount,
-            nowElapsed
-        )
-        prefs.edit(commit = true) {
-            putLong(KEY_DAILY_ACCUMULATED, accumulated)
-            putInt(KEY_DAILY_BOOT, bootCount)
-            putLong(KEY_DAILY_ELAPSED, nowElapsed)
+        synchronized(prefsLock) {
+            val prefs = prefs(context)
+            if (!prefs.contains(KEY_DAILY_LAST_DAY)) return
+            val accumulated = advanceAccumulated(
+                prefs.getLong(KEY_DAILY_ACCUMULATED, 0L),
+                prefs.getInt(KEY_DAILY_BOOT, bootCount),
+                prefs.getLong(KEY_DAILY_ELAPSED, nowElapsed),
+                bootCount,
+                nowElapsed
+            )
+            prefs.edit(commit = commit) {
+                putLong(KEY_DAILY_ACCUMULATED, accumulated)
+                putInt(KEY_DAILY_BOOT, bootCount)
+                putLong(KEY_DAILY_ELAPSED, nowElapsed)
+            }
         }
     }
 
@@ -274,10 +296,10 @@ object MonotonicClockEngine {
         context: Context,
         nowElapsed: Long = nowElapsedRealtime(),
         bootCount: Int = currentBootCount(context)
-    ): Long {
+    ): Long = synchronized(prefsLock) {
         val prefs = prefs(context)
-        if (!prefs.contains(KEY_DAILY_LAST_DAY)) return 0L
-        return advanceAccumulated(
+        if (!prefs.contains(KEY_DAILY_LAST_DAY)) return@synchronized 0L
+        advanceAccumulated(
             prefs.getLong(KEY_DAILY_ACCUMULATED, 0L),
             prefs.getInt(KEY_DAILY_BOOT, bootCount),
             prefs.getLong(KEY_DAILY_ELAPSED, nowElapsed),
@@ -298,7 +320,7 @@ object MonotonicClockEngine {
         today: LocalDate = LocalDate.now(),
         nowElapsed: Long = nowElapsedRealtime(),
         bootCount: Int = currentBootCount(context)
-    ): Boolean {
+    ): Boolean = synchronized(prefsLock) {
         val prefs = prefs(context)
         if (!prefs.contains(KEY_DAILY_LAST_DAY)) {
             prefs.edit(commit = true) {
@@ -307,7 +329,7 @@ object MonotonicClockEngine {
                 putInt(KEY_DAILY_BOOT, bootCount)
                 putLong(KEY_DAILY_ELAPSED, nowElapsed)
             }
-            return false
+            return@synchronized false
         }
 
         val lastDayEpoch = prefs.getLong(KEY_DAILY_LAST_DAY, today.toEpochDay())
@@ -327,15 +349,15 @@ object MonotonicClockEngine {
                 putInt(KEY_DAILY_BOOT, bootCount)
                 putLong(KEY_DAILY_ELAPSED, nowElapsed)
             }
-            return true
+            return@synchronized true
         }
 
-        prefs.edit(commit = true) {
+        prefs.edit(commit = false) {
             putLong(KEY_DAILY_ACCUMULATED, accumulated)
             putInt(KEY_DAILY_BOOT, bootCount)
             putLong(KEY_DAILY_ELAPSED, nowElapsed)
         }
-        return false
+        false
     }
 
     fun resetDailyTracking(
@@ -344,11 +366,13 @@ object MonotonicClockEngine {
         nowElapsed: Long = nowElapsedRealtime(),
         bootCount: Int = currentBootCount(context)
     ) {
-        prefs(context).edit(commit = true) {
-            putLong(KEY_DAILY_LAST_DAY, today.toEpochDay())
-            putLong(KEY_DAILY_ACCUMULATED, 0L)
-            putInt(KEY_DAILY_BOOT, bootCount)
-            putLong(KEY_DAILY_ELAPSED, nowElapsed)
+        synchronized(prefsLock) {
+            prefs(context).edit(commit = true) {
+                putLong(KEY_DAILY_LAST_DAY, today.toEpochDay())
+                putLong(KEY_DAILY_ACCUMULATED, 0L)
+                putInt(KEY_DAILY_BOOT, bootCount)
+                putLong(KEY_DAILY_ELAPSED, nowElapsed)
+            }
         }
     }
 }

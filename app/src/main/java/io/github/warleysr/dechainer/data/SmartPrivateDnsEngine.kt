@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.Network
+import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,10 +25,13 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 
 data class SmartDnsProvider(
@@ -85,7 +89,8 @@ val SMART_DNS_REACHABILITY_TARGETS: List<Pair<String, Int>> = listOf(
 
 data class DnsProbeResult(
     val reachable: Boolean,
-    val latencyMs: Long? = null
+    val latencyMs: Long? = null,
+    val failureReason: String? = null
 )
 
 data class SmartDnsProviderStatus(
@@ -292,35 +297,48 @@ class SmartPrivateDnsController(
 }
 
 class DirectDotProber(
-    private val timeoutMs: Int = 2500,
+    private val timeoutMs: Int = 3000,
     private val queryHost: String = "example.com",
     private val sslContext: SSLContext = SSLContext.getDefault()
 ) : DnsProbe {
 
     override suspend fun probe(provider: SmartDnsProvider): DnsProbeResult = withContext(Dispatchers.IO) {
-        var socket: SSLSocket? = null
+        var rawSocket: Socket? = null
+        var sslSocket: SSLSocket? = null
         try {
             val startNs = System.nanoTime()
-            val raw = sslContext.socketFactory.createSocket() as SSLSocket
-            socket = raw
+            val raw = Socket()
+            rawSocket = raw
             raw.soTimeout = timeoutMs
             raw.connect(InetSocketAddress(provider.ipv4, 853), timeoutMs)
 
-            val params = raw.sslParameters
+            val ssl = sslContext.socketFactory.createSocket(
+                raw,
+                provider.host,
+                853,
+                true
+            ) as SSLSocket
+            sslSocket = ssl
+            ssl.soTimeout = timeoutMs
+            val params = ssl.sslParameters
+            params.endpointIdentificationAlgorithm = "HTTPS"
             params.serverNames = listOf(SNIHostName(provider.host))
-            raw.sslParameters = params
-            raw.startHandshake()
+            ssl.sslParameters = params
+            ssl.startHandshake()
 
             val query = buildDnsQuery(queryHost)
-            val output = raw.outputStream
+            val output = ssl.outputStream
             output.write((query.size shr 8) and 0xFF)
             output.write(query.size and 0xFF)
             output.write(query)
             output.flush()
 
-            val input = DataInputStream(raw.inputStream)
+            val input = DataInputStream(ssl.inputStream)
             val responseLength = input.readUnsignedShort()
-            if (responseLength !in 12..4096) return@withContext DnsProbeResult(false)
+            if (responseLength !in 12..4096) {
+                Log.w("SmartPrivateDns", "Invalid DNS response length from ${provider.host}: $responseLength")
+                return@withContext DnsProbeResult(reachable = false, failureReason = "DNS response")
+            }
             val response = ByteArray(responseLength)
             input.readFully(response)
 
@@ -330,12 +348,27 @@ class DirectDotProber(
             if (responseId == DNS_QUERY_ID && isDnsResponse) {
                 DnsProbeResult(reachable = true, latencyMs = elapsedMs)
             } else {
-                DnsProbeResult(reachable = false)
+                Log.w(
+                    "SmartPrivateDns",
+                    "Invalid DNS response from ${provider.host}: id=$responseId response=$isDnsResponse"
+                )
+                DnsProbeResult(reachable = false, failureReason = "DNS response")
             }
-        } catch (_: Throwable) {
-            DnsProbeResult(reachable = false)
+        } catch (e: SocketTimeoutException) {
+            Log.w("SmartPrivateDns", "Probe timeout for ${provider.host}", e)
+            DnsProbeResult(reachable = false, failureReason = "Timeout")
+        } catch (e: SSLException) {
+            Log.w("SmartPrivateDns", "TLS error probing ${provider.host}", e)
+            DnsProbeResult(reachable = false, failureReason = "TLS error")
+        } catch (e: IOException) {
+            Log.w("SmartPrivateDns", "Network error probing ${provider.host}: ${e.message}", e)
+            DnsProbeResult(reachable = false, failureReason = "Offline")
+        } catch (e: Exception) {
+            Log.w("SmartPrivateDns", "Probe failed for ${provider.host}: ${e.message}", e)
+            DnsProbeResult(reachable = false, failureReason = "Probe error")
         } finally {
-            runCatching { socket?.close() }
+            runCatching { sslSocket?.close() }
+            runCatching { rawSocket?.close() }
         }
     }
 
@@ -434,8 +467,12 @@ object SmartPrivateDnsEngine {
 
     fun ensureStarted(context: Context) {
         synchronized(this) {
-            if (controller != null) return
             val app = context.applicationContext
+            val existing = controller
+            if (existing != null) {
+                if (existing.enabled && !monitoringStarted) startMonitoring(app)
+                return
+            }
             appContext = app
             prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val stored = prefs
@@ -453,11 +490,17 @@ object SmartPrivateDnsEngine {
             )
             controller = created
             publish(created)
-            startMonitoring(app)
             if (enabled) {
+                startMonitoring(app)
                 scope.launch { runCheck(app, SmartDnsTrigger.STARTUP) }
             }
         }
+    }
+
+    /** Starts Smart DNS initialization/monitoring off the main thread (app startup and boot). */
+    fun startFromBackground(context: Context) {
+        val app = context.applicationContext
+        scope.launch { ensureStarted(app) }
     }
 
     fun onAppResume(context: Context) {
@@ -480,20 +523,23 @@ object SmartPrivateDnsEngine {
         } else {
             persist(app, ctrl)
             publish(ctrl)
+            startMonitoring(app)
             scope.launch { runCheck(app, SmartDnsTrigger.STARTUP) }
         }
     }
 
-    fun selectProvider(context: Context, index: Int): Boolean {
+    suspend fun selectProvider(context: Context, index: Int): Boolean {
         ensureStarted(context)
         val app = context.applicationContext
-        val ctrl = controller ?: return false
-        val applied = ctrl.selectProvider(index)
-        if (applied) {
-            persist(app, ctrl)
-            publish(ctrl)
+        return mutex.withLock {
+            val ctrl = controller ?: return@withLock false
+            val applied = ctrl.selectProvider(index)
+            if (applied) {
+                persist(app, ctrl)
+                publish(ctrl)
+            }
+            applied
         }
-        return applied
     }
 
     suspend fun checkNow(context: Context) {
@@ -511,20 +557,19 @@ object SmartPrivateDnsEngine {
     }
 
     private suspend fun runCheck(app: Context, trigger: SmartDnsTrigger) {
-        val ctrl = controller ?: return
-        if (!ctrl.enabled) {
-            publish(ctrl)
-            return
-        }
         mutex.withLock {
+            val ctrl = controller ?: return
             if (!ctrl.enabled) {
-                publish(ctrl)
+                publish(ctrl, checking = false)
                 return@withLock
             }
             _state.value = _state.value.copy(isChecking = true)
-            ctrl.check(trigger)
-            persist(app, ctrl)
-            publish(ctrl)
+            try {
+                ctrl.check(trigger)
+                persist(app, ctrl)
+            } finally {
+                publish(ctrl, checking = false)
+            }
         }
     }
 
@@ -536,7 +581,10 @@ object SmartPrivateDnsEngine {
         }?.apply()
     }
 
-    private fun publish(ctrl: SmartPrivateDnsController, checking: Boolean = false) {
+    private fun publish(
+        ctrl: SmartPrivateDnsController,
+        checking: Boolean = _state.value.isChecking
+    ) {
         val activeProvider = ctrl.activeIndex?.let { SMART_DNS_PROVIDERS.getOrNull(it) }
         _state.value = SmartDnsUiState(
             initialized = true,
@@ -551,38 +599,48 @@ object SmartPrivateDnsEngine {
     }
 
     private fun startMonitoring(context: Context) {
-        if (monitoringStarted) return
-        monitoringStarted = true
-
-        val cm = context.getSystemService(ConnectivityManager::class.java)
-        if (cm != null) {
+        synchronized(this) {
+            if (monitoringStarted) return
+            val app = context.applicationContext
+            val cm = app.getSystemService(ConnectivityManager::class.java)
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    triggerCheck(context, SmartDnsTrigger.NETWORK_CHANGE)
+                    triggerCheck(app, SmartDnsTrigger.NETWORK_CHANGE)
                 }
 
                 override fun onLost(network: Network) {
-                    triggerCheck(context, SmartDnsTrigger.NETWORK_CHANGE)
+                    triggerCheck(app, SmartDnsTrigger.NETWORK_CHANGE)
                 }
             }
-            runCatching { cm.registerDefaultNetworkCallback(callback) }
-                .onSuccess { networkCallback = callback }
-        }
+            val registered = if (cm == null) {
+                false
+            } else {
+                runCatching { cm.registerDefaultNetworkCallback(callback) }
+                    .onFailure { Log.w("SmartPrivateDns", "Failed to register network callback", it) }
+                    .isSuccess
+            }
+            if (!registered) return
+            networkCallback = callback
+            monitoringStarted = true
 
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == Intent.ACTION_SCREEN_ON) {
-                    triggerCheck(context ?: appContext ?: return, SmartDnsTrigger.SCREEN_ON)
+            if (screenReceiver == null) {
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(context: Context?, intent: Intent?) {
+                        if (intent?.action == Intent.ACTION_SCREEN_ON) {
+                            triggerCheck(context ?: appContext ?: return, SmartDnsTrigger.SCREEN_ON)
+                        }
+                    }
                 }
+                runCatching {
+                    ContextCompat.registerReceiver(
+                        app,
+                        receiver,
+                        IntentFilter(Intent.ACTION_SCREEN_ON),
+                        ContextCompat.RECEIVER_NOT_EXPORTED
+                    )
+                }.onSuccess { screenReceiver = receiver }
+                    .onFailure { Log.w("SmartPrivateDns", "Failed to register screen receiver", it) }
             }
         }
-        runCatching {
-            ContextCompat.registerReceiver(
-                context,
-                receiver,
-                IntentFilter(Intent.ACTION_SCREEN_ON),
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
-        }.onSuccess { screenReceiver = receiver }
     }
 }

@@ -79,7 +79,7 @@ object AutoQuarantineManager {
      * quarantined (or already was).
      */
     fun quarantinePackage(context: Context, packageName: String): Boolean {
-        if (packageName == context.packageName) return false
+        if (ProtectedPackages.isProtected(context, packageName)) return false
         val prefs = prefs(context)
         val alreadyQuarantined = getQuarantinedPackages(context)
         val isNew = packageName !in alreadyQuarantined
@@ -91,29 +91,29 @@ object AutoQuarantineManager {
             val dpm = DeviceAdmin.policyManager
             val admin = DeviceAdmin.component
             if (!dpm.isAdminActive(admin) && !dpm.isDeviceOwnerApp(context.packageName)) return@runCatching false
-            dpm.setPackagesSuspended(admin, arrayOf(packageName), true)
-            true
+            SuspensionCoordinator.addHold(
+                context,
+                packageName,
+                SuspensionCoordinator.HoldReason.QUARANTINE
+            )
         }.onFailure { Timber.w(it, "Failed to quarantine %s", packageName) }.getOrDefault(false)
 
         AppRepository.invalidateCache()
-        if (isNew) SuspensionLogRepository.log(context, packageName, SuspensionReason.QUARANTINE)
+        if (isNew && suspended) {
+            SuspensionLogRepository.log(context, packageName, SuspensionReason.QUARANTINE)
+        }
         return suspended
     }
 
-    /** Adds the package to approved_packages and lifts the suspension. */
+    /** Adds the package to approved_packages and lifts MANUAL/QUARANTINE holds. */
     fun approveAndUnsuspend(context: Context, packageName: String) {
+        if (ProtectedPackages.isProtected(context, packageName)) return
         addApproved(context, packageName)
         val prefs = prefs(context)
         val quarantined = getQuarantinedPackages(context) - packageName
         prefs.edit(commit = true) { putStringSet(KEY_QUARANTINED_PACKAGES, quarantined) }
 
-        runCatching {
-            val dpm = DeviceAdmin.policyManager
-            val admin = DeviceAdmin.component
-            if (!dpm.isAdminActive(admin) && !dpm.isDeviceOwnerApp(context.packageName)) return@runCatching
-            dpm.setPackagesSuspended(admin, arrayOf(packageName), false)
-        }.onFailure { Timber.w(it, "Failed to unsuspend %s", packageName) }
-
+        SuspensionCoordinator.clearManualHolds(context, packageName)
         AppRepository.setManualSuspension(packageName, false)
         AppRepository.invalidateCache()
     }
@@ -132,15 +132,16 @@ object AutoQuarantineManager {
             putStringSet(KEY_APPROVED_PACKAGES, approved)
             putStringSet(KEY_QUARANTINED_PACKAGES, quarantined)
         }
+        SuspensionCoordinator.forgetPackage(context, packageName)
     }
 
     /**
      * Dynamic `ACTION_PACKAGE_ADDED` handler. Returns `true` when the package was quarantined.
-     * Updates (`EXTRA_REPLACING == true`) and our own package always pass through untouched.
+     * Updates (`EXTRA_REPLACING == true`), protected packages and our own package pass through.
      */
     fun onPackageAdded(context: Context, packageName: String, replacing: Boolean): Boolean {
         if (replacing) return false
-        if (packageName == context.packageName) return false
+        if (ProtectedPackages.isProtected(context, packageName)) return false
         if (!isActive(context)) return false
 
         ensureInitialized(context, excludePackage = packageName)
@@ -159,7 +160,7 @@ object AutoQuarantineManager {
         val approved = getApprovedPackages(context)
         val installed = installedUserPackages(context)
         installed
-            .filter { it !in approved && it != context.packageName }
+            .filter { it !in approved && !ProtectedPackages.isProtected(context, it) }
             .forEach { pkg ->
                 quarantinePackage(context, pkg)
             }
@@ -168,12 +169,13 @@ object AutoQuarantineManager {
     private fun installedUserPackages(context: Context): Set<String> {
         val pm = context.packageManager
         val apps = runCatching {
-            pm.getInstalledApplications(PackageManager.MATCH_UNINSTALLED_PACKAGES)
+            pm.getInstalledApplications(0)
         }.getOrDefault(emptyList())
+        val protected = ProtectedPackages.all(context)
         return apps.asSequence()
             .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 }
             .map { it.packageName }
-            .filter { it != context.packageName }
+            .filter { it !in protected }
             .toSet()
     }
 }

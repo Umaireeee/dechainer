@@ -7,6 +7,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.edit
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.DechainerDeviceAdminReceiver
@@ -43,6 +45,7 @@ object WatchdogManager {
     const val LONG_PENALTY_MS = 10L * 60 * 1000
     const val ESCALATION_WINDOW_MS = 10L * 60 * 1000
     private const val RAPID_TOGGLE_WINDOW_MS = 15_000L
+    private const val TAMPER_DEBOUNCE_MS = 150L
 
     internal const val PREFS_NAME = "watchdog_prefs"
     private const val KEY_ACC_SUSPENDED = "acc_suspended_packages"
@@ -57,6 +60,8 @@ object WatchdogManager {
 
     private const val ACC_ALARM_REQUEST_CODE = 0x0A11AC
     private const val MEDIA_ALARM_REQUEST_CODE = 0x0A11ED
+
+    private val tamperGate = TamperGate()
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext
@@ -77,12 +82,18 @@ object WatchdogManager {
     fun onAdvancedBlockingChanged(context: Context, enabled: Boolean) {
         val app = context.applicationContext
         if (!enabled) {
+            tamperGate.cancel(Watchdog.ACCESSIBILITY)
+            tamperGate.cancel(Watchdog.NOTIFICATION)
             stopAll(app)
             return
         }
         Watchdog.entries.forEach { watchdog ->
             val remaining = getPenaltyRemainingMs(app, watchdog)
             if (remaining > 0L) scheduleAlarm(app, watchdog, remaining)
+        }
+        // B23: when Advanced Blocking turns on, detect already-revoked Notification Access too.
+        if (hasAnyBackgroundMediaTracking(app) && !MediaSessionMonitorService.isEnabled(app)) {
+            scheduleNotificationGate(app)
         }
     }
 
@@ -149,7 +160,7 @@ object WatchdogManager {
             result += AccessibilityBootProtection.getControlledPackages(app)
         }.onFailure { Timber.w(it, "Failed to read boot-protected packages") }
 
-        result.remove(app.packageName)
+        result.removeAll(ProtectedPackages.all(app))
         return result
     }
 
@@ -163,7 +174,7 @@ object WatchdogManager {
                 if (group.trackBackgroundMedia) result += group.packageNames
             }
         }.onFailure { Timber.w(it, "Failed to enumerate media-tracked packages") }
-        result.remove(app.packageName)
+        result.removeAll(ProtectedPackages.all(app))
         return result
     }
 
@@ -188,7 +199,7 @@ object WatchdogManager {
     fun getPenaltyRemainingMs(context: Context, watchdog: Watchdog): Long {
         val app = context.applicationContext
         val key = timerKey(watchdog)
-        val timer = MonotonicClockEngine.getTimer(app, key, persist = true) ?: return 0L
+        val timer = MonotonicClockEngine.getTimer(app, key) ?: return 0L
         if (timer.expired) {
             MonotonicClockEngine.cancelTimer(app, key)
             return 0L
@@ -214,7 +225,7 @@ object WatchdogManager {
         val lastBoot = p.getInt(lastBootKey(watchdog), -1)
         val sameBoot = lastBoot == boot
         val sinceLast = if (sameBoot && lastElapsed >= 0L) now - lastElapsed else Long.MAX_VALUE
-        val existing = MonotonicClockEngine.getTimer(app, timerKey(watchdog), persist = true)
+        val existing = MonotonicClockEngine.getTimer(app, timerKey(watchdog))
         val existingRemaining = if (existing != null && !existing.expired) existing.remainingMs else 0L
 
         val escalated = allowEscalation && sameBoot && lastElapsed >= 0L &&
@@ -294,43 +305,28 @@ object WatchdogManager {
         details: String
     ) {
         val app = context.applicationContext
-        val eligible = packages.filter { it.isNotBlank() && it != app.packageName }
+        val eligible = ProtectedPackages.filterAllowed(app, packages)
         if (eligible.isEmpty()) return
         val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return
         val admin = ComponentName(app, DechainerDeviceAdminReceiver::class.java)
         if (!canManagePackages(app, dpm, admin)) return
-        runCatching {
-            dpm.setPackagesSuspended(admin, eligible.toTypedArray(), true)
-        }.onSuccess {
-            AppRepository.invalidateCache()
-            eligible.forEach { pkg ->
+        eligible.forEach { pkg ->
+            val previousHolds = SuspensionCoordinator.getHolds(app, pkg)
+            val suspended = SuspensionCoordinator.addHold(
+                app,
+                pkg,
+                SuspensionCoordinator.HoldReason.WATCHDOG
+            )
+            if (suspended && SuspensionCoordinator.HoldReason.WATCHDOG !in previousHolds) {
                 SuspensionLogRepository.log(app, pkg, reason, details)
             }
-        }.onFailure { error ->
-            Timber.w(error, "Watchdog failed to suspend packages")
         }
     }
 
-    private fun unsuspendPackages(context: Context, packages: Set<String>) {
+    private fun releaseWatchdogHolds(context: Context, packages: Set<String>) {
         val app = context.applicationContext
-        val stillHeld = getHeldPackages(app)
-        val eligible = packages.filterTo(mutableSetOf()) { pkg ->
-            pkg.isNotBlank() &&
-                pkg != app.packageName &&
-                pkg !in stillHeld &&
-                !AppRepository.isManuallySuspended(pkg) &&
-                !AutoQuarantineManager.isQuarantined(app, pkg) &&
-                !ActivitySpamBreaker.isSuspended(app, pkg)
-        }
-        if (eligible.isEmpty()) return
-        val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return
-        val admin = ComponentName(app, DechainerDeviceAdminReceiver::class.java)
-        if (!canManagePackages(app, dpm, admin)) return
-        runCatching {
-            dpm.setPackagesSuspended(admin, eligible.toTypedArray(), false)
-            AppRepository.invalidateCache()
-        }.onFailure { error ->
-            Timber.w(error, "Watchdog failed to unsuspend packages")
+        packages.forEach { pkg ->
+            SuspensionCoordinator.removeHold(app, pkg, SuspensionCoordinator.HoldReason.WATCHDOG)
         }
     }
 
@@ -366,12 +362,10 @@ object WatchdogManager {
         cancelAlarm(app, Watchdog.ACCESSIBILITY)
         val held = getSuspendedSet(app, Watchdog.ACCESSIBILITY)
         val mediaHeld = getSuspendedSet(app, Watchdog.NOTIFICATION)
-        val spamHeld = ActivitySpamBreaker.getSuspendedPackages(app)
-        val releasable = held - mediaHeld - spamHeld
         prefs(app).edit(commit = true) {
             putStringSet(KEY_ACC_SUSPENDED, emptySet<String>())
         }
-        unsuspendPackages(app, releasable)
+        releaseWatchdogHolds(app, held - mediaHeld)
         return true
     }
 
@@ -381,11 +375,10 @@ object WatchdogManager {
         cancelAlarm(app, Watchdog.ACCESSIBILITY)
         val held = getSuspendedSet(app, Watchdog.ACCESSIBILITY)
         val mediaHeld = getSuspendedSet(app, Watchdog.NOTIFICATION)
-        val spamHeld = ActivitySpamBreaker.getSuspendedPackages(app)
         prefs(app).edit(commit = true) {
             putStringSet(KEY_ACC_SUSPENDED, emptySet<String>())
         }
-        unsuspendPackages(app, held - mediaHeld - spamHeld)
+        releaseWatchdogHolds(app, held - mediaHeld)
     }
 
     fun onAccessibilityServiceConnected(context: Context) {
@@ -408,22 +401,40 @@ object WatchdogManager {
         }
     }
 
+    private fun scheduleAccessibilityGate(context: Context) {
+        val app = context.applicationContext
+        tamperGate.schedule(TAMPER_DEBOUNCE_MS, Watchdog.ACCESSIBILITY) {
+            processAccessibilityGate(app)
+        }
+    }
+
+    private fun processAccessibilityGate(context: Context) {
+        val app = context.applicationContext
+        if (!isAdvancedBlockingOn(app)) {
+            stopAll(app)
+            return
+        }
+        AccessibilityBootProtection.scrubShortcutTargets(app)
+        val expected = AccessibilityBootProtection.isExpectedEnabled(app)
+        if (!expected || DechainerAccessibilityService.disablingService) {
+            if (!expected) clearAccessibilityPenalty(app)
+            return
+        }
+        if (!DechainerAccessibilityService.isEnabledInSettings(app)) {
+            // Auto-heal first; reactive suspension penalty only if the heal fails/is unavailable.
+            AccessibilityBootProtection.enforceIfUnexpectedlyDisabled(app)
+            return
+        }
+        releaseAccessibilityPenaltyIfDue(app)
+    }
+
     /** Called from onUnbind/onDestroy. Ignored for legitimate recovery-code disables. */
     fun onAccessibilityServiceLost(context: Context) {
         val app = context.applicationContext
         if (DechainerAccessibilityService.disablingService) return
         if (!isAdvancedBlockingOn(app)) return
         if (!AccessibilityBootProtection.isExpectedEnabled(app)) return
-        val p = prefs(app)
-        val now = MonotonicClockEngine.nowElapsedRealtime()
-        val boot = MonotonicClockEngine.currentBootCount(app)
-        val prevEnabled = p.getBoolean(KEY_LAST_ACC_ENABLED_SEEN, true)
-        p.edit(commit = true) {
-            putBoolean(KEY_LAST_ACC_ENABLED_SEEN, false)
-            putLong(KEY_ACC_LAST_CHANGE_ELAPSED, now)
-            putInt(KEY_ACC_LAST_CHANGE_BOOT, boot)
-        }
-        enforceAccessibilityPenalty(app, allowEscalation = prevEnabled)
+        scheduleAccessibilityGate(app)
     }
 
     fun onAccessibilitySettingChanged(context: Context) {
@@ -432,47 +443,7 @@ object WatchdogManager {
             stopAll(app)
             return
         }
-        val p = prefs(app)
-        val now = MonotonicClockEngine.nowElapsedRealtime()
-        val boot = MonotonicClockEngine.currentBootCount(app)
-        val enabled = DechainerAccessibilityService.isEnabledInSettings(app)
-        val expected = AccessibilityBootProtection.isExpectedEnabled(app)
-        val prevEnabled = p.getBoolean(KEY_LAST_ACC_ENABLED_SEEN, expected)
-        val lastChangeElapsed = p.getLong(KEY_ACC_LAST_CHANGE_ELAPSED, -1L)
-        val lastChangeBoot = p.getInt(KEY_ACC_LAST_CHANGE_BOOT, -1)
-        val changedRecently = lastChangeBoot == boot &&
-            lastChangeElapsed >= 0L &&
-            now >= lastChangeElapsed &&
-            now - lastChangeElapsed <= RAPID_TOGGLE_WINDOW_MS
-        p.edit(commit = true) {
-            putBoolean(KEY_LAST_ACC_ENABLED_SEEN, enabled)
-            putLong(KEY_ACC_LAST_CHANGE_ELAPSED, now)
-            putInt(KEY_ACC_LAST_CHANGE_BOOT, boot)
-        }
-
-        if (!expected || DechainerAccessibilityService.disablingService) {
-            if (!expected) clearAccessibilityPenalty(app)
-            return
-        }
-
-        val penaltyActive = getPenaltyRemainingMs(app, Watchdog.ACCESSIBILITY) > 0L
-        when {
-            !enabled -> enforceAccessibilityPenalty(
-                app,
-                allowEscalation = prevEnabled || !penaltyActive
-            )
-            !prevEnabled -> {
-                if (penaltyActive || changedRecently) {
-                    if (!penaltyActive) enforceAccessibilityPenalty(app)
-                }
-                releaseAccessibilityPenaltyIfDue(app)
-            }
-            changedRecently -> {
-                if (!penaltyActive) enforceAccessibilityPenalty(app)
-                releaseAccessibilityPenaltyIfDue(app)
-            }
-            else -> releaseAccessibilityPenaltyIfDue(app)
-        }
+        scheduleAccessibilityGate(app)
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -507,11 +478,10 @@ object WatchdogManager {
         cancelAlarm(app, Watchdog.NOTIFICATION)
         val held = getSuspendedSet(app, Watchdog.NOTIFICATION)
         val accHeld = getSuspendedSet(app, Watchdog.ACCESSIBILITY)
-        val spamHeld = ActivitySpamBreaker.getSuspendedPackages(app)
         prefs(app).edit(commit = true) {
             putStringSet(KEY_MEDIA_SUSPENDED, emptySet<String>())
         }
-        unsuspendPackages(app, held - accHeld - spamHeld)
+        releaseWatchdogHolds(app, held - accHeld)
         return true
     }
 
@@ -521,41 +491,52 @@ object WatchdogManager {
         cancelAlarm(app, Watchdog.NOTIFICATION)
         val held = getSuspendedSet(app, Watchdog.NOTIFICATION)
         val accHeld = getSuspendedSet(app, Watchdog.ACCESSIBILITY)
-        val spamHeld = ActivitySpamBreaker.getSuspendedPackages(app)
         prefs(app).edit(commit = true) {
             putStringSet(KEY_MEDIA_SUSPENDED, emptySet<String>())
         }
-        unsuspendPackages(app, held - accHeld - spamHeld)
+        releaseWatchdogHolds(app, held - accHeld)
     }
 
-    fun onNotificationAccessChanged(context: Context) {
+    private fun scheduleNotificationGate(context: Context) {
         val app = context.applicationContext
-        if (!isAdvancedBlockingOn(app)) return
-        val enabled = MediaSessionMonitorService.isEnabled(app)
-        val tracking = hasAnyBackgroundMediaTracking(app)
-        when {
-            enabled -> releaseNotificationPenaltyIfDue(app)
-            tracking -> enforceNotificationPenalty(app)
-            else -> clearNotificationPenalty(app)
+        tamperGate.schedule(TAMPER_DEBOUNCE_MS, Watchdog.NOTIFICATION) {
+            processNotificationGate(app)
         }
     }
 
-    fun onNotificationAccessRevoked(context: Context) {
+    private fun processNotificationGate(context: Context) {
         val app = context.applicationContext
-        if (!isAdvancedBlockingOn(app)) return
-        if (MediaSessionMonitorService.isEnabled(app)) return
         if (!hasAnyBackgroundMediaTracking(app)) {
             clearNotificationPenalty(app)
+            return
+        }
+        if (MediaSessionMonitorService.isEnabled(app)) {
+            releaseNotificationPenaltyIfDue(app)
+            return
+        }
+        if (AccessibilityBootProtection.tryAutoHealNotificationListener(app)) {
+            releaseNotificationPenaltyIfDue(app)
             return
         }
         enforceNotificationPenalty(app)
     }
 
+    fun onNotificationAccessChanged(context: Context) {
+        val app = context.applicationContext
+        if (!isAdvancedBlockingOn(app)) return
+        scheduleNotificationGate(app)
+    }
+
+    fun onNotificationAccessRevoked(context: Context) {
+        val app = context.applicationContext
+        if (!isAdvancedBlockingOn(app)) return
+        scheduleNotificationGate(app)
+    }
+
     fun onNotificationAccessRestored(context: Context) {
         val app = context.applicationContext
         if (!isAdvancedBlockingOn(app)) return
-        if (!MediaSessionMonitorService.isEnabled(app)) return
-        releaseNotificationPenaltyIfDue(app)
+        scheduleNotificationGate(app)
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -589,6 +570,8 @@ object WatchdogManager {
                     releaseNotificationPenaltyIfDue(app)
                 } else if (!hasAnyBackgroundMediaTracking(app)) {
                     clearNotificationPenalty(app)
+                } else {
+                    scheduleNotificationGate(app)
                 }
             }
         }
@@ -607,6 +590,31 @@ object WatchdogManager {
         Watchdog.NOTIFICATION.let { watchdog ->
             val remaining = getPenaltyRemainingMs(app, watchdog)
             if (remaining > 0L) scheduleAlarm(app, watchdog, remaining)
+        }
+    }
+}
+
+/** Coalesces rapid ContentObserver/OS callbacks (~150ms) into one tamper handling pass. */
+private class TamperGate {
+    private val handler = Handler(Looper.getMainLooper())
+    private val lock = Any()
+    private val pending = mutableMapOf<WatchdogManager.Watchdog, Runnable>()
+
+    fun schedule(delayMs: Long, watchdog: WatchdogManager.Watchdog, action: () -> Unit) {
+        synchronized(lock) {
+            pending.remove(watchdog)?.let { handler.removeCallbacks(it) }
+            val runnable = Runnable {
+                synchronized(lock) { pending.remove(watchdog) }
+                action()
+            }
+            pending[watchdog] = runnable
+            handler.postDelayed(runnable, delayMs)
+        }
+    }
+
+    fun cancel(watchdog: WatchdogManager.Watchdog) {
+        synchronized(lock) {
+            pending.remove(watchdog)?.let { handler.removeCallbacks(it) }
         }
     }
 }

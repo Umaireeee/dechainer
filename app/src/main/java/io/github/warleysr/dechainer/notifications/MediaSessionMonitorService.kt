@@ -51,14 +51,14 @@ class MediaSessionMonitorService : NotificationListenerService() {
             val nm = context.getSystemService(NotificationManager::class.java)
             if (nm != null) {
                 val granted = runCatching { nm.isNotificationListenerAccessGranted(target) }.getOrNull()
-                if (granted != null) return granted
+                if (granted == true) return true
             }
             if (isConnected) return true
             val flat = Settings.Secure.getString(
                 context.contentResolver,
                 ENABLED_NOTIFICATION_LISTENERS
             ) ?: return false
-            return flat.split(':').any { ComponentName.unflattenFromString(it) == target }
+            return flat.split(':').any { ComponentName.unflattenFromString(it.trim()) == target }
         }
 
         /** Grants notification listener access via Shizuku if available. Blocking: call off the main thread. */

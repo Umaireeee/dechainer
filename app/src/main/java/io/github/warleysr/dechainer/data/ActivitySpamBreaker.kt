@@ -54,7 +54,7 @@ object ActivitySpamBreaker {
         packageName in getSuspendedPackages(context)
 
     fun recordBlockedActivity(context: Context, packageName: String) {
-        if (packageName.isBlank() || packageName == context.packageName) return
+        if (packageName.isBlank() || ProtectedPackages.isProtected(context, packageName)) return
         if (isSuspended(context, packageName)) return
 
         val now = SystemClock.elapsedRealtime()
@@ -73,6 +73,7 @@ object ActivitySpamBreaker {
     }
 
     private fun triggerSuspension(context: Context, packageName: String, nowElapsed: Long) {
+        if (ProtectedPackages.isProtected(context, packageName)) return
         val bootCount = MonotonicClockEngine.currentBootCount(context)
         val prefs = prefs(context)
         val lastElapsedKey = KEY_LAST_TRIGGER_PREFIX + packageName
@@ -109,22 +110,30 @@ object ActivitySpamBreaker {
     }
 
     private fun suspendPackage(context: Context, packageName: String, cooldownMs: Long) {
-        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return
-        val admin = ComponentName(context, DechainerDeviceAdminReceiver::class.java)
+        val app = context.applicationContext
+        if (ProtectedPackages.isProtected(app, packageName)) return
+        val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return
+        val admin = ComponentName(app, DechainerDeviceAdminReceiver::class.java)
         val canManage = runCatching {
-            dpm.isAdminActive(admin) || dpm.isDeviceOwnerApp(context.packageName)
+            dpm.isAdminActive(admin) || dpm.isDeviceOwnerApp(app.packageName)
         }.getOrDefault(false)
         if (!canManage) return
+        val previousHolds = SuspensionCoordinator.getHolds(app, packageName)
         runCatching {
-            dpm.setPackagesSuspended(admin, arrayOf(packageName), true)
-        }.onSuccess {
-            AppRepository.invalidateCache()
-            SuspensionLogRepository.log(
-                context,
+            SuspensionCoordinator.addHold(
+                app,
                 packageName,
-                SuspensionReason.BLOCKED_ACTIVITY_SPAM,
-                "Cooldown ${cooldownMs / 1000}s"
+                SuspensionCoordinator.HoldReason.SPAM
             )
+        }.onSuccess { suspended ->
+            if (suspended && SuspensionCoordinator.HoldReason.SPAM !in previousHolds) {
+                SuspensionLogRepository.log(
+                    app,
+                    packageName,
+                    SuspensionReason.BLOCKED_ACTIVITY_SPAM,
+                    "Cooldown ${cooldownMs / 1000}s"
+                )
+            }
         }.onFailure { error ->
             Timber.w(error, "Failed to spam-suspend %s", packageName)
         }
@@ -133,7 +142,7 @@ object ActivitySpamBreaker {
     fun onAlarm(context: Context, packageName: String) {
         val app = context.applicationContext
         val key = timerKey(packageName)
-        val timer = MonotonicClockEngine.getTimer(app, key, persist = true)
+        val timer = MonotonicClockEngine.getTimer(app, key)
         if (timer != null && !timer.expired) {
             scheduleAlarm(app, packageName, timer.remainingMs)
             return
@@ -145,24 +154,11 @@ object ActivitySpamBreaker {
         prefs(app).edit(commit = true) {
             putStringSet(KEY_SUSPENDED_PACKAGES, suspended - packageName)
         }
-
-        val shouldKeepSuspended = AppRepository.isManuallySuspended(packageName) ||
-            AutoQuarantineManager.isQuarantined(app, packageName) ||
-            WatchdogManager.isPackageHeldByWatchdog(app, packageName)
-        if (shouldKeepSuspended) return
-
-        val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return
-        val admin = ComponentName(app, DechainerDeviceAdminReceiver::class.java)
-        val canManage = runCatching {
-            dpm.isAdminActive(admin) || dpm.isDeviceOwnerApp(app.packageName)
-        }.getOrDefault(false)
-        if (!canManage) return
-        runCatching {
-            dpm.setPackagesSuspended(admin, arrayOf(packageName), false)
-            AppRepository.invalidateCache()
-        }.onFailure { error ->
-            Timber.w(error, "Failed to release spam suspension for %s", packageName)
-        }
+        SuspensionCoordinator.removeHold(
+            app,
+            packageName,
+            SuspensionCoordinator.HoldReason.SPAM
+        )
     }
 
     /** Re-arms alarms for active cooldowns and releases any that expired while the process was dead. */
@@ -173,7 +169,7 @@ object ActivitySpamBreaker {
         val now = MonotonicClockEngine.nowElapsedRealtime()
         val boot = MonotonicClockEngine.currentBootCount(app)
         suspended.toList().forEach { pkg ->
-            val timer = MonotonicClockEngine.getTimer(app, timerKey(pkg), now, boot, persist = true)
+            val timer = MonotonicClockEngine.getTimer(app, timerKey(pkg), now, boot)
             if (timer == null || timer.expired) {
                 onAlarm(app, pkg)
             } else {

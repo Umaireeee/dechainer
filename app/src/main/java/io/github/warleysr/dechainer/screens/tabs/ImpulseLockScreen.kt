@@ -58,7 +58,7 @@ fun ImpulseLockScreen(viewModel: ImpulseLockViewModel = viewModel()) {
             actionType = LockPolicyEngine.ACTION_UNLOCK_IMPULSE_EDIT,
             targetKey = "impulse_lock_edit",
             label = context.getString(R.string.impulse_lock),
-            payload = null
+            payload = LockPolicyEngine.payload(true, false)
         ) {
             SecurityManager.setImpulseEditingUnlocked(context, true)
             editUnlocked = true

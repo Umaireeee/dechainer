@@ -128,15 +128,27 @@ object AppRepository {
     }
 
     fun setAppSuspended(packageName: String, suspended: Boolean) {
+        if (ProtectedPackages.isProtected(context, packageName)) return
         setManualSuspension(packageName, suspended)
-        dpm.setPackagesSuspended(adminName, arrayOf(packageName), suspended)
-        updateCachedApp(packageName) { it.copy(isSuspended = suspended) }
         if (suspended) {
-            SuspensionLogRepository.log(context, packageName, SuspensionReason.MANUAL)
+            val previousHolds = SuspensionCoordinator.getHolds(context, packageName)
+            val applied = SuspensionCoordinator.addHold(
+                context,
+                packageName,
+                SuspensionCoordinator.HoldReason.MANUAL
+            )
+            updateCachedApp(packageName) { it.copy(isSuspended = applied) }
+            if (applied && SuspensionCoordinator.HoldReason.MANUAL !in previousHolds) {
+                SuspensionLogRepository.log(context, packageName, SuspensionReason.MANUAL)
+            }
+        } else {
+            SuspensionCoordinator.clearManualHolds(context, packageName)
+            updateCachedApp(packageName) { it.copy(isSuspended = false) }
         }
     }
 
     fun setManualSuspension(packageName: String, suspended: Boolean) {
+        if (ProtectedPackages.isProtected(context, packageName)) return
         manualSuspensionsPrefs.edit {
             putBoolean(packageName, suspended)
         }
@@ -165,6 +177,7 @@ object AppRepository {
     }
 
     fun setUninstallBlocked(packageName: String, block: Boolean) {
+        if (ProtectedPackages.isProtected(context, packageName)) return
         dpm.setUninstallBlocked(adminName, packageName, block)
         updateCachedApp(packageName) { it.copy(isUninstallBlocked = block) }
     }
@@ -174,6 +187,7 @@ object AppRepository {
             ?.contains(packageName) == true
 
     fun setUpdateBlocked(packageName: String, block: Boolean) {
+        if (ProtectedPackages.isProtected(context, packageName)) return
         val current = updateBlockedAppsPrefs.getStringSet(KEY_UPDATE_BLOCKED_PACKAGES, emptySet()) ?: emptySet()
         val updated = if (block) current + packageName else current - packageName
         updateBlockedAppsPrefs.edit {
@@ -183,11 +197,13 @@ object AppRepository {
     }
 
     fun setAppTimeLimit(packageName: String, limit: TimeLimit) {
+        if (ProtectedPackages.isProtected(context, packageName)) return
         AppTimeLimits.write(dailyLimitsPrefs, weeklyLimitsPrefs, packageName, limit)
         updateCachedApp(packageName) { it.copy(timeLimit = limit) }
     }
 
     fun setAppTrackBackgroundMedia(packageName: String, enabled: Boolean) {
+        if (ProtectedPackages.isProtected(context, packageName)) return
         AppBackgroundMediaSettings.setEnabled(backgroundMediaPrefs, packageName, enabled)
         updateCachedApp(packageName) { it.copy(trackBackgroundMedia = enabled) }
     }
@@ -200,6 +216,7 @@ object AppRepository {
     }
 
     fun setAppReopenTime(packageName: String, seconds: Int) {
+        if (ProtectedPackages.isProtected(context, packageName)) return
         context.getSharedPreferences("reopen_times", Context.MODE_PRIVATE).edit {
             if (seconds > 0) putInt(packageName, seconds) else remove(packageName)
         }
@@ -211,6 +228,7 @@ object AppRepository {
     }
 
     fun setAppTimeWindows(packageName: String, windows: TimeWindows) {
+        if (ProtectedPackages.isProtected(context, packageName)) return
         AppTimeWindows.write(dailyTimeWindowsPrefs, weeklyTimeWindowsPrefs, packageName, windows)
         updateCachedApp(packageName) { it.copy(timeWindows = windows) }
     }

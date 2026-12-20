@@ -51,7 +51,8 @@ object DeviceOwnerRepository {
                 "https://play.google.com/store/apps/details?id=$SHIZUKU_PACKAGE".toUri(),
             ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
         }
-        context.startActivity(intent)
+        runCatching { context.startActivity(intent) }
+            .onFailure { Timber.w(it, "Failed to launch Shizuku install intent") }
     }
 
     fun openShizukuSetupGuide() {
@@ -59,7 +60,8 @@ object DeviceOwnerRepository {
             Intent.ACTION_VIEW,
             "https://shizuku.rikka.app/guide/setup/".toUri(),
         ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-        context.startActivity(intent)
+        runCatching { context.startActivity(intent) }
+            .onFailure { Timber.w(it, "Failed to launch Shizuku setup guide") }
     }
 
     fun checkShizukuPermission(): Boolean {
@@ -237,7 +239,8 @@ object DeviceOwnerRepository {
     /** Removes device-owner status, or requests it via Shizuku with setup bypass — returns the command output. */
     fun processDeviceOwnerPrivileges(remove: Boolean = false): String {
         if (remove && (dpm.isAdminActive(adminName) || dpm.isDeviceOwnerApp(packageName))) {
-            dpm.clearDeviceOwnerApp(packageName)
+            runCatching { dpm.clearDeviceOwnerApp(packageName) }
+                .onFailure { Timber.w(it, "Failed to clear device owner") }
             return ""
         }
 
@@ -447,20 +450,33 @@ object DeviceOwnerRepository {
             return
         }
 
-        var services = getAccessibilityServices()
-        val isGranted = isAccessibilityGranted()
+        val rawServices = getAccessibilityServices().trim()
+        var services = if (rawServices.equals("null", ignoreCase = true)) "" else rawServices
+        val self = ComponentName(context, DechainerAccessibilityService::class.java)
+        val tokens = services.split(':')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val isGranted = tokens.any { token ->
+            ComponentName.unflattenFromString(token) == self ||
+                token.contains("DechainerAccessibilityService")
+        }
 
         if (grant && !isGranted) {
             if (services.isNotEmpty())
                 services += ":"
             services += serviceComponent
-        }
-        else if (!grant && isGranted) {
-            services = "'null'"
+        } else if (!grant) {
+            services = tokens
+                .filterNot { token ->
+                    ComponentName.unflattenFromString(token) == self ||
+                        token.contains("DechainerAccessibilityService")
+                }
+                .joinToString(":")
         }
 
+        val quotedServices = "\"${services.replace("\"", "\\\"")}\""
         ShizukuRunner.command(
-            "settings put secure enabled_accessibility_services $services",
+            "settings put secure enabled_accessibility_services $quotedServices",
             listener = object : ShizukuRunner.CommandResultListener {
                 override fun onCommandResult(output: String, done: Boolean) {
                     println("Output: $output Done: $done")
@@ -471,8 +487,9 @@ object DeviceOwnerRepository {
                 }
             })
 
+        val accessibilityEnabled = if (grant) 1 else if (services.isBlank()) 0 else 1
         ShizukuRunner.command(
-            "settings put secure accessibility_enabled 1",
+            "settings put secure accessibility_enabled $accessibilityEnabled",
             listener = object : ShizukuRunner.CommandResultListener {
                 override fun onCommandResult(output: String, done: Boolean) {
                     println("Output: $output Done: $done")

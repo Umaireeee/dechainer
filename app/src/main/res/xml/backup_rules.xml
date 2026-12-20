@@ -1,5 +1,2 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The visual-blocking block history stays on the device (it names apps and content categories). -->
-<full-backup-content>
-    <exclude domain="sharedpref" path="visual_blocking_triggers.xml" />
-</full-backup-content>
+<full-backup-content />

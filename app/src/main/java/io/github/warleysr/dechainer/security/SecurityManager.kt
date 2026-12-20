@@ -1,6 +1,9 @@
 package io.github.warleysr.dechainer.security
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.SystemClock
 import android.os.UserManager
 import androidx.compose.runtime.getValue
@@ -11,7 +14,10 @@ import io.github.warleysr.dechainer.BuildConfig
 import io.github.warleysr.dechainer.data.DeviceAdmin
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.MonotonicClockEngine
+import io.github.warleysr.dechainer.data.SuspensionCoordinator
+import io.github.warleysr.dechainer.notifications.ImpulseBlockAlarmReceiver
 import io.github.warleysr.dechainer.tiles.ImpulseLockTileService
+import timber.log.Timber
 import java.security.SecureRandom
 import androidx.core.content.edit
 
@@ -37,6 +43,7 @@ class SecurityManager {
 
         private const val DEBUG_RESTORE_UNKNOWN_SOURCES_KEY = "debug_restore_unknown_sources_restriction"
         private const val TIMER_IMPULSE_BLOCK = "impulse_block"
+        private const val IMPULSE_ALARM_REQUEST_CODE = 0x0A17E1
 
         private val isRecoveryKeySet = mutableStateOf(false)
 
@@ -180,9 +187,10 @@ class SecurityManager {
             val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
             val duration = getImpulseDurationMinutes(context) * 60 * 1000L
             MonotonicClockEngine.startTimer(context, TIMER_IMPULSE_BLOCK, duration)
-            prefs.edit {
+            prefs.edit(commit = true) {
                 putBoolean("impulse_block_active", true)
             }
+            scheduleImpulseBlockAlarm(context, duration)
             ImpulseLockTileService.requestUpdate(context)
         }
 
@@ -192,13 +200,92 @@ class SecurityManager {
 
             val remaining = MonotonicClockEngine.getRemainingMs(context, TIMER_IMPULSE_BLOCK)
             if (remaining == null || remaining <= 0L) {
-                MonotonicClockEngine.cancelTimer(context, TIMER_IMPULSE_BLOCK)
-                prefs.edit(commit = true) { putBoolean("impulse_block_active", false) }
-                ImpulseLockTileService.requestUpdate(context)
+                expireImpulseBlock(context)
                 return -1L
             }
             return remaining
         }
+
+        /** Releases all impulse holds and clears persistent block state. */
+        fun expireImpulseBlock(context: Context) {
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
+            MonotonicClockEngine.cancelTimer(app, TIMER_IMPULSE_BLOCK)
+            prefs.edit(commit = true) { putBoolean("impulse_block_active", false) }
+            val active = getActiveImpulseSuspension(app)
+            active.forEach { pkg ->
+                SuspensionCoordinator.removeHold(app, pkg, SuspensionCoordinator.HoldReason.IMPULSE)
+            }
+            clearActiveImpulseSuspension(app)
+            cancelImpulseBlockAlarm(app)
+            ImpulseLockTileService.requestUpdate(app)
+        }
+
+        fun onImpulseBlockAlarm(context: Context) {
+            val app = context.applicationContext
+            val remaining = getImpulseBlockRemainingTime(app)
+            if (remaining > 0L) {
+                scheduleImpulseBlockAlarm(app, remaining)
+            } else {
+                expireImpulseBlock(app)
+            }
+        }
+
+        /** Re-arms the exact impulse expiry wakeup after boot/process death. */
+        fun rescheduleImpulseBlockAlarm(context: Context) {
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("impulse_block_active", false)) {
+                cancelImpulseBlockAlarm(app)
+                return
+            }
+            val remaining = getImpulseBlockRemainingTime(app)
+            if (remaining > 0L) {
+                scheduleImpulseBlockAlarm(app, remaining)
+            } else {
+                cancelImpulseBlockAlarm(app)
+            }
+        }
+
+        fun scheduleImpulseBlockAlarm(context: Context, remainingMs: Long) {
+            if (remainingMs <= 0L) return
+            val app = context.applicationContext
+            val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
+            val triggerAt = MonotonicClockEngine.nowElapsedRealtime() + remainingMs
+            val pendingIntent = impulseAlarmPendingIntent(app)
+            runCatching {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerAt,
+                    pendingIntent
+                )
+            }.onFailure {
+                runCatching {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAt,
+                        pendingIntent
+                    )
+                }.onFailure { error ->
+                    Timber.w(error, "Failed to schedule impulse block alarm")
+                }
+            }
+        }
+
+        private fun cancelImpulseBlockAlarm(context: Context) {
+            val app = context.applicationContext
+            val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
+            runCatching { alarmManager.cancel(impulseAlarmPendingIntent(app)) }
+        }
+
+        private fun impulseAlarmPendingIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+            context.applicationContext,
+            IMPULSE_ALARM_REQUEST_CODE,
+            Intent(context.applicationContext, ImpulseBlockAlarmReceiver::class.java).apply {
+                action = ImpulseBlockAlarmReceiver.ACTION_IMPULSE_BLOCK_ALARM
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
         fun generateRecoveryCode(length: Int = 16): String {
             val random = SecureRandom()

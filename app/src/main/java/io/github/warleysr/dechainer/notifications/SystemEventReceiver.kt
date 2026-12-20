@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import io.github.warleysr.dechainer.DechainerAccessibilityService
-import io.github.warleysr.dechainer.data.AutoQuarantineManager
+import io.github.warleysr.dechainer.data.BootCoordinator
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.MonotonicClockEngine
 import io.github.warleysr.dechainer.data.WatchdogManager
@@ -14,11 +14,7 @@ class SystemEventReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED -> {
-                MonotonicClockEngine.onBootCompleted(context)
-                LockPolicyEngine.onBootCompleted(context)
-                WatchdogManager.onLockedBootCompleted(context)
-                AutoQuarantineManager.reconcile(context)
-                restartKeepAliveIfNeeded(context)
+                BootCoordinator.onUnlockedBoot(context)
             }
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 MonotonicClockEngine.checkpointAll(context)
@@ -29,8 +25,10 @@ class SystemEventReceiver : BroadcastReceiver() {
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             "android.intent.action.TIME_SET" -> {
-                // Monotonic timers ignore wall-clock changes; just re-arm exact wakeups.
+                // Monotonic timers ignore wall-clock changes; re-arm exact wakeups and refresh
+                // daily usage/time windows in the accessibility service.
                 LockPolicyEngine.rescheduleAlarm(context)
+                DechainerAccessibilityService.onTimeOrTimezoneChanged()
             }
         }
     }

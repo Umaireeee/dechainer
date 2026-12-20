@@ -165,6 +165,11 @@ fun ArmLockDialog(
                 enabled = canConfirm,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    val currentMode = LockPolicyEngine.getLockMode(context)
+                    if (targetMode.isArmed && !LockPolicyEngine.allowsDirectArm(currentMode, targetMode)) {
+                        onDismiss()
+                        return@Button
+                    }
                     if (generatedCode != null && existingCode == null) {
                         SecurityManager.saveRecoveryCode(context, generatedCode)
                     }

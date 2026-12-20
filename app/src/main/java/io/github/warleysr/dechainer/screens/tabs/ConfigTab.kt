@@ -83,7 +83,7 @@ fun ConfigTab(
     var tick by remember { mutableLongStateOf(0L) }
     val smartDnsState by SmartPrivateDnsEngine.state.collectAsState()
     LaunchedEffect(Unit) {
-        SmartPrivateDnsEngine.ensureStarted(context)
+        SmartPrivateDnsEngine.startFromBackground(context)
         while (true) {
             tick++
             delay(1_000L)

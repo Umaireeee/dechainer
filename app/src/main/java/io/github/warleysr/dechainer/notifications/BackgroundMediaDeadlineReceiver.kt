@@ -4,8 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import io.github.warleysr.dechainer.DechainerAccessibilityService
-import io.github.warleysr.dechainer.data.AppRepository
-import io.github.warleysr.dechainer.data.DeviceAdmin
+import io.github.warleysr.dechainer.data.SafeSuspension
 import io.github.warleysr.dechainer.data.SuspensionLogRepository
 import io.github.warleysr.dechainer.models.SuspensionReason
 
@@ -23,20 +22,15 @@ class BackgroundMediaDeadlineReceiver : BroadcastReceiver() {
             .orEmpty()
 
         if (packages.isNotEmpty()) {
-            val dpm = runCatching { DeviceAdmin.policyManager }.getOrNull()
-            if (dpm != null) {
-                runCatching {
-                    dpm.setPackagesSuspended(DeviceAdmin.component, packages.toTypedArray(), true)
-                }.onSuccess {
-                    AppRepository.invalidateCache()
-                    packages.forEach { pkg ->
-                        SuspensionLogRepository.log(
-                            context,
-                            pkg,
-                            SuspensionReason.BACKGROUND_MEDIA,
-                            "Background media limit reached"
-                        )
-                    }
+            val suspended = SafeSuspension.setSuspended(context.applicationContext, packages, true)
+            if (suspended.isNotEmpty()) {
+                suspended.forEach { pkg ->
+                    SuspensionLogRepository.log(
+                        context,
+                        pkg,
+                        SuspensionReason.BACKGROUND_MEDIA,
+                        "Background media limit reached"
+                    )
                 }
             }
         }

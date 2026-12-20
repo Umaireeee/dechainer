@@ -71,7 +71,7 @@ fun PrivateDnsScreen() {
     var isApplyingProvider by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        SmartPrivateDnsEngine.ensureStarted(context)
+        SmartPrivateDnsEngine.startFromBackground(context)
     }
 
     LifecycleResumeEffect(Unit) {
@@ -118,10 +118,10 @@ fun PrivateDnsScreen() {
                             } else {
                                 recoveryGate.change(
                                     loosening = true,
-                                    actionType = null,
+                                    actionType = LockPolicyEngine.ACTION_DISABLE_SMART_DNS,
                                     targetKey = SmartPrivateDnsEngine.SMART_DNS_TARGET_KEY,
                                     label = context.getString(R.string.smart_private_dns),
-                                    payload = null
+                                    payload = LockPolicyEngine.payload(true, false)
                                 ) {
                                     SmartPrivateDnsEngine.setEnabled(context, false)
                                 }
@@ -178,15 +178,17 @@ fun PrivateDnsScreen() {
                         index = index,
                         status = status,
                         isActive = state.activeIndex == index,
-                        enabled = state.isEnabled && !isApplyingProvider,
+                        enabled = state.isEnabled && !isApplyingProvider && !state.isChecking,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             errorRes = null
                             isApplyingProvider = true
-                            val applied = SmartPrivateDnsEngine.selectProvider(context, index)
-                            isApplyingProvider = false
-                            if (!applied) {
-                                errorRes = R.string.dns_error_failure
+                            scope.launch {
+                                val applied = SmartPrivateDnsEngine.selectProvider(context, index)
+                                isApplyingProvider = false
+                                if (!applied) {
+                                    errorRes = R.string.dns_error_failure
+                                }
                             }
                         }
                     )
@@ -341,8 +343,8 @@ private fun PendingDisableInlineRow(
     val item = remember(tick, refresh, label) {
         LockPolicyEngine.getPendingItems(context).firstOrNull {
             !it.isRelock &&
-                it.actionType == LockPolicyEngine.ACTION_EPHEMERAL &&
-                it.label == label
+                it.actionType == LockPolicyEngine.ACTION_DISABLE_SMART_DNS &&
+                it.targetKey == SmartPrivateDnsEngine.SMART_DNS_TARGET_KEY
         }
     } ?: return
     val remaining = remember(item.id, item.accumulatedMs, item.lastElapsedRealtime, tick, refresh) {
