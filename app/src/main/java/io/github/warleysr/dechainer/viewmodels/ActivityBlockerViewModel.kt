@@ -30,8 +30,8 @@ class ActivityBlockerViewModel : ViewModel() {
     private val context = DechainerApplication.getInstance()
     private val packageManager = context.packageManager
 
-    private val appNameCache = HashMap<String, String>()
-    private val appIconCache = HashMap<String, Drawable>()
+    private val appNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val appIconCache = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
 
     var rules by mutableStateOf<List<ScreenBlockRule>>(emptyList())
         private set
@@ -50,45 +50,51 @@ class ActivityBlockerViewModel : ViewModel() {
     }
 
     fun refresh() {
-        val loadedRules = ScreenBlockerRepository.getRules(context, forceRefresh = true)
-        val loadedHierarchies = ScreenBlockerRepository.getHierarchies(context, forceRefresh = true)
-        rules = loadedRules
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val loadedRules = ScreenBlockerRepository.getRules(context, forceRefresh = true)
+                val loadedHierarchies = ScreenBlockerRepository.getHierarchies(context, forceRefresh = true)
 
-        val rulesByPkg = loadedRules
-            .filter { it.packageName.isNotBlank() }
-            .groupBy { it.packageName }
+                val rulesByPkg = loadedRules
+                    .filter { it.packageName.isNotBlank() }
+                    .groupBy { it.packageName }
 
-        val hierarchyMap = loadedHierarchies.associateBy { it.packageName }.toMutableMap()
+                val hierarchyMap = loadedHierarchies.associateBy { it.packageName }.toMutableMap()
 
-        // Ensure apps that have rules are also shown in the hierarchy list.
-        rulesByPkg.keys.forEach { pkg ->
-            if (pkg !in hierarchyMap) {
-                hierarchyMap[pkg] = io.github.warleysr.dechainer.models.AppScreenHierarchy(
-                    packageName = pkg,
-                    lastSeenTimestamp = 0L,
-                    nodes = emptyList()
-                )
+                // Ensure apps that have rules are also shown in the hierarchy list.
+                rulesByPkg.keys.forEach { pkg ->
+                    if (pkg !in hierarchyMap) {
+                        hierarchyMap[pkg] = io.github.warleysr.dechainer.models.AppScreenHierarchy(
+                            packageName = pkg,
+                            lastSeenTimestamp = 0L,
+                            nodes = emptyList()
+                        )
+                    }
+                }
+
+                val mapped = hierarchyMap.values
+                    .map { hierarchy ->
+                        val pkg = hierarchy.packageName
+                        AppHierarchyUi(
+                            packageName = pkg,
+                            appName = resolveAppName(pkg),
+                            icon = resolveAppIcon(pkg),
+                            lastSeenTimestamp = hierarchy.lastSeenTimestamp,
+                            nodes = hierarchy.nodes,
+                            totalNodeCount = countNodes(hierarchy.nodes),
+                            activeRuleCount = rulesByPkg[pkg]?.size ?: 0
+                        )
+                    }
+                    .sortedWith(
+                        compareByDescending<AppHierarchyUi> { it.activeRuleCount > 0 }
+                            .thenByDescending { it.lastSeenTimestamp }
+                            .thenBy { it.appName.lowercase() }
+                    )
+                loadedRules to mapped
             }
+            rules = loaded.first
+            appHierarchies = loaded.second
         }
-
-        appHierarchies = hierarchyMap.values
-            .map { hierarchy ->
-                val pkg = hierarchy.packageName
-                AppHierarchyUi(
-                    packageName = pkg,
-                    appName = resolveAppName(pkg),
-                    icon = resolveAppIcon(pkg),
-                    lastSeenTimestamp = hierarchy.lastSeenTimestamp,
-                    nodes = hierarchy.nodes,
-                    totalNodeCount = countNodes(hierarchy.nodes),
-                    activeRuleCount = rulesByPkg[pkg]?.size ?: 0
-                )
-            }
-            .sortedWith(
-                compareByDescending<AppHierarchyUi> { it.activeRuleCount > 0 }
-                    .thenByDescending { it.lastSeenTimestamp }
-                    .thenBy { it.appName.lowercase() }
-            )
     }
 
     fun loadInstalledApps() {
@@ -103,18 +109,24 @@ class ActivityBlockerViewModel : ViewModel() {
     }
 
     fun upsertRule(rule: ScreenBlockRule) {
-        ScreenBlockerRepository.upsertRule(context, rule)
-        refresh()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { ScreenBlockerRepository.upsertRule(context, rule) }
+            refresh()
+        }
     }
 
     fun removeRule(ruleId: String) {
-        ScreenBlockerRepository.removeRule(context, ruleId)
-        refresh()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { ScreenBlockerRepository.removeRule(context, ruleId) }
+            refresh()
+        }
     }
 
     fun clearUnusedHierarchies() {
-        ScreenBlockerRepository.clearUnusedHierarchies(context)
-        refresh()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { ScreenBlockerRepository.clearUnusedHierarchies(context) }
+            refresh()
+        }
     }
 
     fun findRule(packageName: String, hierarchyPath: List<String>): ScreenBlockRule? {

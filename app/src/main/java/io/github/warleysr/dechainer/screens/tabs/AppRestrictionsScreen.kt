@@ -35,14 +35,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.models.AppItem
+import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
+import io.github.warleysr.dechainer.screens.common.rememberDrawableBitmap
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.utils.westernDigits
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
@@ -187,8 +189,8 @@ fun AppRestrictionsScreen(
         viewModel.getAvailableRestrictions(app.packageName)
             .filter { !it.key.equals("URLBlocklist", ignoreCase = true) }
     }
-    val currentRestrictions = remember(app.packageName) {
-        viewModel.getApplicationRestrictions(app.packageName)
+    var currentRestrictions by remember(app.packageName) {
+        mutableStateOf(viewModel.getApplicationRestrictions(app.packageName))
     }
 
     val states = remember(availableRestrictions, currentRestrictions) {
@@ -201,6 +203,19 @@ fun AppRestrictionsScreen(
 
     val context = LocalContext.current
     val recoveryGate = rememberRecoveryGate()
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshDeviceOwner()
+        currentRestrictions = viewModel.getApplicationRestrictions(app.packageName)
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(pendingItems) {
+        val fresh = viewModel.getApplicationRestrictions(app.packageName)
+        if (LockPolicyEngine.serializeBundle(fresh) != LockPolicyEngine.serializeBundle(currentRestrictions)) {
+            currentRestrictions = fresh
+        }
+    }
 
     val activeCount = states.count { it.isManaged }
 
@@ -250,11 +265,16 @@ fun AppRestrictionsScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Image(
-                    bitmap = app.icon.toBitmap().asImageBitmap(),
-                    contentDescription = null,
-                    modifier = Modifier.size(36.dp)
-                )
+                val headerIcon = rememberDrawableBitmap(app.icon, app.packageName)
+                if (headerIcon != null) {
+                    Image(
+                        bitmap = headerIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp)
+                    )
+                } else {
+                    Spacer(Modifier.size(36.dp))
+                }
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
@@ -418,6 +438,10 @@ fun AppRestrictionsScreen(
         }
 
         // --- 4. Bottom Save Button (No separate background surface) ---
+        PendingUnlockInlineRow(
+            actionType = LockPolicyEngine.ACTION_SET_APP_RESTRICTIONS,
+            targetKey = app.packageName
+        )
         Button(
             onClick = {
                 val bundle = Bundle()
@@ -507,14 +531,6 @@ fun ManagedRestrictionCard(state: ManagedRestrictionState) {
                         text = entry.title ?: entry.key,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = entry.key,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
                     )
                 }
 

@@ -2,12 +2,16 @@ package io.github.warleysr.dechainer.viewmodels
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateListOf
-import androidx.lifecycle.ViewModel
-import io.github.warleysr.dechainer.DechainerApplication
 import androidx.core.content.edit
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.warleysr.dechainer.DechainerApplication
 import io.github.warleysr.dechainer.data.AppRepository
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.models.AppItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,28 +32,36 @@ class BrowserRestrictionsViewModel : ViewModel() {
         private set
 
     init {
-        loadBrowsers()
-        loadBlockedLists()
+        refresh()
     }
 
-    fun loadBrowsers() {
-        val possibleBrowsers = manager.getPossibleBrowsers()
-        val browserPackages = possibleBrowsers.map { it.activityInfo.packageName }.toSet()
-        
-        browsers.clear()
-        browsers.addAll(AppRepository.getApps().filter { it.packageName in browserPackages })
-    }
-
-    private fun loadBlockedLists() {
-        val prefs = context.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE)
-        val json = prefs.getString("blocked_lists_json", null)
-        blockedLists.clear()
-        if (json != null) {
-            parseJsonToList(json, blockedLists)
+    fun refresh() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val possibleBrowsers = runCatching { manager.getPossibleBrowsers() }.getOrDefault(emptyList())
+                val browserPackages = possibleBrowsers.map { it.activityInfo.packageName }.toSet()
+                val loadedBrowsers = runCatching {
+                    AppRepository.getApps().filter { it.packageName in browserPackages }
+                }.getOrDefault(emptyList())
+                loadedBrowsers to loadBlockedListsData()
+            }
+            browsers.clear()
+            browsers.addAll(loaded.first)
+            blockedLists.clear()
+            blockedLists.addAll(loaded.second)
         }
     }
 
-    private fun parseJsonToList(json: String, targetList: MutableList<BlockedList>) {
+    fun loadBrowsers() = refresh()
+
+    private fun loadBlockedListsData(): List<BlockedList> {
+        val prefs = context.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE)
+        val json = prefs.getString("blocked_lists_json", null) ?: return emptyList()
+        return parseJsonToList(json)
+    }
+
+    private fun parseJsonToList(json: String): List<BlockedList> {
+        val result = mutableListOf<BlockedList>()
         try {
             val array = JSONArray(json)
             for (i in 0 until array.length()) {
@@ -61,9 +73,19 @@ class BrowserRestrictionsViewModel : ViewModel() {
                 for (j in 0 until sitesArray.length()) {
                     sites.add(sitesArray.getString(j))
                 }
-                targetList.add(BlockedList(id, title, sites))
+                result.add(BlockedList(id, title, sites))
             }
         } catch (e: Exception) { e.printStackTrace() }
+        return result
+    }
+
+    fun setBrowserSuspended(packageName: String, suspended: Boolean) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                AppRepository.setAppSuspended(packageName, suspended)
+            }
+            refresh()
+        }
     }
 
     fun saveOrUpdateList(id: String?, title: String, sitesString: String) {
@@ -78,21 +100,27 @@ class BrowserRestrictionsViewModel : ViewModel() {
             blockedLists.add(newList)
         }
 
-        saveBlockedLists()
-        manager.applyRestrictions()
-    }
-
-    fun removeList(id: String) {
-        if (blockedLists.removeIf { it.id == id }) {
-            saveBlockedLists()
+        val snapshot = blockedLists.toList()
+        viewModelScope.launch(Dispatchers.IO) {
+            saveBlockedLists(snapshot)
             manager.applyRestrictions()
         }
     }
 
-    private fun saveBlockedLists() {
+    fun removeList(id: String) {
+        if (blockedLists.removeIf { it.id == id }) {
+            val snapshot = blockedLists.toList()
+            viewModelScope.launch(Dispatchers.IO) {
+                saveBlockedLists(snapshot)
+                manager.applyRestrictions()
+            }
+        }
+    }
+
+    private fun saveBlockedLists(lists: List<BlockedList>) {
         val prefs = context.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE)
         val array = JSONArray()
-        blockedLists.forEach { list ->
+        lists.forEach { list ->
             val obj = JSONObject().apply {
                 put("id", list.id)
                 put("title", list.title)

@@ -71,6 +71,10 @@ import io.github.warleysr.dechainer.utils.HomeScreenDetector
 import io.github.warleysr.dechainer.utils.ActiveUsageTracker
 import io.github.warleysr.dechainer.utils.ScreenRuleMatcher
 import io.github.warleysr.dechainer.utils.WindowHierarchyTracker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import timber.log.Timber
 import kotlin.math.max
 import java.lang.ref.WeakReference
@@ -81,6 +85,7 @@ import java.time.LocalDateTime
 class DechainerAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var currentPackage: String? = null
     private val lastClosedTimes = HashMap<String, Long>();
 
@@ -316,7 +321,6 @@ class DechainerAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val USAGE_WARNING_TICK_INTERVAL_MS = 2000L
 
         var isRunning by mutableStateOf(false)
             private set
@@ -581,7 +585,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         isRunning = true
         instance = WeakReference(this)
         disablingService = false
-        CrashLogRepository.recordServiceEvent(applicationContext, "onServiceConnected")
+        recordServiceEventOffMain("onServiceConnected")
 
         limitPrefs = getSharedPreferences(AppTimeLimits.PREFS_NAME, MODE_PRIVATE)
         weeklyLimitPrefs = getSharedPreferences(AppTimeLimits.WEEKLY_PREFS_NAME, MODE_PRIVATE)
@@ -668,10 +672,7 @@ class DechainerAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        CrashLogRepository.recordServiceEvent(
-            applicationContext,
-            "onUnbind (disablingService=$disablingService)"
-        )
+        recordServiceEventOffMain("onUnbind (disablingService=$disablingService)")
         unregisterReceiver(packageReceiver)
         unregisterReceiver(screenReceiver)
         limitPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
@@ -728,7 +729,7 @@ class DechainerAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        CrashLogRepository.recordServiceEvent(applicationContext, "onInterrupt")
+        recordServiceEventOffMain("onInterrupt")
         handler.removeCallbacks(blockRunnable)
         handler.removeCallbacks(windowEndRunnable)
         handler.removeCallbacks(warnTickRunnable)
@@ -795,7 +796,9 @@ class DechainerAccessibilityService : AccessibilityService() {
         }
 
         if (isSwitch && className.isNotBlank()) {
-            ScreenBlockerRepository.recordPath(applicationContext, newPackage, currentPath)
+            ioScope.launch {
+                ScreenBlockerRepository.recordPath(applicationContext, newPackage, currentPath)
+            }
         }
 
         val totalMatch = compiledScreenRules.firstOrNull {
@@ -1268,7 +1271,19 @@ class DechainerAccessibilityService : AccessibilityService() {
             )
         }
 
-        handler.postDelayed(warnTickRunnable, USAGE_WARNING_TICK_INTERVAL_MS)
+        val enteredIndex = usageWarningStages.indexOf(enteredStage)
+        val nextStage = usageWarningStages.getOrNull(enteredIndex + 1)
+        val nextDelay = if (nextStage != null) {
+            (remaining - stageMillis(nextStage)).coerceAtLeast(500L)
+        } else {
+            remaining.coerceAtLeast(500L)
+        }
+        handler.postDelayed(warnTickRunnable, nextDelay)
+    }
+
+    private fun recordServiceEventOffMain(event: String) {
+        val app = applicationContext
+        ioScope.launch { CrashLogRepository.recordServiceEvent(app, event) }
     }
 
     private fun appLabel(pkg: String): String = try {

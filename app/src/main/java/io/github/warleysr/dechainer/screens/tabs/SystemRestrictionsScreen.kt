@@ -23,8 +23,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,7 +49,6 @@ import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
-import kotlinx.coroutines.delay
 import java.util.Locale
 
 @Composable
@@ -65,7 +64,8 @@ fun SystemRestrictionsScreen(
     var restrictions by remember { mutableStateOf(readRestrictions(dpm)) }
     var autoQuarantineEnabled by remember { mutableStateOf(LockPolicyEngine.isAutoQuarantineEnabled(context)) }
     var uninstallBlocked by remember { mutableStateOf(isSelfUninstallBlocked(context)) }
-    var refreshTick by remember { mutableIntStateOf(0) }
+    val lockState by LockPolicyEngine.lockState.collectAsState()
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
 
     fun refresh() {
         restrictions = readRestrictions(dpm)
@@ -74,15 +74,17 @@ fun SystemRestrictionsScreen(
     }
 
     LifecycleResumeEffect(Unit) {
+        deviceOwnerViewModel.refreshDeviceOwner()
+        LockPolicyEngine.refreshState(context)
         refresh()
         onPauseOrDispose { }
     }
     LaunchedEffect(Unit) {
-        while (true) {
-            delay(1_000L)
-            refreshTick++
-            if (refreshTick % 2 == 0) refresh()
-        }
+        LockPolicyEngine.refreshState(context)
+        refresh()
+    }
+    LaunchedEffect(lockState, pendingItems) {
+        refresh()
     }
 
     if (!deviceOwnerViewModel.isDeviceOwner()) {
@@ -90,31 +92,41 @@ fun SystemRestrictionsScreen(
         return
     }
 
+    fun applyDpmRestriction(key: String, checked: Boolean) {
+        dpm?.let { manager ->
+            runCatching {
+                if (checked) {
+                    manager.addUserRestriction(DeviceAdmin.component, key)
+                    if (key == UserManager.DISALLOW_CONFIG_DATE_TIME) {
+                        manager.setAutoTimeEnabled(DeviceAdmin.component, true)
+                        manager.setAutoTimeZoneEnabled(DeviceAdmin.component, true)
+                    }
+                } else {
+                    manager.clearUserRestriction(DeviceAdmin.component, key)
+                }
+            }
+        }
+        refresh()
+    }
+
     fun applyDpmToggle(key: String, checked: Boolean, label: String) {
+        if (checked) {
+            // Tightening applies immediately; no undo delay and live DPM state updated right away.
+            LockPolicyEngine.cancelItem(context, key)
+            applyDpmRestriction(key, true)
+            return
+        }
         recoveryGate.change(
-            loosening = !checked,
+            loosening = true,
             actionType = LockPolicyEngine.ACTION_APPLY_DPM_RESTRICTIONS,
             targetKey = key,
             label = label,
             payload = LockPolicyEngine.payload(
-                org.json.JSONObject().put(key, checked),
-                org.json.JSONObject().put(key, !checked)
+                org.json.JSONObject().put(key, false),
+                org.json.JSONObject().put(key, true)
             )
         ) {
-            dpm?.let { manager ->
-                runCatching {
-                    if (checked) {
-                        manager.addUserRestriction(DeviceAdmin.component, key)
-                        if (key == UserManager.DISALLOW_CONFIG_DATE_TIME) {
-                            manager.setAutoTimeEnabled(DeviceAdmin.component, true)
-                            manager.setAutoTimeZoneEnabled(DeviceAdmin.component, true)
-                        }
-                    } else {
-                        manager.clearUserRestriction(DeviceAdmin.component, key)
-                    }
-                }
-            }
-            refresh()
+            applyDpmRestriction(key, false)
         }
     }
 
@@ -149,15 +161,20 @@ fun SystemRestrictionsScreen(
                     actionType = LockPolicyEngine.ACTION_SET_AUTO_QUARANTINE,
                     targetKey = "auto_quarantine",
                     onCheckedChange = { checked ->
-                        recoveryGate.change(
-                            loosening = !checked,
-                            actionType = LockPolicyEngine.ACTION_SET_AUTO_QUARANTINE,
-                            targetKey = "auto_quarantine",
-                            label = context.getString(R.string.auto_quarantine_new_apps),
-                            payload = LockPolicyEngine.payload(checked, autoQuarantineEnabled)
-                        ) {
-                            LockPolicyEngine.setAutoQuarantineEnabled(context, checked)
+                        if (checked) {
+                            LockPolicyEngine.setAutoQuarantineEnabled(context, true)
                             refresh()
+                        } else {
+                            recoveryGate.change(
+                                loosening = true,
+                                actionType = LockPolicyEngine.ACTION_SET_AUTO_QUARANTINE,
+                                targetKey = "auto_quarantine",
+                                label = context.getString(R.string.auto_quarantine_new_apps),
+                                payload = LockPolicyEngine.payload(false, autoQuarantineEnabled)
+                            ) {
+                                LockPolicyEngine.setAutoQuarantineEnabled(context, false)
+                                refresh()
+                            }
                         }
                     }
                 )
@@ -169,13 +186,7 @@ fun SystemRestrictionsScreen(
                     actionType = LockPolicyEngine.ACTION_SET_UNINSTALL_BLOCKED,
                     targetKey = context.packageName,
                     onCheckedChange = { checked ->
-                        recoveryGate.change(
-                            loosening = uninstallBlocked && !checked,
-                            actionType = LockPolicyEngine.ACTION_SET_UNINSTALL_BLOCKED,
-                            targetKey = context.packageName,
-                            label = context.getString(R.string.protect_app_from_uninstall),
-                            payload = LockPolicyEngine.payload(checked, uninstallBlocked)
-                        ) {
+                        val applyUninstallBlock = {
                             val succeeded = runCatching {
                                 dpm?.setUninstallBlocked(
                                     DeviceAdmin.component,
@@ -184,6 +195,19 @@ fun SystemRestrictionsScreen(
                                 )
                             }.isSuccess
                             if (succeeded) refresh()
+                        }
+                        if (checked) {
+                            applyUninstallBlock()
+                        } else {
+                            recoveryGate.change(
+                                loosening = uninstallBlocked,
+                                actionType = LockPolicyEngine.ACTION_SET_UNINSTALL_BLOCKED,
+                                targetKey = context.packageName,
+                                label = context.getString(R.string.protect_app_from_uninstall),
+                                payload = LockPolicyEngine.payload(false, uninstallBlocked)
+                            ) {
+                                applyUninstallBlock()
+                            }
                         }
                     }
                 )

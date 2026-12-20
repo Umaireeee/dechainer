@@ -15,6 +15,7 @@ import io.github.warleysr.dechainer.models.SuspensionReason
 import io.github.warleysr.dechainer.models.TimeLimit
 import io.github.warleysr.dechainer.models.TimeWindows
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 object AppRepository {
     private const val UPDATE_BLOCKED_APPS_PREFS = "update_blocked_apps_prefs"
@@ -50,18 +51,26 @@ object AppRepository {
     @Volatile
     private var cachedApps: List<AppItem>? = null
     private val cacheLock = Any()
+    private val scanLock = Any()
+    private val cacheGeneration = AtomicLong(0L)
 
     fun getApps(forceRefresh: Boolean = false): List<AppItem> {
         if (!forceRefresh) {
             cachedApps?.let { return it }
         }
-        synchronized(cacheLock) {
-            if (!forceRefresh) {
-                cachedApps?.let { return it }
-            }
+        // Slow PackageManager/DPM scans must never run while holding cacheLock, otherwise a
+        // main-thread invalidateCache() would block behind the scan.
+        synchronized(scanLock) {
+            if (!forceRefresh) cachedApps?.let { return it }
+            val generation = cacheGeneration.get()
             val fresh = loadAppsFromSystem()
-            cachedApps = fresh
-            return fresh
+            synchronized(cacheLock) {
+                if (cacheGeneration.get() == generation) {
+                    cachedApps = fresh
+                    return fresh
+                }
+                return cachedApps ?: fresh
+            }
         }
     }
 
@@ -104,6 +113,7 @@ object AppRepository {
     }
 
     fun invalidateCache() {
+        cacheGeneration.incrementAndGet()
         synchronized(cacheLock) {
             cachedApps = null
         }
@@ -118,6 +128,7 @@ object AppRepository {
     }.getOrDefault(emptySet())
 
     private fun updateCachedApp(packageName: String, transform: (AppItem) -> AppItem) {
+        cacheGeneration.incrementAndGet()
         synchronized(cacheLock) {
             cachedApps = cachedApps?.map { if (it.packageName == packageName) transform(it) else it }
         }

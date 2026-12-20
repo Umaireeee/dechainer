@@ -35,7 +35,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,7 +65,16 @@ import io.github.warleysr.dechainer.ui.theme.SettingsGroupItem
 import io.github.warleysr.dechainer.ui.theme.SettingsItemTitle
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private data class ConfigSnapshot(
+    val browserFlags: Map<String, Boolean> = emptyMap(),
+    val currentDns: String? = null,
+    val accessibilityOn: Boolean = false,
+    val userRestrictions: android.os.Bundle? = null,
+    val isOwner: Boolean = false
+)
 
 @Composable
 fun ConfigTab(
@@ -80,39 +90,55 @@ fun ConfigTab(
         )
     }
 
-    var tick by remember { mutableLongStateOf(0L) }
+    val lockState by LockPolicyEngine.lockState.collectAsState()
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
     val smartDnsState by SmartPrivateDnsEngine.state.collectAsState()
+    var refreshKey by remember { mutableIntStateOf(0) }
+
     LaunchedEffect(Unit) {
         SmartPrivateDnsEngine.startFromBackground(context)
-        while (true) {
-            tick++
-            delay(1_000L)
-        }
+        LockPolicyEngine.refreshState(context)
+        refreshKey++
     }
     LifecycleResumeEffect(Unit) {
-        tick++
+        viewModel.refreshDeviceOwner()
+        LockPolicyEngine.refreshState(context)
+        refreshKey++
         onPauseOrDispose { }
     }
+    LaunchedEffect(lockState, pendingItems) {
+        refreshKey++
+    }
 
-    val lockMode = remember(tick) {
-        runCatching { LockPolicyEngine.getLockMode(context) }.getOrDefault(LockMode.UNLOCKED)
+    val fallbackIsOwner = viewModel.isDeviceOwner()
+    val snapshot by produceState(ConfigSnapshot(), refreshKey) {
+        value = withContext(Dispatchers.IO) {
+            ConfigSnapshot(
+                browserFlags = runCatching {
+                    BrowserRestrictionsManager(context).readPolicyFlags()
+                }.getOrDefault(emptyMap()),
+                currentDns = runCatching { viewModel.getPrivateDNS() }.getOrNull(),
+                accessibilityOn = DechainerAccessibilityService.isEnabledInSettings(context) ||
+                    DechainerAccessibilityService.isRunning,
+                userRestrictions = runCatching {
+                    DeviceAdmin.policyManager.getUserRestrictions(DeviceAdmin.component)
+                }.getOrNull(),
+                isOwner = runCatching { DeviceOwnerRepository.isDeviceOwner() }
+                    .getOrDefault(fallbackIsOwner)
+            )
+        }
     }
-    val globalDelayMs = remember(tick) {
-        runCatching { LockPolicyEngine.getGlobalDelayMs(context) }
-            .getOrDefault(LockPolicyEngine.DEFAULT_GLOBAL_DELAY_MS)
-    }
-    val pendingCount = remember(tick) {
-        runCatching { LockPolicyEngine.getPendingItems(context).size }.getOrDefault(0)
-    }
-    val browserFlags = remember(tick) {
-        runCatching { BrowserRestrictionsManager(context).readPolicyFlags() }.getOrDefault(emptyMap())
-    }
+
+    val lockMode = lockState.mode
+    val globalDelayMs = lockState.globalDelayMs
+    val pendingCount = pendingItems.size
+    val browserFlags = snapshot.browserFlags
     val enabledBrowserPolicies = browserFlags.values.count { it }
-    val currentDns = remember(tick) { runCatching { viewModel.getPrivateDNS() }.getOrNull() }
+    val currentDns = snapshot.currentDns
     val smartDnsSubtitle = when {
         smartDnsState.initialized && smartDnsState.isEnabled -> {
             if (smartDnsState.fallbackActive) {
-                stringResource(R.string.smart_dns_subtitle_fallback)
+                stringResource(R.string.smart_dns_temporary_fallback)
             } else {
                 val activeIndex = smartDnsState.activeIndex
                 val activeProvider = activeIndex?.let { SMART_DNS_PROVIDERS.getOrNull(it) }
@@ -128,7 +154,10 @@ fun ConfigTab(
                         activeProvider.name
                     )
                     smartDnsState.isChecking -> stringResource(R.string.smart_dns_checking_short)
-                    else -> stringResource(R.string.smart_dns_off)
+                    smartDnsState.providers.isNotEmpty() &&
+                        smartDnsState.providers.all { it.checked && it.reachable == false } ->
+                        stringResource(R.string.smart_dns_unreachable)
+                    else -> stringResource(R.string.smart_dns_checking_short)
                 }
             }
         }
@@ -139,21 +168,12 @@ fun ConfigTab(
             stringResource(R.string.private_dns_pinned, it)
         } ?: stringResource(R.string.private_dns_none)
     }
-    val accessibilityOn = remember(tick) {
-        DechainerAccessibilityService.isEnabledInSettings(context) ||
-            DechainerAccessibilityService.isRunning
-    }
-    val userRestrictions = remember(tick) {
-        runCatching {
-            DeviceAdmin.policyManager.getUserRestrictions(DeviceAdmin.component)
-        }.getOrNull()
-    }
+    val accessibilityOn = snapshot.accessibilityOn
+    val userRestrictions = snapshot.userRestrictions
     val coreEnabledCount = SystemRestrictions.coreAntiTamperKeys.count {
         userRestrictions?.getBoolean(it, false) == true
     }
-    val isOwner = remember(tick) {
-        runCatching { DeviceOwnerRepository.isDeviceOwner() }.getOrDefault(viewModel.isDeviceOwner())
-    }
+    val isOwner = snapshot.isOwner
 
     val delaySummary = if (globalDelayMs >= 24L * 60 * 60 * 1000) {
         "${globalDelayMs / (60 * 60 * 1000)}h"

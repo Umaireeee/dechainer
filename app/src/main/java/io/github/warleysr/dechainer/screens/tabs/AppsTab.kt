@@ -44,6 +44,8 @@ import io.github.warleysr.dechainer.screens.common.durationText
 import io.github.warleysr.dechainer.screens.common.isLooserLimit
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
 import io.github.warleysr.dechainer.screens.common.isLooserWindows
+import io.github.warleysr.dechainer.screens.common.rememberCountdownTicker
+import io.github.warleysr.dechainer.screens.common.rememberDrawableBitmap
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.models.AppGroup
 import io.github.warleysr.dechainer.models.AppItem
@@ -125,30 +127,25 @@ fun AppsScreen(
     var showEditGroupDialog by remember { mutableStateOf<AppGroup?>(null) }
     var showNotificationAccessDialog by remember { mutableStateOf(false) }
     var usageRefreshTick by remember { mutableIntStateOf(0) }
-    var countdownTick by remember { mutableIntStateOf(0) }
-    var isScreenResumed by remember { mutableStateOf(false) }
     var selectedGroupFilter by rememberSaveable { mutableStateOf<String?>(null) }
     val recoveryGate = rememberRecoveryGate()
     var showSystemApps by rememberSaveable { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
 
     // Suspension/hidden state can change while this screen is in the background (the accessibility
     // service or focus mode can suspend apps on their own), so re-read AppRepository on every
     // resume; if any writer invalidated the cache, this picks up the fresh DevicePolicy state.
     LifecycleResumeEffect(Unit) {
-        isScreenResumed = true
+        deviceOwnerViewModel.refreshDeviceOwner()
+        LockPolicyEngine.refreshState(context)
         usageRefreshTick++
         DechainerAccessibilityService.syncBackgroundMedia()
         if (viewModel.apps.isNotEmpty()) viewModel.loadApps()
-        onPauseOrDispose { isScreenResumed = false }
+        onPauseOrDispose { }
     }
-
-    LaunchedEffect(isScreenResumed) {
-        while (isScreenResumed) {
-            delay(1_000L)
-            countdownTick++
-            if (countdownTick % 5 == 0) usageRefreshTick++
-        }
+    LaunchedEffect(Unit) {
+        LockPolicyEngine.refreshState(context)
     }
 
     val restrictedGroupPackages = remember(viewModel.groups) {
@@ -172,6 +169,25 @@ fun AppsScreen(
         .sortedBy {
             !it.timeLimit.isSet && it.timeWindows.isEmpty() && it.packageName !in restrictedGroupPackages
         }
+    }
+
+    val visibleTargetKeys = remember(filteredApps, viewModel.groups) {
+        buildSet {
+            filteredApps.forEach { add(it.packageName) }
+            viewModel.groups.forEach { add(it.id) }
+        }
+    }
+    val countdownTick = rememberCountdownTicker(
+        hasActiveTimers = pendingItems.any { it.targetKey in visibleTargetKeys }
+    )
+    var previousPendingIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(pendingItems) {
+        val ids = pendingItems.map { it.id }
+        if (!ids.containsAll(previousPendingIds)) {
+            viewModel.loadGroups()
+            viewModel.loadApps()
+        }
+        previousPendingIds = ids
     }
 
     fun applyTrackBackgroundMedia(app: AppItem, enabled: Boolean) {
@@ -300,7 +316,7 @@ fun AppsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(filteredApps, key = { it.packageName }) { app ->
-                    AppRow(app, viewModel, usageRefreshTick, countdownTick) { selectedApp = app }
+                    AppRow(app, viewModel, usageRefreshTick, countdownTick, pendingItems) { selectedApp = app }
                 }
             }
         }
@@ -600,7 +616,8 @@ fun AppRow(
     app: AppItem,
     viewModel: AppsViewModel,
     usageRefreshTick: Int = 0,
-    countdownTick: Int = 0,
+    countdownTick: Long = 0L,
+    pendingItems: List<LockPolicyEngine.PendingUnlockItem> = emptyList(),
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -615,13 +632,13 @@ fun AppRow(
     val quarantined = remember(app.packageName, viewModel.apps) {
         AutoQuarantineManager.isQuarantined(context, app.packageName)
     }
-    var localRefresh by remember { mutableIntStateOf(0) }
-    val pendingCountdowns = remember(app.packageName, group?.id, countdownTick, localRefresh) {
+    val pendingCountdowns = remember(app.packageName, group?.id, pendingItems, countdownTick) {
+
         val targetKeys = buildSet {
             add(app.packageName)
             group?.id?.let { add(it) }
         }
-        LockPolicyEngine.getPendingItems(context)
+        pendingItems
             .filter { it.targetKey in targetKeys }
             .map { item -> item to LockPolicyEngine.getRemainingMs(context, item) }
     }
@@ -637,14 +654,18 @@ fun AppRow(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val iconBitmap = remember(app.packageName) { app.icon.toBitmap().asImageBitmap() }
-            Image(
-                bitmap = iconBitmap,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(10.dp))
-            )
+            val iconBitmap = rememberDrawableBitmap(app.icon, app.packageName)
+            if (iconBitmap != null) {
+                Image(
+                    bitmap = iconBitmap,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
+            } else {
+                Spacer(modifier = Modifier.size(42.dp))
+            }
             Spacer(modifier = Modifier.width(12.dp))
             Column(
                 modifier = Modifier.weight(1f),
@@ -756,7 +777,6 @@ fun AppRow(
                                     modifier = Modifier.clickable {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         LockPolicyEngine.cancelItem(context, item.id)
-                                        localRefresh++
                                     }
                                 )
                             }
@@ -810,12 +830,16 @@ fun AppActionDialog(
                         .padding(horizontal = 24.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val iconBitmap = remember(app.packageName) { app.icon.toBitmap().asImageBitmap() }
-                    Image(
-                        bitmap = iconBitmap,
-                        contentDescription = null,
-                        modifier = Modifier.size(40.dp)
-                    )
+                    val iconBitmap = rememberDrawableBitmap(app.icon, app.packageName)
+                    if (iconBitmap != null) {
+                        Image(
+                            bitmap = iconBitmap,
+                            contentDescription = null,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.size(40.dp))
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(app.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)

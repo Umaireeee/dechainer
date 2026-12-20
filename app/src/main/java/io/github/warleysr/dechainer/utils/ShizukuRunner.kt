@@ -1,5 +1,8 @@
 package io.github.warleysr.dechainer.utils
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import moe.shizuku.server.IShizukuService
 import rikka.shizuku.Shizuku
 import java.io.BufferedReader
@@ -66,45 +69,61 @@ class ShizukuRunner {
         fun command(command: String, listener: CommandResultListener, lineBundle: Int = Integer.MAX_VALUE) {
             println("Command: $command")
 
-            try {
-                val process = IShizukuService.Stub.asInterface(Shizuku.getBinder())
-                    .newProcess(arrayOf("sh", "-c", command), null, null)
+            runBlocking(Dispatchers.IO) {
+                try {
+                    val process = IShizukuService.Stub.asInterface(Shizuku.getBinder())
+                        .newProcess(arrayOf("sh", "-c", command), null, null)
 
-                val reader = BufferedReader(
-                    InputStreamReader(FileInputStream(process.inputStream.fileDescriptor))
-                )
-                val err = BufferedReader(
-                    InputStreamReader(FileInputStream(process.errorStream.fileDescriptor))
-                )
-                val output = StringBuilder()
-                val errordata = StringBuilder()
-                var line: String?
-                var linecount = 0
+                    val output = StringBuilder()
+                    val errordata = StringBuilder()
 
-                while (reader.readLine().also { line = it } != null) {
-                    linecount++
-                    output.append(line).append("\n")
-                    if (linecount == lineBundle) {
-                        linecount = 0
-                        listener.onCommandResult(output.toString(), false)
+                    val stdoutJob = launch {
+                        try {
+                            BufferedReader(
+                                InputStreamReader(FileInputStream(process.inputStream.fileDescriptor))
+                            ).use { reader ->
+                                var line: String?
+                                var linecount = 0
+                                while (reader.readLine().also { line = it } != null) {
+                                    linecount++
+                                    output.append(line).append("\n")
+                                    if (linecount == lineBundle) {
+                                        linecount = 0
+                                        listener.onCommandResult(output.toString(), false)
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {
+                        }
                     }
+
+                    val stderrJob = launch {
+                        try {
+                            BufferedReader(
+                                InputStreamReader(FileInputStream(process.errorStream.fileDescriptor))
+                            ).use { err ->
+                                var line: String?
+                                while (err.readLine().also { line = it } != null) {
+                                    errordata.append(line).append("\n")
+                                }
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+
+                    stdoutJob.join()
+                    stderrJob.join()
+
+                    if (errordata.isNotBlank()) {
+                        listener.onCommandError(errordata.toString())
+                    } else {
+                        listener.onCommandResult(output.toString(), true)
+                    }
+
+                    process.waitFor()
+                } catch (e: Exception) {
+                    listener.onCommandError(e.message ?: "No Shizuku")
                 }
-                reader.close()
-
-                while (err.readLine().also { line = it } != null) {
-                    errordata.append(line).append("\n")
-                }
-                err.close()
-
-                if (errordata.isNotBlank()) {
-                    listener.onCommandError(errordata.toString())
-                } else
-                    listener.onCommandResult(output.toString(), true)
-
-                process.waitFor()
-
-            } catch (e: Exception) {
-                listener.onCommandError(e.message ?: "No Shizuku")
             }
         }
     }

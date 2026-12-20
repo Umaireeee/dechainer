@@ -41,6 +41,11 @@ class DeviceOwnerViewModel : ViewModel() {
 
     fun isDeviceOwner() = isDeviceOwner.value
 
+    fun refreshDeviceOwner() {
+        isDeviceOwner.value = DeviceOwnerRepository.isDeviceOwner()
+        shizukuPermission.value = Shizuku.pingBinder() && DeviceOwnerRepository.checkShizukuPermission()
+    }
+
     fun isShizukuInstalled() = DeviceOwnerRepository.isShizukuInstalled()
 
     fun installShizuku() = DeviceOwnerRepository.installShizuku()

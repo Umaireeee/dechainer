@@ -35,6 +35,7 @@ import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGate
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
+import io.github.warleysr.dechainer.screens.common.rememberDrawableBitmap
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.models.AppItem
 import io.github.warleysr.dechainer.viewmodels.AppsViewModel
@@ -56,6 +57,19 @@ fun BrowserRestrictionsScreen(
     var showNoRestrictionsDialog by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val recoveryGate = rememberRecoveryGate()
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
+
+    LifecycleResumeEffect(Unit) {
+        deviceOwnerViewModel.refreshDeviceOwner()
+        viewModel.refresh()
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(Unit) {
+        viewModel.refresh()
+    }
+    LaunchedEffect(pendingItems) {
+        viewModel.refresh()
+    }
 
     Scaffold(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -93,68 +107,75 @@ fun BrowserRestrictionsScreen(
                             if (index > 0) SettingsGroupDivider()
                             val manager = BrowserRestrictionsManager(context)
                             val notSupported = !manager.supportsRestrictions(browser.packageName)
-                            ListItem(
-                                colors = ListItemDefaults.colors(
-                                    containerColor = androidx.compose.ui.graphics.Color.Transparent
-                                ),
-                                modifier = Modifier.clickable {
-                                    if (notSupported) {
-                                        showNoRestrictionsDialog = browser.name
-                                    } else {
-                                        navViewModel.navigateToAppRestrictions(
-                                            AppItem(
-                                                name = browser.name,
-                                                packageName = browser.packageName,
-                                                icon = browser.icon,
-                                                isSystem = false,
-                                                isUninstallBlocked = false
-                                            )
-                                        )
-                                    }
-                                },
-                                headlineContent = { Text(browser.name) },
-                                supportingContent = {
-                                    Column {
-                                        Text(browser.packageName)
+                            val browserIcon = rememberDrawableBitmap(browser.icon, browser.packageName)
+                            Column {
+                                ListItem(
+                                    colors = ListItemDefaults.colors(
+                                        containerColor = androidx.compose.ui.graphics.Color.Transparent
+                                    ),
+                                    modifier = Modifier.clickable {
                                         if (notSupported) {
-                                            Text(
-                                                stringResource(R.string.browser_support_warning),
-                                                color = MaterialTheme.colorScheme.error,
-                                                style = MaterialTheme.typography.labelSmall
+                                            showNoRestrictionsDialog = browser.name
+                                        } else {
+                                            navViewModel.navigateToAppRestrictions(
+                                                AppItem(
+                                                    name = browser.name,
+                                                    packageName = browser.packageName,
+                                                    icon = browser.icon,
+                                                    isSystem = false,
+                                                    isUninstallBlocked = false
+                                                )
                                             )
                                         }
-                                    }
-                                },
-                                leadingContent = {
-                                    Image(
-                                        bitmap = browser.icon.toBitmap().asImageBitmap(),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(32.dp)
-                                    )
-                                },
-                                trailingContent = {
-                                    Switch(
-                                        checked = !browser.isSuspended,
-                                        onCheckedChange = { checked ->
-                                            val wasSuspended = browser.isSuspended
-                                            viewModel.browsers[index] = browser.copy(isSuspended = !checked)
-                                            val newSuspended = !checked
-                                            recoveryGate.change(
-                                                loosening = checked,
-                                                actionType = LockPolicyEngine.ACTION_SET_APP_SUSPENDED,
-                                                targetKey = browser.packageName,
-                                                label = browser.name,
-                                                payload = LockPolicyEngine.payload(newSuspended, wasSuspended),
-                                                onCancel = {
-                                                    viewModel.browsers[index] = browser.copy(isSuspended = wasSuspended)
-                                                }
-                                            ) {
-                                                appsViewModel.suspendApp(browser.packageName, newSuspended)
+                                    },
+                                    headlineContent = { Text(browser.name) },
+                                    supportingContent = {
+                                        Column {
+                                            Text(browser.packageName)
+                                            if (notSupported) {
+                                                Text(
+                                                    stringResource(R.string.browser_support_warning),
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
                                             }
                                         }
-                                    )
-                                }
-                            )
+                                    },
+                                    leadingContent = {
+                                        if (browserIcon != null) {
+                                            Image(
+                                                bitmap = browserIcon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(32.dp)
+                                            )
+                                        } else {
+                                            Spacer(Modifier.size(32.dp))
+                                        }
+                                    },
+                                    trailingContent = {
+                                        Switch(
+                                            checked = !browser.isSuspended,
+                                            onCheckedChange = { checked ->
+                                                val wasSuspended = browser.isSuspended
+                                                val newSuspended = !checked
+                                                recoveryGate.change(
+                                                    loosening = checked,
+                                                    actionType = LockPolicyEngine.ACTION_SET_APP_SUSPENDED,
+                                                    targetKey = browser.packageName,
+                                                    label = browser.name,
+                                                    payload = LockPolicyEngine.payload(newSuspended, wasSuspended)
+                                                ) {
+                                                    viewModel.setBrowserSuspended(browser.packageName, newSuspended)
+                                                }
+                                            }
+                                        )
+                                    }
+                                )
+                                PendingUnlockInlineRow(
+                                    actionType = LockPolicyEngine.ACTION_SET_APP_SUSPENDED,
+                                    targetKey = browser.packageName
+                                )
+                            }
                         }
                     }
                 }
@@ -179,6 +200,10 @@ fun BrowserRestrictionsScreen(
                         Icon(Icons.Default.Add, contentDescription = null)
                     }
                 }
+                PendingUnlockInlineRow(
+                    actionType = LockPolicyEngine.ACTION_SET_BROWSER_LISTS,
+                    targetKey = "browser_lists"
+                )
             }
 
             items(viewModel.blockedLists, key = { "url_${it.id}" }) { list ->
@@ -312,10 +337,14 @@ fun BrowserPolicyToggles(
     val haptics = LocalHapticFeedback.current
     val manager = remember { BrowserRestrictionsManager(context) }
     var flags by remember { mutableStateOf(manager.readPolicyFlags()) }
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
 
     LifecycleResumeEffect(Unit) {
         flags = manager.readPolicyFlags()
         onPauseOrDispose { }
+    }
+    LaunchedEffect(pendingItems) {
+        flags = manager.readPolicyFlags()
     }
 
     val options = listOf(

@@ -21,6 +21,7 @@ import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.LockPolicyEngine.LockMode
 import io.github.warleysr.dechainer.screens.common.AppPickerDialog
+import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.durationText
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
@@ -32,21 +33,22 @@ fun ImpulseLockScreen(viewModel: ImpulseLockViewModel = viewModel()) {
     var showAppSelectionDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var editUnlocked by remember { mutableStateOf(SecurityManager.isImpulseEditingUnlocked(context)) }
-    var lockMode by remember { mutableStateOf(LockPolicyEngine.getLockMode(context)) }
+    val lockMode by LockPolicyEngine.lockMode.collectAsState()
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
     val recoveryGate = rememberRecoveryGate()
 
     LifecycleResumeEffect(Unit) {
-        lockMode = LockPolicyEngine.getLockMode(context)
+        LockPolicyEngine.refreshState(context)
         editUnlocked = SecurityManager.isImpulseEditingUnlocked(context)
         onPauseOrDispose { }
     }
 
     LaunchedEffect(Unit) {
-        while (true) {
-            lockMode = LockPolicyEngine.getLockMode(context)
-            editUnlocked = SecurityManager.isImpulseEditingUnlocked(context)
-            kotlinx.coroutines.delay(1_000L)
-        }
+        LockPolicyEngine.refreshState(context)
+        editUnlocked = SecurityManager.isImpulseEditingUnlocked(context)
+    }
+    LaunchedEffect(pendingItems, lockMode) {
+        editUnlocked = SecurityManager.isImpulseEditingUnlocked(context)
     }
 
     val sessionActive = editUnlocked || recoveryGate.isSessionActive || lockMode == LockMode.UNLOCKED
@@ -81,6 +83,10 @@ fun ImpulseLockScreen(viewModel: ImpulseLockViewModel = viewModel()) {
                     headlineContent = { Text(stringResource(R.string.visual_blocking_locked)) },
                     leadingContent = { Icon(Icons.Outlined.Lock, null) },
                     modifier = Modifier.clickable { requestUnlockForEditing() }
+                )
+                PendingUnlockInlineRow(
+                    actionType = LockPolicyEngine.ACTION_UNLOCK_IMPULSE_EDIT,
+                    targetKey = "impulse_lock_edit"
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             }

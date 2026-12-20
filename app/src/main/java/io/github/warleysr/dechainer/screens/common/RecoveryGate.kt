@@ -20,11 +20,10 @@ import androidx.compose.ui.window.DialogProperties
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.security.SecurityManager
-import kotlinx.coroutines.delay
 
 /**
  * Gates a sensitive action behind the recovery-code dialog, unless a recovery session is already
- * active or no recovery code has been set yet (first run, before [SetupRecovery][io.github.warleysr.dechainer.screens.setup.SetupRecovery]).
+ * active or no recovery code has been set yet (first run, before a recovery code exists).
  * Once the code is right, the configured access challenges run and only then does the session start.
  * Replaces the `pendingAction`/`showRecoveryDialog` pair every settings screen used to hand-roll.
  */
@@ -220,15 +219,10 @@ fun rememberRecoveryGate(): RecoveryGate {
 
     LaunchedEffect(gate, SecurityManager.sessionEndTime) {
         gate.updateSessionActive()
-        while (gate.isSessionActive) {
-            val remaining = SecurityManager.getSessionRemainingMs()
-            if (remaining <= 0) {
-                gate.updateSessionActive()
-                break
-            }
-            delay(remaining.coerceAtMost(1000L))
-            gate.updateSessionActive()
-        }
+    }
+    val sessionTick = rememberCountdownTicker(gate.isSessionActive)
+    LaunchedEffect(sessionTick) {
+        gate.updateSessionActive()
     }
 
     return gate

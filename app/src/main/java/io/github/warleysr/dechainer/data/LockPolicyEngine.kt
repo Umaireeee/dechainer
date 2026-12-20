@@ -16,6 +16,9 @@ import io.github.warleysr.dechainer.models.TimeWindows
 import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
 import io.github.warleysr.dechainer.notifications.DelayQueueReceiver
 import io.github.warleysr.dechainer.security.SecurityManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
@@ -107,13 +110,53 @@ object LockPolicyEngine {
         val baseActionType: String get() = actionType.removePrefix(RELOCK_PREFIX)
     }
 
+    data class LockPolicyState(
+        val mode: LockMode = LockMode.UNLOCKED,
+        val globalDelayMs: Long = DEFAULT_GLOBAL_DELAY_MS,
+        val autoRelockEnabled: Boolean = false,
+        val autoRelockDurationMs: Long = DEFAULT_AUTO_RELOCK_MS,
+        val autoQuarantineEnabled: Boolean = false
+    )
+
     private val ephemeralExecutors = ConcurrentHashMap<String, () -> Unit>()
     private val queueLock = Any()
+
+    private val _lockState = MutableStateFlow(LockPolicyState())
+    val lockState: StateFlow<LockPolicyState> = _lockState.asStateFlow()
+    val state: StateFlow<LockPolicyState> get() = lockState
+
+    private val _lockMode = MutableStateFlow(LockMode.UNLOCKED)
+    val lockMode: StateFlow<LockMode> = _lockMode.asStateFlow()
+
+    private val _pendingItems = MutableStateFlow<List<PendingUnlockItem>>(emptyList())
+    val pendingItems: StateFlow<List<PendingUnlockItem>> = _pendingItems.asStateFlow()
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext
             .createDeviceProtectedStorageContext()
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun publishConfig(context: Context) {
+        val mode = runCatching { getLockMode(context) }.getOrDefault(LockMode.UNLOCKED)
+        _lockMode.value = mode
+        _lockState.value = LockPolicyState(
+            mode = mode,
+            globalDelayMs = getGlobalDelayMs(context),
+            autoRelockEnabled = getAutoRelockEnabled(context),
+            autoRelockDurationMs = getAutoRelockDurationMs(context),
+            autoQuarantineEnabled = getAutoQuarantineEnabled(context)
+        )
+    }
+
+    private fun publishQueue(items: List<PendingUnlockItem>) {
+        _pendingItems.value = items
+    }
+
+    /** Reloads the reactive snapshots from persistent storage. */
+    fun refreshState(context: Context) {
+        publishConfig(context)
+        publishQueue(synchronized(queueLock) { loadQueue(context) })
+    }
 
     // ---------------------------------------------------------------------------------------------
     // Lock configuration
@@ -147,6 +190,7 @@ object LockPolicyEngine {
         prefs(context).edit(commit = true) {
             putLong(KEY_GLOBAL_DELAY_MS, durationMs.coerceIn(MIN_GLOBAL_DELAY_MS, MAX_GLOBAL_DELAY_MS))
         }
+        publishConfig(context)
     }
 
     fun getAutoRelockEnabled(context: Context): Boolean =
@@ -154,6 +198,7 @@ object LockPolicyEngine {
 
     fun setAutoRelockEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit(commit = true) { putBoolean(KEY_AUTO_RELOCK_ENABLED, enabled) }
+        publishConfig(context)
     }
 
     fun getAutoRelockDurationMs(context: Context): Long =
@@ -167,16 +212,23 @@ object LockPolicyEngine {
                 durationMs.coerceIn(MIN_AUTO_RELOCK_MS, MAX_AUTO_RELOCK_MS)
             )
         }
+        publishConfig(context)
     }
 
-    fun isAutoQuarantineEnabled(context: Context): Boolean =
+    private fun getAutoQuarantineEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_AUTO_QUARANTINE_ENABLED, false)
+
+    fun isAutoQuarantineEnabled(context: Context): Boolean = getAutoQuarantineEnabled(context)
 
     fun setAutoQuarantineEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit(commit = true) { putBoolean(KEY_AUTO_QUARANTINE_ENABLED, enabled) }
+        publishConfig(context)
         if (enabled) {
-            AutoQuarantineManager.ensureInitialized(context)
-            if (isArmed(context)) AutoQuarantineManager.onArmed(context)
+            if (isArmed(context)) {
+                AutoQuarantineManager.onArmed(context)
+            } else {
+                AutoQuarantineManager.ensureInitializedAsync(context)
+            }
         }
     }
 
@@ -203,6 +255,7 @@ object LockPolicyEngine {
         require(mode.isArmed) { "Use disarm() to leave the armed state" }
         SecurityManager.setImpulseEditingUnlocked(context, false)
         prefs(context).edit(commit = true) { putString(KEY_LOCK_MODE, mode.name) }
+        publishConfig(context)
         if (isAutoQuarantineEnabled(context)) {
             AutoQuarantineManager.onArmed(context)
         }
@@ -223,6 +276,7 @@ object LockPolicyEngine {
     private fun applyDisarmInternal(context: Context) {
         SecurityManager.setImpulseEditingUnlocked(context, false)
         prefs(context).edit(commit = true) { putString(KEY_LOCK_MODE, LockMode.UNLOCKED.name) }
+        publishConfig(context)
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -638,6 +692,7 @@ object LockPolicyEngine {
             })
         }
         prefs(context).edit(commit = commit) { putString(KEY_QUEUE, array.toString()) }
+        publishQueue(items)
     }
 
     // ---------------------------------------------------------------------------------------------

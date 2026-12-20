@@ -27,9 +27,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,9 +49,9 @@ import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.LockPolicyEngine.LockMode
 import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.screens.common.countdownText
+import io.github.warleysr.dechainer.screens.common.rememberCountdownTicker
 import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
-import kotlinx.coroutines.delay
 
 @Composable
 fun ArmLockDialog(
@@ -248,16 +247,8 @@ fun ArmLockConfirmChecklist() {
 @Composable
 fun PendingQueueCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    var items by remember { mutableStateOf(LockPolicyEngine.getPendingItems(context)) }
-    var tick by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            items = LockPolicyEngine.getPendingItems(context)
-            tick++
-            delay(1_000L)
-        }
-    }
+    val items by LockPolicyEngine.pendingItems.collectAsState()
+    val tick = rememberCountdownTicker(items.isNotEmpty())
 
     DechainerCard(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -298,19 +289,13 @@ fun PendingQueueCard(modifier: Modifier = Modifier) {
                         }
                         if (item.isRelock) {
                             TextButton(
-                                onClick = {
-                                    LockPolicyEngine.relockNow(context, item.id)
-                                    items = LockPolicyEngine.getPendingItems(context)
-                                }
+                                onClick = { LockPolicyEngine.relockNow(context, item.id) }
                             ) {
                                 Text(stringResource(R.string.relock_now))
                             }
                         } else {
                             TextButton(
-                                onClick = {
-                                    LockPolicyEngine.cancelItem(context, item.id)
-                                    items = LockPolicyEngine.getPendingItems(context)
-                                }
+                                onClick = { LockPolicyEngine.cancelItem(context, item.id) }
                             ) {
                                 Text(stringResource(R.string.cancel))
                             }

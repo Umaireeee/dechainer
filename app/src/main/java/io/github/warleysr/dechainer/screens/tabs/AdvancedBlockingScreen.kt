@@ -27,7 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,12 +47,12 @@ import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.WatchdogManager
 import io.github.warleysr.dechainer.notifications.MediaSessionMonitorService
 import io.github.warleysr.dechainer.screens.common.countdownText
+import io.github.warleysr.dechainer.screens.common.rememberCountdownTicker
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
 import io.github.warleysr.dechainer.ui.theme.SettingsGroupDivider
 import io.github.warleysr.dechainer.ui.theme.SettingsGroupItem
 import io.github.warleysr.dechainer.ui.theme.SettingsItemTitle
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
-import kotlinx.coroutines.delay
 
 @Composable
 fun AdvancedBlockingScreen(
@@ -59,28 +60,27 @@ fun AdvancedBlockingScreen(
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    var tick by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            tick++
-            delay(1_000L)
-        }
+    var refreshKey by remember { mutableIntStateOf(0) }
+    var notificationPenalty by remember {
+        mutableStateOf(WatchdogManager.getNotificationPenaltyRemainingMs(context))
     }
+    val tick = rememberCountdownTicker(notificationPenalty > 0L)
+
     LifecycleResumeEffect(Unit) {
-        tick++
+        refreshKey++
+        notificationPenalty = WatchdogManager.getNotificationPenaltyRemainingMs(context)
         onPauseOrDispose { }
     }
+    LaunchedEffect(refreshKey, tick) {
+        notificationPenalty = WatchdogManager.getNotificationPenaltyRemainingMs(context)
+    }
 
-    val accessibilityOn = remember(tick) {
+    val accessibilityOn = remember(refreshKey) {
         DechainerAccessibilityService.isEnabledInSettings(context) ||
             DechainerAccessibilityService.isRunning
     }
-    val notificationEnabled = remember(tick) { MediaSessionMonitorService.isEnabled(context) }
-    val notificationPenalty = remember(tick) {
-        WatchdogManager.getNotificationPenaltyRemainingMs(context)
-    }
-    val mediaTracking = remember(tick) { WatchdogManager.hasAnyBackgroundMediaTracking(context) }
+    val notificationEnabled = remember(refreshKey) { MediaSessionMonitorService.isEnabled(context) }
+    val mediaTracking = remember(refreshKey) { WatchdogManager.hasAnyBackgroundMediaTracking(context) }
 
     val openAccessibilitySettings = {
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
@@ -198,7 +198,18 @@ fun AdvancedBlockingScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    val canOpenNotificationSettings =
+                        !notificationEnabled || notificationPenalty > 0L
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = canOpenNotificationSettings) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                MediaSessionMonitorService.openSettings(context)
+                            }
+                            .padding(vertical = 4.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.Notifications,
                             contentDescription = null,

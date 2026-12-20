@@ -8,13 +8,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
-import kotlinx.coroutines.delay
 import rikka.shizuku.Shizuku
 
 @Composable
@@ -25,15 +25,26 @@ fun SetupDeviceOwnerPrivileges(viewModel: DeviceOwnerViewModel = viewModel()) {
     val context = LocalContext.current
     val recoveryGate = rememberRecoveryGate()
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            if (!shizukuInstalled)
-                shizukuInstalled = viewModel.isShizukuInstalled()
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshDeviceOwner()
+        shizukuInstalled = viewModel.isShizukuInstalled()
+        shizukuRunning = Shizuku.pingBinder()
+        onPauseOrDispose { }
+    }
 
-            if (shizukuInstalled && !shizukuRunning)
-                shizukuRunning = Shizuku.pingBinder()
-
-            delay(500)
+    DisposableEffect(Unit) {
+        val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+            shizukuInstalled = true
+            shizukuRunning = true
+        }
+        val binderDeadListener = Shizuku.OnBinderDeadListener {
+            shizukuRunning = false
+        }
+        Shizuku.addBinderReceivedListener(binderReceivedListener)
+        Shizuku.addBinderDeadListener(binderDeadListener)
+        onDispose {
+            Shizuku.removeBinderReceivedListener(binderReceivedListener)
+            Shizuku.removeBinderDeadListener(binderDeadListener)
         }
     }
 

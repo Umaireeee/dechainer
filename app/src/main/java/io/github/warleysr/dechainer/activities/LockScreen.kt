@@ -34,11 +34,10 @@ import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
 import io.github.warleysr.dechainer.screens.common.UsageLimitsOverview
 import io.github.warleysr.dechainer.screens.common.durationText
+import io.github.warleysr.dechainer.screens.common.rememberCountdownTicker
 import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
 import io.github.warleysr.dechainer.ui.theme.LocalDechainerThemeStyle
-import kotlinx.coroutines.delay
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Entry gate of the app. Authentication is deliberately *not* triggered on open: the panic button
@@ -54,6 +53,13 @@ fun LockScreen(onAuthenticated: () -> Unit) {
     var showingLimits by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        impulseRemaining = SecurityManager.getImpulseBlockRemainingTime(context)
+    }
+    val impulseTick = rememberCountdownTicker(impulseRemaining > 0L)
+    LaunchedEffect(impulseTick) {
+        impulseRemaining = SecurityManager.getImpulseBlockRemainingTime(context)
+    }
 
     fun proceedAfterAuthentication() {
         authError = null
@@ -104,13 +110,6 @@ fun LockScreen(onAuthenticated: () -> Unit) {
 
             // No biometrics and no device credential configured: nothing to verify against.
             else -> proceedAfterAuthentication()
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            impulseRemaining = SecurityManager.getImpulseBlockRemainingTime(context)
-            delay(1.seconds)
         }
     }
 

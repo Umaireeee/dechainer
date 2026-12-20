@@ -46,11 +46,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.UsageWarningSettings
 import io.github.warleysr.dechainer.screens.common.PendingChange
+import io.github.warleysr.dechainer.screens.common.rememberCountdownTicker
 import io.github.warleysr.dechainer.screens.setup.SetupDeviceOwnerPrivileges
 import io.github.warleysr.dechainer.screens.tabs.*
 import io.github.warleysr.dechainer.security.SecurityManager
@@ -82,7 +85,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             DechainerTheme {
                 val viewModel: DeviceOwnerViewModel = viewModel()
-                viewModel.addShizukuListener()
+                DisposableEffect(viewModel) {
+                    viewModel.addShizukuListener()
+                    onDispose { viewModel.removeShizukuListener() }
+                }
                 val navViewModel: NavigationViewModel = viewModel()
 
                 val currentScreen = navViewModel.selectedTab()
@@ -97,15 +103,19 @@ class MainActivity : ComponentActivity() {
                     navViewModel.goBack()
                 }
 
-                var currentTime by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        currentTime = android.os.SystemClock.elapsedRealtime()
-                        delay(1000)
-                    }
-                }
-
                 val context = LocalContext.current
+                LifecycleResumeEffect(Unit) {
+                    LockPolicyEngine.refreshState(context)
+                    onPauseOrDispose { }
+                }
+                LaunchedEffect(Unit) {
+                    LockPolicyEngine.refreshState(context)
+                }
+                val sessionActive = SecurityManager.isSessionActive()
+                val sessionTick = rememberCountdownTicker(sessionActive)
+                val currentTime = remember(sessionActive, sessionTick) {
+                    android.os.SystemClock.elapsedRealtime()
+                }
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) {}
@@ -264,9 +274,9 @@ class MainActivity : ComponentActivity() {
 
                         val selectedBaseTab = when (currentScreen) {
                             "apps", "app_restrictions" -> NavigationViewModel.ROOT_APPS
-                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker",
-                            "browser_restrictions", "impulse_lock", "usage_warning", "suspension_logs",
-                            "appearance", "lock_policy", "private_dns", "advanced_blocking",
+                            "config", "setup_device_owner", "activity_blocker",
+                            "browser_restrictions", "impulse_lock", "suspension_logs",
+                            "lock_policy", "private_dns", "advanced_blocking",
                             "system_restrictions", "device_owner_settings" -> NavigationViewModel.ROOT_SETTINGS
                             else -> NavigationViewModel.ROOT_APPS
                         }
@@ -331,13 +341,10 @@ class MainActivity : ComponentActivity() {
                                     "apps" -> AppsTab()
                                     "config" -> ConfigTab()
                                     "setup_device_owner" -> SetupDeviceOwnerPrivileges()
-                                    "device_owner_texts" -> DeviceOwnerTextsScreen()
                                     "activity_blocker" -> ActivityBlockerScreen()
                                     "browser_restrictions" -> BrowserRestrictionsScreen()
                                     "impulse_lock" -> ImpulseLockScreen()
-                                    "usage_warning" -> UsageWarningScreen()
                                     "suspension_logs" -> SuspensionLogsScreen()
-                                    "appearance" -> AppearanceScreen()
                                     "lock_policy" -> LockPolicyScreen()
                                     "private_dns" -> PrivateDnsScreen()
                                     "advanced_blocking" -> AdvancedBlockingScreen()
@@ -364,8 +371,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (!isChangingConfigurations) {
+            SecurityManager.endSession()
+        }
         super.onDestroy()
-        SecurityManager.endSession()
     }
 }
 
@@ -375,13 +384,10 @@ private fun resolveScreenTitle(currentScreen: String, navViewModel: NavigationVi
         "apps" -> stringResource(R.string.tab_apps)
         "config" -> stringResource(R.string.tab_settings)
         "setup_device_owner" -> stringResource(R.string.device_owner_state)
-        "device_owner_texts" -> stringResource(R.string.device_owner_texts)
         "activity_blocker" -> stringResource(R.string.blocked_activities)
         "browser_restrictions" -> stringResource(R.string.browser_protection_title)
         "impulse_lock" -> stringResource(R.string.impulse_lock)
-        "usage_warning" -> stringResource(R.string.usage_warning_settings)
         "suspension_logs" -> stringResource(R.string.suspension_logs)
-        "appearance" -> stringResource(R.string.appearance_settings)
         "lock_policy" -> stringResource(R.string.lock_and_delay_title)
         "private_dns" -> stringResource(R.string.smart_private_dns)
         "advanced_blocking" -> stringResource(R.string.advanced_blocking_title)

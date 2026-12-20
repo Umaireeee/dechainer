@@ -37,7 +37,10 @@ import io.github.warleysr.dechainer.data.ScreenBlockerRepository
 import io.github.warleysr.dechainer.models.ScreenBlockMode
 import io.github.warleysr.dechainer.models.ScreenBlockRule
 import io.github.warleysr.dechainer.models.WindowHierarchyNode
+import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
+import io.github.warleysr.dechainer.screens.common.rememberDrawableBitmap
+import io.github.warleysr.dechainer.screens.common.rememberPackageIconBitmap
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.utils.ScreenRuleMatcher
 import io.github.warleysr.dechainer.viewmodels.ActivityBlockerViewModel
@@ -62,10 +65,19 @@ fun ActivityBlockerScreen(
 
     val context = LocalContext.current
     val recoveryGate = rememberRecoveryGate()
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
 
     LifecycleResumeEffect(Unit) {
+        LockPolicyEngine.refreshState(context)
         viewModel.refresh()
         onPauseOrDispose { }
+    }
+    LaunchedEffect(Unit) {
+        LockPolicyEngine.refreshState(context)
+        viewModel.refresh()
+    }
+    LaunchedEffect(pendingItems) {
+        viewModel.refresh()
     }
 
     val filteredHierarchies = remember(viewModel.appHierarchies, searchQuery) {
@@ -117,6 +129,10 @@ fun ActivityBlockerScreen(
                         Text(stringResource(R.string.add_app))
                     }
                 }
+                PendingUnlockInlineRow(
+                    actionType = LockPolicyEngine.ACTION_SET_SCREEN_RULES,
+                    targetKey = "screen_rules"
+                )
             }
 
             if (viewModel.rules.isEmpty()) {
@@ -376,9 +392,7 @@ private fun ScreenBlockRuleCard(
     } else {
         viewModel.resolveAppName(rule.packageName)
     }
-    val icon = remember(rule.packageName) {
-        viewModel.resolveAppIcon(rule.packageName).toBitmap().asImageBitmap()
-    }
+    val icon = rememberPackageIconBitmap(rule.packageName)
 
     DechainerCard(
         modifier = Modifier
@@ -390,11 +404,15 @@ private fun ScreenBlockRuleCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Image(
-                    bitmap = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(32.dp)
-                )
+                if (icon != null) {
+                    Image(
+                        bitmap = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(32.dp)
+                    )
+                } else {
+                    Spacer(Modifier.size(32.dp))
+                }
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -539,9 +557,7 @@ private fun AppHierarchyAccordion(
     var expanded by remember { mutableStateOf(false) }
     val autoExpanded = searchQuery.isNotEmpty()
     val isExpanded = expanded || autoExpanded
-    val iconBitmap = remember(appHierarchy.packageName) {
-        appHierarchy.icon.toBitmap().asImageBitmap()
-    }
+    val iconBitmap = rememberDrawableBitmap(appHierarchy.icon, appHierarchy.packageName)
     val appRootRule = viewModel.findRule(appHierarchy.packageName, emptyList())
 
     DechainerCard(
@@ -555,11 +571,25 @@ private fun AppHierarchyAccordion(
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Image(
-                    bitmap = iconBitmap,
-                    contentDescription = null,
-                    modifier = Modifier.size(36.dp)
-                )
+                if (iconBitmap != null) {
+                    Image(
+                        bitmap = iconBitmap,
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier.size(36.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Apps,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -838,16 +868,24 @@ private fun ScreenBlockerAppPickerDialog(
     onDismiss: () -> Unit,
     onSelectApp: (io.github.warleysr.dechainer.models.AppItem) -> Unit
 ) {
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var showSystemApps by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    val launchablePackages = remember(viewModel.installedApps) {
+        io.github.warleysr.dechainer.data.AppRepository.getLaunchablePackages()
+    }
+    val protectedPackages = remember(viewModel.installedApps) {
+        io.github.warleysr.dechainer.data.ProtectedPackages.all(context)
+    }
 
-    val filteredApps = remember(searchQuery, viewModel.installedApps, showSystemApps) {
+    val filteredApps = remember(searchQuery, viewModel.installedApps, showSystemApps, launchablePackages, protectedPackages) {
         viewModel.installedApps
-            .filter {
-                (showSystemApps || !it.isSystem) &&
-                    (it.name.contains(searchQuery, ignoreCase = true) ||
-                        it.packageName.contains(searchQuery, ignoreCase = true))
+            .filter { app ->
+                app.packageName !in protectedPackages &&
+                    (showSystemApps || app.packageName in launchablePackages) &&
+                    (app.name.contains(searchQuery, ignoreCase = true) ||
+                        app.packageName.contains(searchQuery, ignoreCase = true))
             }
             .sortedBy { it.name.lowercase() }
     }
@@ -912,11 +950,16 @@ private fun ScreenBlockerAppPickerDialog(
                                     .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Image(
-                                    bitmap = app.icon.toBitmap().asImageBitmap(),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(36.dp)
-                                )
+                                val appIcon = rememberDrawableBitmap(app.icon, app.packageName)
+                                if (appIcon != null) {
+                                    Image(
+                                        bitmap = appIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                } else {
+                                    Spacer(Modifier.size(36.dp))
+                                }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)

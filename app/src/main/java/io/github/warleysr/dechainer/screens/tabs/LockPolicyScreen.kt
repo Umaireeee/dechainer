@@ -27,8 +27,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,7 +54,6 @@ import io.github.warleysr.dechainer.screens.common.formatDurationMsShort
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
-import kotlinx.coroutines.delay
 
 private enum class DurationTarget { GLOBAL_DELAY, AUTO_RELOCK }
 
@@ -66,18 +65,16 @@ fun LockPolicyScreen(
     val recoveryGate = rememberRecoveryGate()
     val haptics = LocalHapticFeedback.current
 
-    var lockMode by remember { mutableStateOf(LockPolicyEngine.getLockMode(context)) }
-    var globalDelayMs by remember { mutableLongStateOf(LockPolicyEngine.getGlobalDelayMs(context)) }
-    var autoRelockEnabled by remember { mutableStateOf(LockPolicyEngine.getAutoRelockEnabled(context)) }
-    var autoRelockDurationMs by remember { mutableLongStateOf(LockPolicyEngine.getAutoRelockDurationMs(context)) }
+    val lockState by LockPolicyEngine.lockState.collectAsState()
+    val lockMode = lockState.mode
+    val globalDelayMs = lockState.globalDelayMs
+    val autoRelockEnabled = lockState.autoRelockEnabled
+    val autoRelockDurationMs = lockState.autoRelockDurationMs
     var pendingMode by remember { mutableStateOf<LockMode?>(null) }
     var durationDialog by remember { mutableStateOf<DurationTarget?>(null) }
 
     fun refresh() {
-        lockMode = LockPolicyEngine.getLockMode(context)
-        globalDelayMs = LockPolicyEngine.getGlobalDelayMs(context)
-        autoRelockEnabled = LockPolicyEngine.getAutoRelockEnabled(context)
-        autoRelockDurationMs = LockPolicyEngine.getAutoRelockDurationMs(context)
+        LockPolicyEngine.refreshState(context)
     }
 
     LifecycleResumeEffect(Unit) {
@@ -86,10 +83,7 @@ fun LockPolicyScreen(
     }
 
     LaunchedEffect(Unit) {
-        while (true) {
-            refresh()
-            delay(1_000L)
-        }
+        refresh()
     }
 
     fun requestModeChange(newMode: LockMode) {

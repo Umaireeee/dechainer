@@ -9,6 +9,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,7 +29,9 @@ fun RecoveryConfirmDialog(
     var code by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
     if (SecurityManager.isSessionActive()) {
-        onConfirm(code)
+        LaunchedEffect(Unit) {
+            onConfirm(code)
+        }
         return
     }
 

@@ -4,8 +4,13 @@ import android.content.Context
 import androidx.core.content.edit
 import io.github.warleysr.dechainer.models.SuspensionLogEntry
 import io.github.warleysr.dechainer.models.SuspensionReason
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 object SuspensionLogRepository {
     private const val PREFS_NAME = "suspension_logs_prefs"
@@ -14,6 +19,11 @@ object SuspensionLogRepository {
 
     private var cachedLogs: List<SuspensionLogEntry>? = null
     private val lock = Any()
+    private val writeScope = CoroutineScope(
+        SupervisorJob() + Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "suspension-log-writer").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+    )
 
     fun getLogs(context: Context): List<SuspensionLogEntry> {
         synchronized(lock) {
@@ -32,8 +42,9 @@ object SuspensionLogRepository {
         reason: SuspensionReason,
         details: String? = null
     ) {
-        synchronized(lock) {
-            val current = getLogs(context).toMutableList()
+        val appContext = context.applicationContext
+        val encoded: String = synchronized(lock) {
+            val current = getLogs(appContext).toMutableList()
 
             val now = System.currentTimeMillis()
             // Deduplicate: avoid logging the same package with the same reason within 5 seconds
@@ -43,7 +54,7 @@ object SuspensionLogRepository {
             }
 
             val appName = try {
-                val pm = context.packageManager
+                val pm = appContext.packageManager
                 val appInfo = pm.getApplicationInfo(packageName, 0)
                 pm.getApplicationLabel(appInfo).toString()
             } catch (_: Exception) {
@@ -63,17 +74,23 @@ object SuspensionLogRepository {
                 current.removeAt(current.size - 1)
             }
 
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit { putString(KEY_LOGS, encode(current)) }
             cachedLogs = current
+            encode(current)
+        }
+        writeScope.launch {
+            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit { putString(KEY_LOGS, encoded) }
         }
     }
 
     fun clearLogs(context: Context) {
+        val appContext = context.applicationContext
         synchronized(lock) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit { remove(KEY_LOGS) }
             cachedLogs = emptyList()
+        }
+        writeScope.launch {
+            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit { remove(KEY_LOGS) }
         }
     }
 

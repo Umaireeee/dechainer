@@ -6,6 +6,10 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import androidx.core.content.edit
 import io.github.warleysr.dechainer.models.SuspensionReason
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import timber.log.Timber
 
 /**
@@ -19,6 +23,8 @@ object AutoQuarantineManager {
     private const val KEY_INITIALIZED = "initialized"
     private const val KEY_APPROVED_PACKAGES = "approved_packages"
     private const val KEY_QUARANTINED_PACKAGES = "quarantined_packages"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext
@@ -55,6 +61,11 @@ object AutoQuarantineManager {
         }
     }
 
+    fun ensureInitializedAsync(context: Context) {
+        val app = context.applicationContext
+        scope.launch { ensureInitialized(app) }
+    }
+
     fun addApproved(context: Context, packageName: String) {
         val prefs = prefs(context)
         val approved = getApprovedPackages(context) + packageName
@@ -70,8 +81,11 @@ object AutoQuarantineManager {
     /** Called when the lock transitions from UNLOCKED to an armed mode. */
     fun onArmed(context: Context) {
         if (!isEnabled(context)) return
-        ensureInitialized(context)
-        reconcile(context)
+        val app = context.applicationContext
+        scope.launch {
+            ensureInitialized(app)
+            reconcileBlocking(app)
+        }
     }
 
     /**
@@ -154,6 +168,11 @@ object AutoQuarantineManager {
      * Installations that completed while the service/boot was down are caught here.
      */
     fun reconcile(context: Context) {
+        val app = context.applicationContext
+        scope.launch { reconcileBlocking(app) }
+    }
+
+    private fun reconcileBlocking(context: Context) {
         if (!isEnabled(context) || !LockPolicyEngine.isArmed(context)) return
         ensureInitialized(context)
 

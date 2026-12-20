@@ -994,6 +994,7 @@
     <string name="smart_dns_retry_preferred">Retry Preferred</string>
     <string name="smart_dns_fallback_banner">Temporary verified-online fallback active: all port-853 DoT probes failed, but direct internet reachability succeeded. Private DNS is temporarily Opportunistic and will re-lock to the highest healthy safe provider as soon as any responds.</string>
     <string name="smart_dns_subtitle_fallback">Fallback: Opportunistic (online)</string>
+    <string name="smart_dns_temporary_fallback">Temporary fallback</string>
     <string name="smart_dns_subtitle_active">%1$s · %2$d ms</string>
 </resources>
 

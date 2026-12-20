@@ -24,13 +24,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.AppRepository
 import io.github.warleysr.dechainer.data.SuspensionLogRepository
 import io.github.warleysr.dechainer.models.AppItem
 import io.github.warleysr.dechainer.models.SuspensionLogEntry
+import io.github.warleysr.dechainer.screens.common.rememberPackageIconBitmap
 import io.github.warleysr.dechainer.viewmodels.AppsViewModel
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import java.text.SimpleDateFormat
@@ -47,6 +48,12 @@ fun SuspensionLogsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showClearDialog by remember { mutableStateOf(false) }
     var selectedApp by remember { mutableStateOf<AppItem?>(null) }
+
+    LifecycleResumeEffect(Unit) {
+        deviceOwnerViewModel.refreshDeviceOwner()
+        logs = SuspensionLogRepository.getLogs(context)
+        onPauseOrDispose { }
+    }
 
     val dateFormat = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
 
@@ -187,39 +194,17 @@ private fun SuspensionLogItem(
     dateFormat: SimpleDateFormat,
     onClick: () -> Unit
 ) {
-    val context = LocalContext.current
-    val appIcon: Drawable? = remember(log.packageName) {
-        try {
-            context.packageManager.getApplicationIcon(log.packageName)
-        } catch (_: Exception) {
-            null
-        }
-    }
+    val bitmap = rememberPackageIconBitmap(log.packageName)
 
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
         leadingContent = {
-            if (appIcon != null) {
-                val bitmap = remember(log.packageName) {
-                    try {
-                        appIcon.toBitmap().asImageBitmap()
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap,
-                        contentDescription = null,
-                        modifier = Modifier.size(40.dp)
-                    )
-                } else {
-                    Icon(
-                        Icons.Outlined.Android,
-                        contentDescription = null,
-                        modifier = Modifier.size(40.dp)
-                    )
-                }
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = null,
+                    modifier = Modifier.size(40.dp)
+                )
             } else {
                 Icon(
                     Icons.Outlined.Android,

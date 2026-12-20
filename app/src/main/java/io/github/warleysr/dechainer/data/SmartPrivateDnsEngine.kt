@@ -457,6 +457,7 @@ object SmartPrivateDnsEngine {
     private val mutex = Mutex()
     private val _state = MutableStateFlow(SmartDnsUiState())
     val state: StateFlow<SmartDnsUiState> = _state.asStateFlow()
+    val status: StateFlow<SmartDnsUiState> get() = state
 
     private var appContext: Context? = null
     private var prefs: SharedPreferences? = null

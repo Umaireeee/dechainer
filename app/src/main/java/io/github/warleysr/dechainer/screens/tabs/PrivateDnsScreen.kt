@@ -28,8 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,11 +47,10 @@ import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.SMART_DNS_PROVIDERS
 import io.github.warleysr.dechainer.data.SmartDnsProviderStatus
 import io.github.warleysr.dechainer.data.SmartPrivateDnsEngine
+import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
-import io.github.warleysr.dechainer.screens.common.formatDurationMsShort
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val HealthyGreen = Color(0xFF22C55E)
@@ -129,8 +126,9 @@ fun PrivateDnsScreen() {
                         }
                     )
                 }
-                PendingDisableInlineRow(
-                    label = stringResource(R.string.smart_private_dns),
+                PendingUnlockInlineRow(
+                    actionType = LockPolicyEngine.ACTION_DISABLE_SMART_DNS,
+                    targetKey = SmartPrivateDnsEngine.SMART_DNS_TARGET_KEY,
                     modifier = Modifier.padding(top = 4.dp)
                 )
                 Spacer(Modifier.height(8.dp))
@@ -324,43 +322,3 @@ private fun ProviderStatusRow(
     }
 }
 
-@Composable
-private fun PendingDisableInlineRow(
-    label: String,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    var tick by remember { mutableLongStateOf(0L) }
-    var refresh by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1_000L)
-            tick++
-        }
-    }
-
-    val item = remember(tick, refresh, label) {
-        LockPolicyEngine.getPendingItems(context).firstOrNull {
-            !it.isRelock &&
-                it.actionType == LockPolicyEngine.ACTION_DISABLE_SMART_DNS &&
-                it.targetKey == SmartPrivateDnsEngine.SMART_DNS_TARGET_KEY
-        }
-    } ?: return
-    val remaining = remember(item.id, item.accumulatedMs, item.lastElapsedRealtime, tick, refresh) {
-        LockPolicyEngine.getRemainingMs(context, item)
-    }
-
-    Text(
-        text = stringResource(R.string.unlock_inline_badge, formatDurationMsShort(remaining)),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable {
-                LockPolicyEngine.cancelItem(context, item.id)
-                refresh++
-            }
-            .padding(vertical = 4.dp)
-    )
-}

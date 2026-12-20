@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,12 +20,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.AppRepository
+import io.github.warleysr.dechainer.data.ProtectedPackages
 import io.github.warleysr.dechainer.models.AppItem
 
 /**
@@ -41,16 +43,20 @@ fun AppPickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var showSystemApps by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    val launchablePackages = remember(apps) { AppRepository.getLaunchablePackages() }
+    val protectedPackages = remember(apps) { ProtectedPackages.all(context) }
 
-    val filteredApps = remember(searchQuery, apps, showSystemApps) {
+    val filteredApps = remember(searchQuery, apps, showSystemApps, launchablePackages, protectedPackages) {
         apps
-            .filter {
-                (showSystemApps || !it.isSystem) &&
-                    (it.name.contains(searchQuery, ignoreCase = true) ||
-                        it.packageName.contains(searchQuery, ignoreCase = true))
+            .filter { app ->
+                app.packageName !in protectedPackages &&
+                    (showSystemApps || app.packageName in launchablePackages) &&
+                    (app.name.contains(searchQuery, ignoreCase = true) ||
+                        app.packageName.contains(searchQuery, ignoreCase = true))
             }
             .sortedBy { it.name.lowercase() }
     }
@@ -115,11 +121,16 @@ fun AppPickerDialog(
                                     .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Image(
-                                    bitmap = app.icon.toBitmap().asImageBitmap(),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(40.dp)
-                                )
+                                val appIcon = rememberDrawableBitmap(app.icon, app.packageName)
+                                if (appIcon != null) {
+                                    Image(
+                                        bitmap = appIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                } else {
+                                    Spacer(Modifier.size(40.dp))
+                                }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)

@@ -149,7 +149,9 @@ class DechainerApplication : Application() {
 
         CrashLogRepository.install(this)
 
-        StartupMigrations.run(this)
+        applicationScope.launch {
+            StartupMigrations.run(this@DechainerApplication)
+        }
 
         LocaleUtils.ensureWesternDigits(this)
 
@@ -209,7 +211,9 @@ class DechainerApplication : Application() {
         }
 
         // Single idempotent per-boot initialization shared with the boot receivers.
-        BootCoordinator.onUnlockedBoot(this)
+        applicationScope.launch {
+            BootCoordinator.onUnlockedBoot(this@DechainerApplication)
+        }
 
         val advancedBlockingOn =
             DechainerAccessibilityService.isServiceEnabled(this) ||

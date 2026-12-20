@@ -6,19 +6,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.LockPolicyEngine
-import kotlinx.coroutines.delay
 
 /**
  * Inline countdown row for an option that is waiting in the Lock & Delay queue.
@@ -31,22 +27,16 @@ fun PendingUnlockInlineRow(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var tick by remember { mutableLongStateOf(0L) }
-    var refresh by remember { mutableIntStateOf(0) }
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1_000L)
-            tick++
-        }
-    }
-
-    val item = remember(tick, refresh, actionType, targetKey) {
-        LockPolicyEngine.getPendingItems(context).firstOrNull {
+    val item = remember(pendingItems, actionType, targetKey) {
+        pendingItems.firstOrNull {
             !it.isRelock && it.actionType == actionType && it.targetKey == targetKey
         }
     } ?: return
-    val remaining = remember(item.id, item.accumulatedMs, item.lastElapsedRealtime, tick, refresh) {
+
+    val tick = rememberCountdownTicker(true)
+    val remaining = remember(item.id, item.accumulatedMs, item.lastElapsedRealtime, tick) {
         LockPolicyEngine.getRemainingMs(context, item)
     }
 
@@ -56,10 +46,7 @@ fun PendingUnlockInlineRow(
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier
             .fillMaxWidth()
-            .clickable {
-                LockPolicyEngine.cancelItem(context, item.id)
-                refresh++
-            }
+            .clickable { LockPolicyEngine.cancelItem(context, item.id) }
             .padding(horizontal = 16.dp, vertical = 4.dp)
     )
 }

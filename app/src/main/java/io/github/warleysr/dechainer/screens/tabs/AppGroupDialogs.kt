@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,12 +51,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.models.AppGroup
 import io.github.warleysr.dechainer.models.AppItem
 import io.github.warleysr.dechainer.models.TimeLimit
 import io.github.warleysr.dechainer.models.TimeWindows
 import io.github.warleysr.dechainer.notifications.MediaSessionMonitorService
 import io.github.warleysr.dechainer.screens.common.AppPickerDialog
+import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
+import io.github.warleysr.dechainer.screens.common.rememberDrawableBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -77,42 +81,48 @@ fun GroupsManagementDialog(
                 } else {
                     LazyColumn(modifier = Modifier.heightIn(max = 350.dp)) {
                         items(groups, key = { it.id }) { group ->
-                            ListItem(
-                                modifier = Modifier.clickable { onSelectGroup(group) },
-                                headlineContent = { Text(group.name) },
-                                supportingContent = {
-                                    Column {
-                                        Text(
-                                            stringResource(R.string.group_apps_count, group.packageNames.size),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                        if (group.timeLimit.isSet) {
+                            Column {
+                                ListItem(
+                                    modifier = Modifier.clickable { onSelectGroup(group) },
+                                    headlineContent = { Text(group.name) },
+                                    supportingContent = {
+                                        Column {
                                             Text(
-                                                stringResource(R.string.limit, timeLimitSummary(group.timeLimit)),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary
+                                                stringResource(R.string.group_apps_count, group.packageNames.size),
+                                                style = MaterialTheme.typography.labelSmall
                                             )
-                                        }
-                                        if (group.timeWindows.isNotEmpty()) {
-                                            Text(
-                                                stringResource(
-                                                    R.string.time_windows_summary,
-                                                    timeWindowsSummary(group.timeWindows, compact = false)
-                                                ),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.tertiary
-                                            )
-                                        }
-                                        if (group.trackBackgroundMedia) {
-                                            Text(
-                                                stringResource(R.string.track_background_media_summary),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.secondary
-                                            )
+                                            if (group.timeLimit.isSet) {
+                                                Text(
+                                                    stringResource(R.string.limit, timeLimitSummary(group.timeLimit)),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            if (group.timeWindows.isNotEmpty()) {
+                                                Text(
+                                                    stringResource(
+                                                        R.string.time_windows_summary,
+                                                        timeWindowsSummary(group.timeWindows, compact = false)
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.tertiary
+                                                )
+                                            }
+                                            if (group.trackBackgroundMedia) {
+                                                Text(
+                                                    stringResource(R.string.track_background_media_summary),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.secondary
+                                                )
+                                            }
                                         }
                                     }
-                                }
-                            )
+                                )
+                                PendingUnlockInlineRow(
+                                    actionType = LockPolicyEngine.ACTION_SET_GROUP_STATE,
+                                    targetKey = group.id
+                                )
+                            }
                         }
                     }
                 }
@@ -164,10 +174,17 @@ fun CreateGroupDialog(
 fun GroupTimeLimitDialog(
     title: String,
     initialLimit: TimeLimit,
+    initialTrackBackgroundMedia: Boolean = false,
     onDismiss: () -> Unit,
-    onConfirm: (TimeLimit) -> Unit
+    onConfirm: (TimeLimit, Boolean) -> Unit
 ) {
     val limitState = rememberTimeLimitEditorState(initialLimit)
+    var trackBackgroundMedia by remember { mutableStateOf(initialTrackBackgroundMedia) }
+    val hasEnabledLimit = if (limitState.perDay) {
+        limitState.weeklyMinutes.any { it > 0 }
+    } else {
+        limitState.dailyMinutes > 0
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -175,10 +192,32 @@ fun GroupTimeLimitDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 TimeLimitEditor(limitState)
+                if (hasEnabledLimit) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { trackBackgroundMedia = !trackBackgroundMedia }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = trackBackgroundMedia,
+                            onCheckedChange = { trackBackgroundMedia = it }
+                        )
+                        Text(
+                            text = stringResource(R.string.time_limit_count_background_audio),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(limitState.toTimeLimit()) }) { Text(stringResource(R.string.confirm)) }
+            TextButton(onClick = {
+                onConfirm(limitState.toTimeLimit(), if (hasEnabledLimit) trackBackgroundMedia else false)
+            }) { Text(stringResource(R.string.confirm)) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
@@ -210,7 +249,6 @@ fun EditGroupDialog(
     var showTimeLimitDialog by remember { mutableStateOf(false) }
     var showTimeWindowsDialog by remember { mutableStateOf(false) }
     var showAppPickerDialog by remember { mutableStateOf(false) }
-    var showNotificationAccessDialog by remember { mutableStateOf(false) }
 
     val memberApps = remember(allApps, selectedPackages.toList()) {
         allApps.filter { it.packageName in selectedPackages }.sortedBy { it.name.lowercase() }
@@ -245,44 +283,6 @@ fun EditGroupDialog(
                         else stringResource(R.string.group_time_windows)
                     )
                 }
-                val onToggleBgMedia: (Boolean) -> Unit = { next ->
-                    trackBackgroundMedia = next
-                    if (next && !MediaSessionMonitorService.isEnabled(context)) {
-                        scope.launch {
-                            val granted = withContext(Dispatchers.IO) {
-                                MediaSessionMonitorService.grantViaShizuku(context)
-                            }
-                            if (granted) {
-                                DechainerAccessibilityService.syncBackgroundMedia()
-                            } else {
-                                showNotificationAccessDialog = true
-                            }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onToggleBgMedia(!trackBackgroundMedia) }
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            stringResource(R.string.track_background_media),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            stringResource(R.string.track_background_media_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = trackBackgroundMedia,
-                        onCheckedChange = onToggleBgMedia
-                    )
-                }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -307,11 +307,16 @@ fun EditGroupDialog(
                                     .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Image(
-                                    bitmap = app.icon.toBitmap().asImageBitmap(),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(32.dp)
-                                )
+                                val appIcon = rememberDrawableBitmap(app.icon, app.packageName)
+                                if (appIcon != null) {
+                                    Image(
+                                        bitmap = appIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                } else {
+                                    Spacer(Modifier.size(32.dp))
+                                }
                                 Text(
                                     app.name,
                                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
@@ -324,6 +329,10 @@ fun EditGroupDialog(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                PendingUnlockInlineRow(
+                    actionType = LockPolicyEngine.ACTION_SET_GROUP_STATE,
+                    targetKey = group.id
+                )
                 TextButton(onClick = onDelete) {
                     Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
                     Spacer(Modifier.width(8.dp))
@@ -353,10 +362,22 @@ fun EditGroupDialog(
         GroupTimeLimitDialog(
             title = stringResource(R.string.group_time_limit_dialog_title, name.ifBlank { group.name }),
             initialLimit = limit,
+            initialTrackBackgroundMedia = trackBackgroundMedia,
             onDismiss = { showTimeLimitDialog = false },
-            onConfirm = {
-                limit = it
+            onConfirm = { newLimit, newTrackBackgroundMedia ->
+                limit = newLimit
+                trackBackgroundMedia = newTrackBackgroundMedia
                 showTimeLimitDialog = false
+                if (newTrackBackgroundMedia && !MediaSessionMonitorService.isEnabled(context)) {
+                    scope.launch {
+                        val granted = withContext(Dispatchers.IO) {
+                            MediaSessionMonitorService.grantViaShizuku(context)
+                        }
+                        if (granted) {
+                            DechainerAccessibilityService.syncBackgroundMedia()
+                        }
+                    }
+                }
             }
         )
     }
@@ -385,15 +406,6 @@ fun EditGroupDialog(
         )
     }
 
-    if (showNotificationAccessDialog) {
-        NotificationAccessDialog(
-            onDismiss = { showNotificationAccessDialog = false },
-            onOpenSettings = {
-                showNotificationAccessDialog = false
-                MediaSessionMonitorService.openSettings(context)
-            }
-        )
-    }
 }
 
 @Composable
