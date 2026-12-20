@@ -41,6 +41,7 @@ class WatchdogDebounceTest {
             "watchdog_prefs",
             "monotonic_clock_engine_prefs",
             "suspension_coordinator_prefs",
+            "boot_coordinator_prefs",
             AccessibilityBootProtection.PREFS_NAME
         ).forEach { name ->
             dp.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
@@ -48,6 +49,13 @@ class WatchdogDebounceTest {
         context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
             .edit().clear().commit()
         Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+        dp.getSharedPreferences("boot_coordinator_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putInt("last_safe_boot_count", 0)
+            .putInt("last_unlocked_boot_count", 0)
+            .commit()
+        // Wait for any in-flight startup BootCoordinator work from earlier Robolectric tests.
+        BootCoordinator.onUnlockedBoot(context)
 
         shadowOf(dpm).setDeviceOwner(admin)
         shadowOf(dpm).setActiveAdmin(admin)
@@ -66,6 +74,18 @@ class WatchdogDebounceTest {
     @After
     fun tearDown() {
         WatchdogManager.resetForTest()
+        DechainerAccessibilityService.cancelServiceDisable()
+        val dp = context.createDeviceProtectedStorageContext()
+        listOf(
+            "watchdog_prefs",
+            "monotonic_clock_engine_prefs",
+            "suspension_coordinator_prefs",
+            AccessibilityBootProtection.PREFS_NAME
+        ).forEach { name ->
+            dp.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
     }
 
     @Test

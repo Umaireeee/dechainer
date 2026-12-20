@@ -6,10 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
-import android.database.ContentObserver
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.UserManager
@@ -39,7 +37,6 @@ import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
-import timber.log.Timber
 
 data class SmartDnsProvider(
     val id: String,
@@ -544,6 +541,7 @@ object SmartPrivateDnsEngine {
     private const val PRIVATE_DNS_MODE_OPPORTUNISTIC = "opportunistic"
     private const val SETTING_PRIVATE_DNS_MODE = "private_dns_mode"
     private const val SETTING_PRIVATE_DNS_SPECIFIER = "private_dns_specifier"
+    private const val WATCHDOG_LOG_TAG = "PrivateDnsWatchdog"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
@@ -559,18 +557,16 @@ object SmartPrivateDnsEngine {
     private var monitoringStarted = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var screenReceiver: BroadcastReceiver? = null
-    private var settingsObserver: ContentObserver? = null
-    private var pendingPolicyEnforce: Runnable? = null
+    private var pendingPolicyEnforce: PendingPolicyEnforce? = null
+
+    private class PendingPolicyEnforce(val handler: Handler, val runnable: Runnable)
 
     fun ensureStarted(context: Context) {
         synchronized(this) {
             val app = context.applicationContext
             val existing = controller
             if (existing != null) {
-                if (existing.enabled) {
-                    if (!monitoringStarted) startMonitoring(app)
-                    ensureSettingsObserver(app)
-                }
+                if (existing.enabled && !monitoringStarted) startMonitoring(app)
                 return
             }
             appContext = app
@@ -595,7 +591,6 @@ object SmartPrivateDnsEngine {
             publish(created)
             if (enabled) {
                 startMonitoring(app)
-                ensureSettingsObserver(app)
                 scope.launch { runCheck(app, SmartDnsTrigger.STARTUP) }
             }
         }
@@ -626,14 +621,12 @@ object SmartPrivateDnsEngine {
                     Log.w("SmartPrivateDns", "setGlobalPrivateDnsModeOpportunistic returned $result")
                 }
             }
-            removeSettingsObserver(app)
             persist(app, ctrl)
             publish(ctrl)
         } else {
             persist(app, ctrl)
             publish(ctrl)
             startMonitoring(app)
-            ensureSettingsObserver(app)
             scope.launch { runCheck(app, SmartDnsTrigger.STARTUP) }
         }
     }
@@ -715,39 +708,80 @@ object SmartPrivateDnsEngine {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }.getOrNull()
 
-    private fun isSmartDnsActive(context: Context): Boolean =
-        runCatching { smartDnsPrefs(context)?.getBoolean(KEY_ENABLED, false) == true }
-            .getOrDefault(false)
+    private fun isSmartDnsActive(context: Context): Boolean {
+        val prefs = smartDnsPrefs(context)
+        val stored = runCatching { prefs?.contains(KEY_ENABLED) == true }.getOrDefault(false)
+        if (stored) {
+            return runCatching { prefs?.getBoolean(KEY_ENABLED, false) == true }.getOrDefault(false)
+        }
+        return controller?.enabled == true
+    }
 
-    private fun isSmartDnsFallbackActive(context: Context): Boolean =
-        runCatching { smartDnsPrefs(context)?.getBoolean(KEY_FALLBACK_ACTIVE, false) == true }
-            .getOrDefault(false)
+    private fun isSmartDnsFallbackActive(context: Context): Boolean {
+        val prefs = smartDnsPrefs(context)
+        val stored = runCatching { prefs?.contains(KEY_FALLBACK_ACTIVE) == true }.getOrDefault(false)
+        if (stored) {
+            return runCatching { prefs?.getBoolean(KEY_FALLBACK_ACTIVE, false) == true }.getOrDefault(false)
+        }
+        return controller?.fallbackActive == true
+    }
 
     private fun isPrivateDnsConfigDisallowed(context: Context): Boolean {
         val app = context.applicationContext
-        val fromUserManager = runCatching {
-            app.getSystemService(UserManager::class.java)
-                ?.hasUserRestriction(UserManager.DISALLOW_CONFIG_PRIVATE_DNS) == true
-        }.getOrDefault(false)
-        if (fromUserManager) return true
+        val key = UserManager.DISALLOW_CONFIG_PRIVATE_DNS
+        val userManager = app.getSystemService(UserManager::class.java)
+        if (runCatching { userManager?.hasUserRestriction(key) == true }.getOrDefault(false)) return true
+        if (runCatching {
+                userManager?.getUserRestrictions()?.getBoolean(key, false) == true
+            }.getOrDefault(false)
+        ) {
+            return true
+        }
         return runCatching {
-            DeviceAdmin.policyManager.getUserRestrictions(DeviceAdmin.component)
-                .getBoolean(UserManager.DISALLOW_CONFIG_PRIVATE_DNS, false)
+            DeviceAdmin.policyManager.getUserRestrictions(DeviceAdmin.component).getBoolean(key, false)
         }.getOrDefault(false)
+    }
+
+    private fun readGlobalSetting(context: Context, name: String): String? {
+        val resolver = context.applicationContext.contentResolver
+        val fromProvider = runCatching {
+            val bundle = resolver.call(Settings.AUTHORITY, "GET_global", name, null)
+            bundle?.getString("value") ?: bundle?.getString(name)
+        }.getOrNull()
+        if (fromProvider != null) return fromProvider
+        val fromQuery = runCatching {
+            resolver.query(
+                Settings.Global.getUriFor(name),
+                arrayOf("value"),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        if (fromQuery != null) return fromQuery
+        return runCatching { Settings.Global.getString(resolver, name) }.getOrNull()
     }
 
     /** Coalesces rapid Settings.Global callbacks into one instant snap-back pass. */
     fun onPrivateDnsSettingsChanged(context: Context) {
         val app = context.applicationContext
+        val handler = Handler(Looper.getMainLooper())
         synchronized(this) {
-            pendingPolicyEnforce?.let { observerHandler.removeCallbacks(it) }
-            val runnable = Runnable {
-                synchronized(this) { pendingPolicyEnforce = null }
-                enforcePrivateDnsPolicy(app)
+            pendingPolicyEnforce?.let { old -> old.handler.removeCallbacks(old.runnable) }
+            val runnable = object : Runnable {
+                override fun run() {
+                    synchronized(this@SmartPrivateDnsEngine) {
+                        if (pendingPolicyEnforce?.runnable === this) pendingPolicyEnforce = null
+                    }
+                    enforcePrivateDnsPolicy(app)
+                }
             }
-            pendingPolicyEnforce = runnable
-            observerHandler.postDelayed(runnable, WATCHDOG_DEBOUNCE_MS)
+            pendingPolicyEnforce = PendingPolicyEnforce(handler, runnable)
+            handler.postDelayed(runnable, WATCHDOG_DEBOUNCE_MS)
         }
+        Log.i(WATCHDOG_LOG_TAG, "settings change received; restore scheduled")
     }
 
     /**
@@ -755,50 +789,40 @@ object SmartPrivateDnsEngine {
      * verified-online opportunistic fallback) or DISALLOW_CONFIG_PRIVATE_DNS is enforced.
      * Does not run any network probe.
      */
+    @Synchronized
     fun enforcePrivateDnsPolicy(context: Context): Boolean {
         val app = context.applicationContext
         val smartActive = isSmartDnsActive(app)
         val fallbackActive = isSmartDnsFallbackActive(app)
         val restrictionActive = isPrivateDnsConfigDisallowed(app)
         val resolver = app.contentResolver
-        val expectedHost = lastAppliedSafeHost(app)
-        val mode = runCatching {
-            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_MODE)
-        }.getOrNull()
-        val specifier = runCatching {
-            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_SPECIFIER)
-        }.getOrNull()
+        val expectedHost = lastAppliedSafeHost(app).ifBlank { DEFAULT_SAFE_HOST }
+        val mode = readGlobalSetting(app, SETTING_PRIVATE_DNS_MODE)
+        val specifier = readGlobalSetting(app, SETTING_PRIVATE_DNS_SPECIFIER)
         val verifiedOnlineFallback = fallbackActive &&
             mode == PRIVATE_DNS_MODE_OPPORTUNISTIC
-        Timber.d(
-            "PrivateDnsWatchdog: enforce check smartActive=%s fallbackActive=%s verifiedOnlineFallback=%s restriction=%s mode=%s specifier=%s expectedHost=%s",
-            smartActive,
-            fallbackActive,
-            verifiedOnlineFallback,
-            restrictionActive,
-            mode,
-            specifier,
-            expectedHost
+        Log.i(
+            WATCHDOG_LOG_TAG,
+            "enforce check smartActive=$smartActive fallbackActive=$fallbackActive " +
+                "verifiedOnlineFallback=$verifiedOnlineFallback restriction=$restrictionActive " +
+                "mode=$mode specifier=$specifier expectedHost=$expectedHost"
         )
         if (!restrictionActive && (!smartActive || verifiedOnlineFallback)) {
-            Timber.d(
-                "PrivateDnsWatchdog: skip restore restriction=%s smartActive=%s verifiedOnlineFallback=%s",
-                restrictionActive,
-                smartActive,
-                verifiedOnlineFallback
+            Log.i(
+                WATCHDOG_LOG_TAG,
+                "skip restore restriction=$restrictionActive smartActive=$smartActive " +
+                    "verifiedOnlineFallback=$verifiedOnlineFallback"
             )
             return false
         }
         if (mode == PRIVATE_DNS_MODE_HOSTNAME && specifier == expectedHost) {
-            Timber.d("PrivateDnsWatchdog: already compliant host=%s", expectedHost)
+            Log.i(WATCHDOG_LOG_TAG, "already compliant host=$expectedHost")
             return false
         }
 
-        Timber.d(
-            "PrivateDnsWatchdog: restoring private DNS to hostname/%s from mode=%s specifier=%s",
-            expectedHost,
-            mode,
-            specifier
+        Log.i(
+            WATCHDOG_LOG_TAG,
+            "restoring private DNS to hostname/$expectedHost from mode=$mode specifier=$specifier"
         )
         runCatching {
             val result = DeviceAdmin.policyManager.setGlobalPrivateDnsModeSpecifiedHost(
@@ -806,96 +830,36 @@ object SmartPrivateDnsEngine {
                 expectedHost
             )
             if (result != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
-                Log.w("SmartPrivateDns", "Reapply specified host returned $result")
+                Log.w(WATCHDOG_LOG_TAG, "device admin restore returned $result")
             }
         }.onFailure {
-            Log.w("SmartPrivateDns", "Failed to reapply private DNS host", it)
+            Log.w(WATCHDOG_LOG_TAG, "device admin restore failed", it)
         }
 
-        val modeAfter = runCatching {
-            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_MODE)
-        }.getOrNull()
-        val specifierAfter = runCatching {
-            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_SPECIFIER)
-        }.getOrNull()
+        val modeAfter = readGlobalSetting(app, SETTING_PRIVATE_DNS_MODE)
+        val specifierAfter = readGlobalSetting(app, SETTING_PRIVATE_DNS_SPECIFIER)
         if (modeAfter == PRIVATE_DNS_MODE_HOSTNAME && specifierAfter == expectedHost) {
-            Timber.d("PrivateDnsWatchdog: restored via device admin host=%s", expectedHost)
+            Log.i(WATCHDOG_LOG_TAG, "restored via device admin host=$expectedHost")
             return true
         }
 
-        Timber.d(
-            "PrivateDnsWatchdog: device admin mismatch after restore mode=%s specifier=%s, forcing Settings.Global",
-            modeAfter,
-            specifierAfter
+        Log.i(
+            WATCHDOG_LOG_TAG,
+            "device admin mismatch after restore mode=$modeAfter specifier=$specifierAfter; forcing Settings.Global"
         )
         runCatching {
             Settings.Global.putString(resolver, SETTING_PRIVATE_DNS_MODE, PRIVATE_DNS_MODE_HOSTNAME)
             Settings.Global.putString(resolver, SETTING_PRIVATE_DNS_SPECIFIER, expectedHost)
         }.onFailure {
-            Log.w("SmartPrivateDns", "Failed to force-write private DNS settings", it)
+            Log.w(WATCHDOG_LOG_TAG, "force-write private DNS settings failed", it)
         }
-        val finalMode = runCatching {
-            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_MODE)
-        }.getOrNull()
-        val finalSpecifier = runCatching {
-            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_SPECIFIER)
-        }.getOrNull()
-        Timber.d(
-            "PrivateDnsWatchdog: restored via Settings.Global mode=%s specifier=%s",
-            finalMode,
-            finalSpecifier
+        val finalMode = readGlobalSetting(app, SETTING_PRIVATE_DNS_MODE)
+        val finalSpecifier = readGlobalSetting(app, SETTING_PRIVATE_DNS_SPECIFIER)
+        Log.i(
+            WATCHDOG_LOG_TAG,
+            "restored via Settings.Global mode=$finalMode specifier=$finalSpecifier"
         )
         return true
-    }
-
-    private fun ensureSettingsObserver(context: Context) {
-        synchronized(this) {
-            if (settingsObserver != null) return
-            val app = context.applicationContext
-            val observer = object : ContentObserver(observerHandler) {
-                override fun onChange(selfChange: Boolean) {
-                    Timber.d(
-                        "PrivateDnsWatchdog: engine observer fired selfChange=%s uri=null",
-                        selfChange
-                    )
-                    onPrivateDnsSettingsChanged(app)
-                }
-
-                override fun onChange(selfChange: Boolean, uri: Uri?) {
-                    Timber.d(
-                        "PrivateDnsWatchdog: engine observer fired selfChange=%s uri=%s",
-                        selfChange,
-                        uri
-                    )
-                    onPrivateDnsSettingsChanged(app)
-                }
-            }
-            val resolver = app.contentResolver
-            runCatching {
-                resolver.registerContentObserver(
-                    Settings.Global.getUriFor(SETTING_PRIVATE_DNS_MODE),
-                    false,
-                    observer
-                )
-                resolver.registerContentObserver(
-                    Settings.Global.getUriFor(SETTING_PRIVATE_DNS_SPECIFIER),
-                    false,
-                    observer
-                )
-            }.onSuccess {
-                settingsObserver = observer
-            }.onFailure {
-                Log.w("SmartPrivateDns", "Failed to register private DNS settings observer", it)
-            }
-        }
-    }
-
-    private fun removeSettingsObserver(context: Context) {
-        synchronized(this) {
-            val observer = settingsObserver ?: return
-            runCatching { context.applicationContext.contentResolver.unregisterContentObserver(observer) }
-            settingsObserver = null
-        }
     }
 
     private fun publish(
@@ -919,7 +883,6 @@ object SmartPrivateDnsEngine {
         synchronized(this) {
             if (monitoringStarted) return
             val app = context.applicationContext
-            ensureSettingsObserver(app)
             val cm = app.getSystemService(ConnectivityManager::class.java)
             val reconnectProbe = Runnable {
                 triggerCheck(app, SmartDnsTrigger.NETWORK_CHANGE)

@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.UserManager
 import android.provider.Settings
+import android.util.Log
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
 import io.github.warleysr.dechainer.data.AppRepository
 import io.github.warleysr.dechainer.data.AutoQuarantineManager
@@ -77,19 +78,12 @@ class DechainerApplication : Application() {
 
     private val privateDnsSettingObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
-            Timber.d(
-                "PrivateDnsWatchdog: observer fired selfChange=%s uri=null",
-                selfChange
-            )
+            Log.i("PrivateDnsWatchdog", "observer fired selfChange=$selfChange uri=null")
             SmartPrivateDnsEngine.onPrivateDnsSettingsChanged(this@DechainerApplication)
         }
 
         override fun onChange(selfChange: Boolean, uri: Uri?) {
-            Timber.d(
-                "PrivateDnsWatchdog: observer fired selfChange=%s uri=%s",
-                selfChange,
-                uri
-            )
+            Log.i("PrivateDnsWatchdog", "observer fired selfChange=$selfChange uri=$uri")
             SmartPrivateDnsEngine.onPrivateDnsSettingsChanged(this@DechainerApplication)
         }
     }

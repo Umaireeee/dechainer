@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
@@ -88,6 +89,7 @@ class DechainerAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var currentPackage: String? = null
+    private var lastObservedWindowPackage: String? = null
     private val lastClosedTimes = HashMap<String, Long>();
 
     private var backgroundMediaMonitor: BackgroundMediaMonitor? = null
@@ -610,6 +612,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         }
 
         private const val BLOCKED_ACTIVITY_DEBOUNCE_MS = 450L
+        private const val SETTINGS_PACKAGE = "com.android.settings"
     }
 
     override fun onServiceConnected() {
@@ -778,6 +781,7 @@ class DechainerAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val isSwitch = if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            onSettingsWindowTransition(event.packageName?.toString())
             isAppSwitchEvent(event)
         } else {
             false
@@ -800,6 +804,20 @@ class DechainerAccessibilityService : AccessibilityService() {
         // Accessibility events are strictly scoped to TYPE_WINDOW_STATE_CHANGED.
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> handleWindowStateChanged(event, isSwitch)
+        }
+    }
+
+    private fun onSettingsWindowTransition(newPackage: String?) {
+        if (newPackage.isNullOrBlank()) return
+        val wasSettings = lastObservedWindowPackage == SETTINGS_PACKAGE
+        val isSettings = newPackage == SETTINGS_PACKAGE
+        lastObservedWindowPackage = newPackage
+        if (wasSettings != isSettings) {
+            Log.i(
+                "PrivateDnsWatchdog",
+                "settings window transition into=$isSettings pkg=$newPackage; enforcing private DNS"
+            )
+            SmartPrivateDnsEngine.enforcePrivateDnsPolicy(applicationContext)
         }
     }
 

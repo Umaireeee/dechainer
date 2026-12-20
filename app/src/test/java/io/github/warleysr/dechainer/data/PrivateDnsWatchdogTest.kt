@@ -175,4 +175,40 @@ class PrivateDnsWatchdogTest {
         runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS) }
         drainMainLooper()
     }
+
+    @Test
+    fun `three consecutive hostname to off tampers all snap back`() {
+        setSmartDnsState(enabled = true)
+        tamperSettings(mode = "hostname", specifier = SmartPrivateDnsEngine.DEFAULT_SAFE_HOST)
+
+        repeat(3) { index ->
+            tamperSettings(mode = "off", specifier = "evil$index.example")
+            SmartPrivateDnsEngine.onPrivateDnsSettingsChanged(context)
+            drainMainLooper()
+
+            assertEquals("hostname", privateDnsMode())
+            assertEquals(SmartPrivateDnsEngine.DEFAULT_SAFE_HOST, privateDnsSpecifier())
+        }
+    }
+
+    @Test
+    fun `three consecutive tampers snap back while disallow config private dns is active`() {
+        setSmartDnsState(enabled = false)
+        dpm.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
+        tamperSettings(mode = "hostname", specifier = SmartPrivateDnsEngine.DEFAULT_SAFE_HOST)
+
+        try {
+            repeat(3) { index ->
+                tamperSettings(mode = "off", specifier = "evil$index.example")
+                SmartPrivateDnsEngine.onPrivateDnsSettingsChanged(context)
+                drainMainLooper()
+
+                assertEquals("hostname", privateDnsMode())
+                assertEquals(SmartPrivateDnsEngine.DEFAULT_SAFE_HOST, privateDnsSpecifier())
+            }
+        } finally {
+            runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS) }
+            drainMainLooper()
+        }
+    }
 }
