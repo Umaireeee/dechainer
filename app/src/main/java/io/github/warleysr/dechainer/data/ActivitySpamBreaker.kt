@@ -62,7 +62,9 @@ object ActivitySpamBreaker {
             hits.getOrPut(packageName) { ArrayDeque() }
         }
         synchronized(hits) {
-            while (deque.isNotEmpty() && now - deque.peekFirst() > HIT_WINDOW_MS) {
+            while (deque.isNotEmpty()) {
+                val earliest = deque.peekFirst() ?: break
+                if (now - earliest <= HIT_WINDOW_MS) break
                 deque.removeFirst()
             }
             deque.addLast(now)

@@ -978,6 +978,8 @@
     <string name="open_app_info">Open Android App Info</string>
     <string name="open_app_info_desc">Manage Autostart and battery settings</string>
     <string name="suspension_reason_background_media">Background media limit</string>
+    <string name="suspension_reason_time_limit">Daily time limit reached</string>
+    <string name="suspension_reason_time_window">Outside allowed time window</string>
     <string name="smart_dns_master_desc">Keeps an adult-filtering DNS-over-TLS provider locked with automatic safe failover. If port 853 is blocked while the internet is still reachable, it temporarily uses Opportunistic DNS and re-locks as soon as a safe provider responds.</string>
     <string name="smart_dns_off">Off</string>
     <string name="smart_dns_active_badge">ACTIVE</string>

@@ -284,7 +284,26 @@ object LockPolicyEngine {
     // ---------------------------------------------------------------------------------------------
 
     fun getPendingItems(context: Context): List<PendingUnlockItem> =
-        synchronized(queueLock) { loadQueue(context) }
+        synchronized(queueLock) {
+            val nowElapsed = MonotonicClockEngine.nowElapsedRealtime()
+            val bootCount = MonotonicClockEngine.currentBootCount(context)
+            val queue = loadQueue(context)
+            var changed = false
+            val updated = queue.map { item ->
+                val bootChanged = item.lastBootCount != bootCount
+                val elapsed = nowElapsed - item.lastElapsedRealtime
+                val throttleDue = bootChanged || nowElapsed < item.lastElapsedRealtime ||
+                    elapsed >= MonotonicClockEngine.PERSIST_THROTTLE_MS
+                if (throttleDue) {
+                    changed = true
+                    advanceItemClock(item, nowElapsed, bootCount)
+                } else {
+                    item
+                }
+            }
+            if (changed) saveQueue(context, updated, commit = true)
+            updated
+        }
 
     fun getRemainingMs(context: Context, item: PendingUnlockItem): Long {
         val nowElapsed = MonotonicClockEngine.nowElapsedRealtime()
@@ -393,6 +412,7 @@ object LockPolicyEngine {
             val am = context.getSystemService(AlarmManager::class.java)
             runCatching { am?.cancel(alarmPendingIntent(context)) }
         }
+        MonotonicClockEngine.syncCheckpointAlarm(context)
     }
 
     private fun newItem(
@@ -475,7 +495,7 @@ object LockPolicyEngine {
 
     /** Credits elapsed monotonic time for all queue entries without executing them. */
     fun checkpointAll(context: Context) {
-        MonotonicClockEngine.checkpointAll(context)
+        MonotonicClockEngine.checkpointAll(context, commit = true)
         synchronized(queueLock) {
             val nowElapsed = MonotonicClockEngine.nowElapsedRealtime()
             val bootCount = MonotonicClockEngine.currentBootCount(context)
@@ -484,10 +504,16 @@ object LockPolicyEngine {
                 saveQueue(
                     context,
                     queue.map { advanceItemClock(it, nowElapsed, bootCount) },
-                    commit = false
+                    commit = true
                 )
             }
         }
+        MonotonicClockEngine.syncCheckpointAlarm(context)
+    }
+
+    fun onCheckpointAlarm(context: Context) {
+        checkpointAll(context)
+        MonotonicClockEngine.syncCheckpointAlarm(context)
     }
 
     fun onBootCompleted(context: Context) {
@@ -508,15 +534,16 @@ object LockPolicyEngine {
                 saveQueue(
                     app,
                     queue.map { advanceItemClock(it, nowElapsed, bootCount) },
-                    commit = false
+                    commit = true
                 )
             }
         }
         processDueItems(app)
+        MonotonicClockEngine.syncCheckpointAlarm(app)
     }
 
     fun onAlarmFired(context: Context) {
-        MonotonicClockEngine.checkpointAll(context)
+        MonotonicClockEngine.checkpointAll(context, commit = true)
         processDueItems(context)
     }
 
@@ -700,11 +727,12 @@ object LockPolicyEngine {
     // ---------------------------------------------------------------------------------------------
 
     fun rescheduleAlarm(context: Context, minimumDelayMs: Long = 0L) {
-        val am = context.getSystemService(AlarmManager::class.java) ?: return
+        val am = context.getSystemService(AlarmManager::class.java)
         val pi = alarmPendingIntent(context)
         val queue = synchronized(queueLock) { loadQueue(context) }
         if (queue.isEmpty()) {
-            runCatching { am.cancel(pi) }
+            runCatching { am?.cancel(pi) }
+            MonotonicClockEngine.syncCheckpointAlarm(context)
             return
         }
 
@@ -722,15 +750,21 @@ object LockPolicyEngine {
             val remaining = (item.requiredMonotonicMs - accumulated).coerceAtLeast(0L)
             if (remaining < nextDelay) nextDelay = remaining
         }
-        if (nextDelay == Long.MAX_VALUE) return
-        val triggerAt = nowElapsed + maxOf(nextDelay, minimumDelayMs)
-        runCatching {
-            am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
-        }.onFailure {
-            runCatching {
-                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
-            }.onFailure { error -> Timber.w(error, "Failed to schedule delay queue alarm") }
+        if (nextDelay == Long.MAX_VALUE) {
+            MonotonicClockEngine.syncCheckpointAlarm(context)
+            return
         }
+        val triggerAt = nowElapsed + maxOf(nextDelay, minimumDelayMs)
+        if (am != null) {
+            runCatching {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            }.onFailure {
+                runCatching {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                }.onFailure { error -> Timber.w(error, "Failed to schedule delay queue alarm") }
+            }
+        }
+        MonotonicClockEngine.syncCheckpointAlarm(context)
     }
 
     private fun alarmPendingIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
@@ -783,7 +817,7 @@ object LockPolicyEngine {
         }
         val baseType = item.baseActionType
         val root = item.payload?.let { runCatching { JSONObject(it) }.getOrNull() }
-        val value = root?.opt("apply")?.takeUnless { it == null || it == JSONObject.NULL }
+        val value = root?.opt("apply")?.takeUnless { it == JSONObject.NULL }
         executeAction(context, baseType, item.targetKey, value)
     }
 

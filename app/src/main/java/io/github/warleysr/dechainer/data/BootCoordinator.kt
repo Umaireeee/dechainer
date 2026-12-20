@@ -31,6 +31,7 @@ object BootCoordinator {
         if (p.getInt(KEY_SAFE_BOOT, Int.MIN_VALUE) == bootCount) return false
         p.edit(commit = true) { putInt(KEY_SAFE_BOOT, bootCount) }
 
+        AccessibilityBootProtection.scrubShortcutTargets(app)
         // LockPolicyEngine.onBootCompleted advances the monotonic timers and processes due items.
         LockPolicyEngine.onBootCompleted(app)
         WatchdogManager.onLockedBootCompleted(app)
@@ -53,6 +54,10 @@ object BootCoordinator {
         LockPolicyEngine.rescheduleAlarm(app)
         SecurityManager.rescheduleImpulseBlockAlarm(app)
         SmartPrivateDnsEngine.startFromBackground(app)
+        AccessibilityBootProtection.scrubShortcutTargets(app)
+        TimeWindowEnforcer.reconcile(app)
+        TimeWindowEnforcer.scheduleNextBoundary(app)
+        TimeWindowEnforcer.scheduleMidnightRollover(app)
 
         val advancedBlockingOn =
             DechainerAccessibilityService.isServiceEnabled(app) ||

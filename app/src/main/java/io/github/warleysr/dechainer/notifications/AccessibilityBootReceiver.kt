@@ -31,6 +31,10 @@ class AccessibilityBootReceiver : BroadcastReceiver() {
                 LockPolicyEngine.checkpointAll(context)
                 AccessibilityBootProtection.suspendControlledForBoot(context)
             }
+            Intent.ACTION_SCREEN_OFF -> {
+                MonotonicClockEngine.checkpointAll(context, commit = true)
+                LockPolicyEngine.checkpointAll(context)
+            }
             Intent.ACTION_BOOT_COMPLETED -> {
                 BootCoordinator.onUnlockedBoot(context)
                 (context.applicationContext as? DechainerApplication)?.ensureUnlockedInitialized()

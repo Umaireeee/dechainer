@@ -10,6 +10,13 @@ data class TimeWindow(val startMinute: Int, val endMinute: Int) {
     fun minutesUntilEnd(minuteOfDay: Int): Int =
         if (endMinute > minuteOfDay) endMinute - minuteOfDay else (1440 - minuteOfDay) + endMinute
 
+    /** Minutes until this window next opens or closes (always in 1..1440). */
+    fun nextBoundaryDelayMinutes(minuteOfDay: Int): Int =
+        listOf(startMinute, endMinute).minOf { boundary ->
+            val diff = boundary - minuteOfDay
+            if (diff > 0) diff else diff + 1440
+        }.coerceIn(1, 1440)
+
     fun formatted(): String = "%02d:%02d - %02d:%02d".format(
         startMinute / 60, startMinute % 60, endMinute / 60, endMinute % 60
     )
@@ -21,9 +28,16 @@ data class TimeWindow(val startMinute: Int, val endMinute: Int) {
 
     companion object {
         /**
+         * Sentinel for a configured intersection that allows no minute of the day. Unlike an empty
+         * list (unrestricted), a non-empty list containing this window blocks all day.
+         */
+        val ALWAYS_BLOCKED = TimeWindow(0, 0)
+
+        /**
          * The time actually allowed when two independent restrictions both apply (e.g. a group's
          * windows and an app's own windows) — the overlap of both, not a replacement of either.
          * An empty list means "no restriction", so it acts as the identity for intersection.
+         * When both inputs are configured but do not overlap, the result is [ALWAYS_BLOCKED].
          */
         fun intersect(a: List<TimeWindow>, b: List<TimeWindow>): List<TimeWindow> {
             if (a.isEmpty()) return b
@@ -41,7 +55,7 @@ data class TimeWindow(val startMinute: Int, val endMinute: Int) {
                 }
             }
 
-            return result
+            return if (result.isEmpty()) listOf(ALWAYS_BLOCKED) else result
         }
     }
 }

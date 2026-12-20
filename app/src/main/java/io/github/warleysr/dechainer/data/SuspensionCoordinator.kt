@@ -1,8 +1,11 @@
 package io.github.warleysr.dechainer.data
 
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import io.github.warleysr.dechainer.DechainerDeviceAdminReceiver
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
@@ -17,6 +20,9 @@ object SuspensionCoordinator {
         MANUAL,
         TIME_LIMIT,
         TIME_WINDOW,
+        BACKGROUND_MEDIA,
+        BOOT_LOCK,
+        UNSUPPORTED_BROWSER,
         QUARANTINE,
         WATCHDOG,
         SPAM,
@@ -78,20 +84,21 @@ object SuspensionCoordinator {
     fun getHeldPackages(context: Context): Set<String> = load(context).keys.toSet()
 
     /**
-     * Adds [reason] to [packageName]'s hold set and (re)applies the OS suspension. Protected
-     * packages are never held.
+     * Adds [reason] to [packageName]'s hold set and (re)applies the OS suspension. State is
+     * persisted only after DPM accepts the suspension so a failed call never leaves a phantom hold.
+     * Protected packages are never held.
      */
     @Synchronized
     fun addHold(context: Context, packageName: String, reason: HoldReason): Boolean {
         val app = context.applicationContext
         val pkg = packageName.trim()
         if (pkg.isEmpty() || ProtectedPackages.isProtected(app, pkg)) return false
+        val suspended = SafeSuspension.setSuspended(app, listOf(pkg), true)
+        if (suspended.isEmpty()) return false
         val holds = load(app)
         val reasons = holds.getOrPut(pkg) { mutableSetOf() }
-        reasons.add(reason)
-        save(app, holds)
-        val suspended = SafeSuspension.setSuspended(app, listOf(pkg), true)
-        return suspended.isNotEmpty()
+        if (reasons.add(reason)) save(app, holds)
+        return true
     }
 
     @Synchronized
@@ -99,7 +106,8 @@ object SuspensionCoordinator {
         packages.mapNotNull { pkg -> pkg.takeIf { addHold(context, pkg, reason) } }.toSet()
 
     /**
-     * Removes [reason]. The OS suspension is lifted only when no other hold reason remains.
+     * Removes [reason]. The OS suspension is lifted only when no other hold reason remains, and the
+     * real OS suspension state is always reconciled so a package can never stay stuck suspended.
      */
     @Synchronized
     fun removeHold(context: Context, packageName: String, reason: HoldReason): Set<HoldReason> {
@@ -107,22 +115,77 @@ object SuspensionCoordinator {
         val pkg = packageName.trim()
         if (pkg.isEmpty()) return emptySet()
         val holds = load(app)
-        val reasons = holds[pkg] ?: return emptySet()
+        val reasons = holds[pkg]
+        if (reasons == null) {
+            reconcilePackageLocked(app, pkg, shouldBeSuspended = false)
+            return emptySet()
+        }
         reasons.remove(reason)
         if (reasons.isEmpty()) {
             holds.remove(pkg)
             save(app, holds)
-            SafeSuspension.setSuspended(app, listOf(pkg), false)
+            reconcilePackageLocked(app, pkg, shouldBeSuspended = false)
             return emptySet()
         }
         holds[pkg] = reasons
         save(app, holds)
+        reconcilePackageLocked(app, pkg, shouldBeSuspended = true)
         return reasons.toSet()
     }
 
     @Synchronized
     fun removeHolds(context: Context, packages: Collection<String>, reason: HoldReason) {
         packages.forEach { removeHold(context, it, reason) }
+    }
+
+    @Synchronized
+    fun removeAllHoldsWithReason(context: Context, reason: HoldReason) {
+        val app = context.applicationContext
+        val holds = load(app)
+        if (holds.isEmpty()) return
+        var changed = false
+        holds.keys.toList().forEach { pkg ->
+            val reasons = holds[pkg] ?: return@forEach
+            if (!reasons.remove(reason)) return@forEach
+            changed = true
+            if (reasons.isEmpty()) {
+                holds.remove(pkg)
+                reconcilePackageLocked(app, pkg, shouldBeSuspended = false)
+            } else {
+                holds[pkg] = reasons
+                reconcilePackageLocked(app, pkg, shouldBeSuspended = true)
+            }
+        }
+        if (changed) save(app, holds)
+    }
+
+    fun releaseDailyHolds(context: Context) {
+        removeAllHoldsWithReason(context, HoldReason.TIME_LIMIT)
+        removeAllHoldsWithReason(context, HoldReason.BACKGROUND_MEDIA)
+    }
+
+    /** Reconciles one package's OS suspension with its persisted hold set. */
+    @Synchronized
+    fun reconcilePackage(context: Context, packageName: String) {
+        val app = context.applicationContext
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return
+        val reasons = load(app)[pkg]
+        reconcilePackageLocked(app, pkg, shouldBeSuspended = !reasons.isNullOrEmpty())
+    }
+
+    private fun reconcilePackageLocked(app: Context, pkg: String, shouldBeSuspended: Boolean) {
+        if (ProtectedPackages.isProtected(app, pkg)) return
+        if (!shouldBeSuspended) {
+            SafeSuspension.setSuspended(app, listOf(pkg), false)
+            return
+        }
+        val dpm = runCatching { app.getSystemService(DevicePolicyManager::class.java) }.getOrNull() ?: return
+        val admin = ComponentName(app, DechainerDeviceAdminReceiver::class.java)
+        val currentlySuspended = runCatching { dpm.isPackageSuspended(admin, pkg) }.getOrDefault(false)
+        if (!currentlySuspended) {
+            SafeSuspension.setSuspended(app, listOf(pkg), true)
+        }
     }
 
     /**
@@ -135,17 +198,22 @@ object SuspensionCoordinator {
         val pkg = packageName.trim()
         if (pkg.isEmpty()) return emptySet()
         val holds = load(app)
-        val reasons = holds[pkg] ?: return emptySet()
+        val reasons = holds[pkg]
+        if (reasons == null) {
+            reconcilePackageLocked(app, pkg, shouldBeSuspended = false)
+            return emptySet()
+        }
         reasons.remove(HoldReason.MANUAL)
         reasons.remove(HoldReason.QUARANTINE)
         if (reasons.isEmpty()) {
             holds.remove(pkg)
             save(app, holds)
-            SafeSuspension.setSuspended(app, listOf(pkg), false)
+            reconcilePackageLocked(app, pkg, shouldBeSuspended = false)
             return emptySet()
         }
         holds[pkg] = reasons
         save(app, holds)
+        reconcilePackageLocked(app, pkg, shouldBeSuspended = true)
         return reasons.toSet()
     }
 

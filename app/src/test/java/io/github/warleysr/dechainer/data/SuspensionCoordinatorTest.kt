@@ -78,4 +78,17 @@ class SuspensionCoordinatorTest {
         assertFalse(SuspensionCoordinator.hasHold(context, systemUi))
         assertTrue(ProtectedPackages.isProtected(context, systemUi))
     }
+
+    @Test
+    fun `time limit and background media holds stay suspended until midnight release`() {
+        assertTrue(SuspensionCoordinator.addHold(context, pkg, HoldReason.TIME_LIMIT))
+        assertTrue(SuspensionCoordinator.addHold(context, pkg, HoldReason.BACKGROUND_MEDIA))
+        assertTrue(SuspensionCoordinator.hasHold(context, pkg))
+        assertTrue(dpm.isPackageSuspended(admin, pkg))
+
+        SuspensionCoordinator.releaseDailyHolds(context)
+
+        assertFalse(SuspensionCoordinator.hasHold(context, pkg))
+        assertFalse(dpm.isPackageSuspended(admin, pkg))
+    }
 }

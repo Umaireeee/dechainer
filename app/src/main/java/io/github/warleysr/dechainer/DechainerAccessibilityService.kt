@@ -47,11 +47,11 @@ import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.MonotonicClockEngine
 import io.github.warleysr.dechainer.data.CrashLogRepository
-import io.github.warleysr.dechainer.data.DeviceAdmin
+import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.ProtectedPackages
-import io.github.warleysr.dechainer.data.SafeSuspension
 import io.github.warleysr.dechainer.data.SuspensionCoordinator
 import io.github.warleysr.dechainer.data.SuspensionLogRepository
+import io.github.warleysr.dechainer.data.TimeWindowEnforcer
 import io.github.warleysr.dechainer.data.WatchdogManager
 import io.github.warleysr.dechainer.models.SuspensionReason
 import io.github.warleysr.dechainer.data.ScreenBlockerRepository
@@ -171,6 +171,8 @@ class DechainerAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
+                    MonotonicClockEngine.checkpointAll(applicationContext, commit = true)
+                    LockPolicyEngine.checkpointAll(applicationContext)
                     handler.removeCallbacks(unlockRetryRunnable)
                     lastForegroundPackage = currentPackage
                     stopTrackingAndSave(screenOff = true)
@@ -214,6 +216,8 @@ class DechainerAccessibilityService : AccessibilityService() {
     private fun handleTimeOrTimezoneChanged() {
         checkDateReset()
         scheduleMidnightResetCheck()
+        TimeWindowEnforcer.reconcile(applicationContext)
+        TimeWindowEnforcer.scheduleNextBoundary(applicationContext)
         currentPackage?.let { pkg ->
             handler.removeCallbacks(blockRunnable)
             handler.removeCallbacks(windowEndRunnable)
@@ -228,6 +232,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay()
         val delayMs = Duration.between(now, nextMidnight).toMillis().coerceAtLeast(1000L)
         handler.postDelayed(midnightResetRunnable, delayMs)
+        TimeWindowEnforcer.scheduleMidnightRollover(applicationContext)
     }
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
@@ -251,6 +256,8 @@ class DechainerAccessibilityService : AccessibilityService() {
                     handler.removeCallbacks(windowEndRunnable)
                     currentPackage?.let { startTracking(it) }
                 }
+                TimeWindowEnforcer.reconcile(applicationContext)
+                TimeWindowEnforcer.scheduleNextBoundary(applicationContext)
                 applyPlayingMediaPackages(rawPlayingMediaPackages)
                 persistControlledPackages()
             }
@@ -259,12 +266,15 @@ class DechainerAccessibilityService : AccessibilityService() {
                 handler.removeCallbacks(blockRunnable)
                 handler.removeCallbacks(windowEndRunnable)
                 currentPackage?.let { startTracking(it) }
+                TimeWindowEnforcer.reconcile(applicationContext)
+                TimeWindowEnforcer.scheduleNextBoundary(applicationContext)
                 syncBackgroundMediaMonitor()
                 persistControlledPackages()
             }
 
             backgroundMediaPrefs -> {
                 syncBackgroundMediaMonitor()
+                persistControlledPackages()
             }
 
             activityBlockerPrefs -> {
@@ -344,6 +354,43 @@ class DechainerAccessibilityService : AccessibilityService() {
             instance?.get()?.let { service ->
                 service.handler.post { service.handleTimeOrTimezoneChanged() }
             }
+        }
+
+        fun onTimeWindowBoundary() {
+            instance?.get()?.let { service ->
+                service.handler.post {
+                    service.evaluateBackgroundMedia()
+                    service.currentPackage?.let { pkg ->
+                        service.handler.removeCallbacks(service.blockRunnable)
+                        service.handler.removeCallbacks(service.windowEndRunnable)
+                        service.startTracking(pkg)
+                    }
+                }
+            }
+        }
+
+        fun onMidnightRollover(context: Context) {
+            val app = context.applicationContext
+            val service = instance?.get()
+            if (service != null) {
+                service.handler.post {
+                    service.handleTimeOrTimezoneChanged()
+                    TimeWindowEnforcer.reconcile(app)
+                    TimeWindowEnforcer.scheduleNextBoundary(app)
+                }
+            } else {
+                if (MonotonicClockEngine.shouldResetDaily(app)) {
+                    app.getSharedPreferences("internal_usage_stats", Context.MODE_PRIVATE)
+                        .edit().clear().apply()
+                    app.getSharedPreferences("group_usage_stats", Context.MODE_PRIVATE)
+                        .edit().clear().apply()
+                    UsageWarningNotifier.resetAll(app)
+                }
+                SuspensionCoordinator.releaseDailyHolds(app)
+                TimeWindowEnforcer.reconcile(app)
+                TimeWindowEnforcer.scheduleNextBoundary(app)
+            }
+            TimeWindowEnforcer.scheduleMidnightRollover(app)
         }
 
         fun syncBackgroundMedia() {
@@ -501,6 +548,12 @@ class DechainerAccessibilityService : AccessibilityService() {
         private fun holdReasonFor(reason: SuspensionReason?): SuspensionCoordinator.HoldReason? = when (reason) {
             SuspensionReason.MANUAL -> SuspensionCoordinator.HoldReason.MANUAL
             SuspensionReason.QUARANTINE -> SuspensionCoordinator.HoldReason.QUARANTINE
+            SuspensionReason.TIME_LIMIT -> SuspensionCoordinator.HoldReason.TIME_LIMIT
+            SuspensionReason.TIME_WINDOW -> SuspensionCoordinator.HoldReason.TIME_WINDOW
+            SuspensionReason.BACKGROUND_MEDIA -> SuspensionCoordinator.HoldReason.BACKGROUND_MEDIA
+            SuspensionReason.UNSUPPORTED_BROWSER,
+            SuspensionReason.RATED_18_PLUS,
+            SuspensionReason.VISUAL_BLOCKING -> SuspensionCoordinator.HoldReason.UNSUPPORTED_BROWSER
             SuspensionReason.ACCESSIBILITY_DISABLED,
             SuspensionReason.NOTIFICATION_ACCESS_REVOKED -> SuspensionCoordinator.HoldReason.WATCHDOG
             SuspensionReason.BLOCKED_ACTIVITY_SPAM -> SuspensionCoordinator.HoldReason.SPAM
@@ -520,61 +573,39 @@ class DechainerAccessibilityService : AccessibilityService() {
             if (allowed.isEmpty()) return
 
             if (!suspend) {
-                val eligible = allowed.filter { pkg ->
+                allowed.forEach { pkg ->
                     if (SuspensionCoordinator.hasHold(app, pkg)) {
                         Timber.d("Skipping unsuspend of %s: active suspension hold", pkg)
-                        false
-                    } else {
-                        val manuallySuspended = AppRepository.isManuallySuspended(pkg)
-                        if (manuallySuspended) {
-                            Timber.d("Skipping automatic un-suspension of %s: manually suspended by user", pkg)
-                        }
-                        val quarantined = AutoQuarantineManager.isQuarantined(app, pkg)
-                        !manuallySuspended && !quarantined
-                    }
-                }
-                if (eligible.isEmpty()) return
-                SafeSuspension.setSuspended(app, eligible, false)
-                return
-            }
-
-            val holdReason = holdReasonFor(reason)
-            if (holdReason != null) {
-                val suspendedPackages = mutableListOf<String>()
-                allowed.forEach { pkg ->
-                    if (AppRepository.shouldBlockSuspension(pkg, reason)) {
-                        Timber.d("Skipping automatic installation block (%s) for %s: manually unsuspended by user", reason, pkg)
                         return@forEach
                     }
-                    val before = SuspensionCoordinator.getHolds(app, pkg)
-                    val suspended = SuspensionCoordinator.addHold(app, pkg, holdReason)
-                    if (suspended) {
-                        suspendedPackages.add(pkg)
-                        if (reason != null && holdReason !in before) {
-                            SuspensionLogRepository.log(app, pkg, reason, details)
-                        }
+                    val manuallySuspended = AppRepository.isManuallySuspended(pkg)
+                    if (manuallySuspended) {
+                        Timber.d("Skipping automatic un-suspension of %s: manually suspended by user", pkg)
+                        return@forEach
                     }
+                    if (AutoQuarantineManager.isQuarantined(app, pkg)) return@forEach
+                    SuspensionCoordinator.reconcilePackage(app, pkg)
                 }
-                if (suspendedPackages.isNotEmpty()) AppRepository.invalidateCache()
                 return
             }
 
-            val eligible = allowed.filter { pkg ->
+            val holdReason = holdReasonFor(reason) ?: SuspensionCoordinator.HoldReason.MANUAL
+            val suspendedPackages = mutableListOf<String>()
+            allowed.forEach { pkg ->
                 if (reason != null && AppRepository.shouldBlockSuspension(pkg, reason)) {
                     Timber.d("Skipping automatic installation block (%s) for %s: manually unsuspended by user", reason, pkg)
-                    false
-                } else {
-                    true
+                    return@forEach
+                }
+                val before = SuspensionCoordinator.getHolds(app, pkg)
+                val suspended = SuspensionCoordinator.addHold(app, pkg, holdReason)
+                if (suspended) {
+                    suspendedPackages.add(pkg)
+                    if (reason != null && holdReason !in before) {
+                        SuspensionLogRepository.log(app, pkg, reason, details)
+                    }
                 }
             }
-            if (eligible.isEmpty()) return
-            val suspended = SafeSuspension.setSuspended(app, eligible, true)
-            if (suspended.isEmpty()) return
-            if (reason != null) {
-                suspended.forEach { pkg ->
-                    SuspensionLogRepository.log(app, pkg, reason, details)
-                }
-            }
+            if (suspendedPackages.isNotEmpty()) AppRepository.invalidateCache()
         }
 
         private const val BLOCKED_ACTIVITY_DEBOUNCE_MS = 450L
@@ -616,6 +647,8 @@ class DechainerAccessibilityService : AccessibilityService() {
         updateScreenBlockRules()
         updateUsageWarningSettings()
         scheduleMidnightResetCheck()
+        TimeWindowEnforcer.reconcile(applicationContext)
+        TimeWindowEnforcer.scheduleNextBoundary(applicationContext)
         AccessibilityBootProtection.scrubShortcutTargets(applicationContext)
 
         contentResolver.registerContentObserver(
@@ -629,6 +662,10 @@ class DechainerAccessibilityService : AccessibilityService() {
         val blockedPackages = getControlledPackages()
         AccessibilityBootProtection.recordExpectedEnabled(applicationContext, true)
         persistControlledPackages()
+        SuspensionCoordinator.removeAllHoldsWithReason(
+            applicationContext,
+            SuspensionCoordinator.HoldReason.BOOT_LOCK
+        )
         val heldByWatchdogs = WatchdogManager.getHeldPackages(applicationContext) +
             ActivitySpamBreaker.getSuspendedPackages(applicationContext)
         suspendPackages(blockedPackages.filter { it !in heldByWatchdogs }.toTypedArray(), false)
@@ -990,9 +1027,12 @@ class DechainerAccessibilityService : AccessibilityService() {
 
         val active = mutableSetOf<String>()
         targets.forEach { pkg ->
+            val before = SuspensionCoordinator.getHolds(ctx, pkg)
             if (SuspensionCoordinator.addHold(ctx, pkg, SuspensionCoordinator.HoldReason.IMPULSE)) {
                 active.add(pkg)
-                SuspensionLogRepository.log(ctx, pkg, SuspensionReason.IMPULSE_LOCK)
+                if (SuspensionCoordinator.HoldReason.IMPULSE !in before) {
+                    SuspensionLogRepository.log(ctx, pkg, SuspensionReason.IMPULSE_LOCK)
+                }
             }
         }
         SecurityManager.setActiveImpulseSuspension(ctx, active)
@@ -1046,17 +1086,21 @@ class DechainerAccessibilityService : AccessibilityService() {
     )
 
     /**
-     * Briefly toggles suspension on [pkg] without logging so Android tears down any active
-     * windows (including floating/split-screen windows) while keeping the app available on the launcher.
+     * Adds a real TIME_LIMIT or TIME_WINDOW hold so Android tears down any active windows while the
+     * package stays held until the limit rolls over or the allowed window reopens.
      */
-    private fun pulseSuspension(pkg: String) {
+    private fun pulseSuspension(pkg: String, outsideWindow: Boolean) {
         if (isHeldByOtherBlock(pkg) ||
             AppRepository.isManuallySuspended(pkg)
         ) {
             return
         }
-        suspendPackage(pkg)
-        suspendPackage(pkg, suspend = false)
+        val reason = if (outsideWindow) SuspensionReason.TIME_WINDOW else SuspensionReason.TIME_LIMIT
+        suspendPackage(
+            pkg,
+            reason = reason,
+            details = if (outsideWindow) "Outside allowed time window" else "Time limit reached"
+        )
     }
 
     private fun persistControlledPackages() {
@@ -1458,16 +1502,11 @@ class DechainerAccessibilityService : AccessibilityService() {
             persistUsageDelta(delta)
         }
         backgroundMediaMonitor?.stopPlayback(pkg)
-        val alreadySuspended = runCatching {
-            DeviceAdmin.policyManager.isPackageSuspended(DeviceAdmin.component, pkg)
-        }.getOrDefault(false)
-        if (!alreadySuspended) {
-            suspendPackage(
-                pkg,
-                reason = SuspensionReason.BACKGROUND_MEDIA,
-                details = if (outsideWindow) "Background media outside time window" else "Background media limit reached"
-            )
-        }
+        suspendPackage(
+            pkg,
+            reason = SuspensionReason.BACKGROUND_MEDIA,
+            details = if (outsideWindow) "Background media outside time window" else "Background media limit reached"
+        )
 
         if (!outsideWindow) {
             usageWarningStages.forEach { stage ->
@@ -1529,7 +1568,7 @@ class DechainerAccessibilityService : AccessibilityService() {
                 }
             }
             backgroundMediaMonitor?.stopPlayback(pkg)
-            pulseSuspension(pkg)
+            pulseSuspension(pkg, outsideWindow)
         }
 
         if (!reopening && !outsideWindow) {
@@ -1598,6 +1637,7 @@ class DechainerAccessibilityService : AccessibilityService() {
             }
             usagePrefs.edit { clear() }
             groupUsagePrefs.edit { clear() }
+            SuspensionCoordinator.releaseDailyHolds(applicationContext)
             cancelActiveUsageWarning()
             activeStageId = null
             UsageWarningNotifier.resetAll(applicationContext)

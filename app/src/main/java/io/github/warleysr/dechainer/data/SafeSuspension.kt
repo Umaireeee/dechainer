@@ -43,6 +43,10 @@ object SafeSuspension {
         val dpm = runCatching { app.getSystemService(DevicePolicyManager::class.java) }.getOrNull()
             ?: return emptySet()
         val admin = ComponentName(app, DechainerDeviceAdminReceiver::class.java)
+        val canManage = runCatching {
+            dpm.isAdminActive(admin) || dpm.isDeviceOwnerApp(app.packageName)
+        }.getOrDefault(false)
+        if (!canManage) return emptySet()
         return runCatching {
             dpm.setPackagesSuspended(admin, eligible.toTypedArray(), suspended)
             AppRepository.invalidateCache()

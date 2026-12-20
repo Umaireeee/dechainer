@@ -135,6 +135,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".notifications.TimerCheckpointReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".notifications.WatchdogAlarmReceiver"
             android:exported="false" />
 
@@ -183,6 +187,7 @@
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.ACTION_SHUTDOWN" />
+                <action android:name="android.intent.action.SCREEN_OFF" />
             </intent-filter>
         </receiver>
 

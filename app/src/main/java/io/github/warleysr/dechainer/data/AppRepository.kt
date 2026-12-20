@@ -188,9 +188,13 @@ object AppRepository {
     }
 
     fun setUninstallBlocked(packageName: String, block: Boolean) {
-        if (ProtectedPackages.isProtected(context, packageName)) return
-        dpm.setUninstallBlocked(adminName, packageName, block)
-        updateCachedApp(packageName) { it.copy(isUninstallBlocked = block) }
+        if (packageName != context.packageName && ProtectedPackages.isProtected(context, packageName)) return
+        val applied = DeviceOwnerRepository.setUninstallBlocked(packageName, block)
+        if (applied) {
+            updateCachedApp(packageName) { it.copy(isUninstallBlocked = block) }
+        } else {
+            invalidateCache()
+        }
     }
 
     fun isUpdateBlocked(packageName: String): Boolean =

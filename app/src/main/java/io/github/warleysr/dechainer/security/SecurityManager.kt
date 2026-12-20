@@ -15,6 +15,8 @@ import io.github.warleysr.dechainer.data.DeviceAdmin
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.MonotonicClockEngine
 import io.github.warleysr.dechainer.data.SuspensionCoordinator
+import io.github.warleysr.dechainer.data.SuspensionLogRepository
+import io.github.warleysr.dechainer.models.SuspensionReason
 import io.github.warleysr.dechainer.notifications.ImpulseBlockAlarmReceiver
 import io.github.warleysr.dechainer.tiles.ImpulseLockTileService
 import timber.log.Timber
@@ -184,14 +186,47 @@ class SecurityManager {
         }
 
         fun startImpulseBlock(context: Context) {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            val duration = getImpulseDurationMinutes(context) * 60 * 1000L
-            MonotonicClockEngine.startTimer(context, TIMER_IMPULSE_BLOCK, duration)
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
+            val duration = getImpulseDurationMinutes(app) * 60 * 1000L
+            MonotonicClockEngine.startTimer(app, TIMER_IMPULSE_BLOCK, duration)
             prefs.edit(commit = true) {
                 putBoolean("impulse_block_active", true)
             }
-            scheduleImpulseBlockAlarm(context, duration)
-            ImpulseLockTileService.requestUpdate(context)
+            scheduleImpulseBlockAlarm(app, duration)
+            if (getImpulseAction(app) == ImpulseAction.TIMER_AND_SUSPEND) {
+                applyImpulseSuspension(app)
+            }
+            ImpulseLockTileService.requestUpdate(app)
+        }
+
+        fun applyImpulseSuspension(context: Context): Set<String> {
+            val app = context.applicationContext
+            if (getImpulseAction(app) != ImpulseAction.TIMER_AND_SUSPEND) return emptySet()
+            val targets = getImpulseSuspendedApps(app)
+            val alreadySuspended = getActiveImpulseSuspension(app)
+            if (targets.isEmpty()) {
+                alreadySuspended.forEach { pkg ->
+                    SuspensionCoordinator.removeHold(app, pkg, SuspensionCoordinator.HoldReason.IMPULSE)
+                }
+                clearActiveImpulseSuspension(app)
+                return emptySet()
+            }
+            (alreadySuspended - targets).forEach { pkg ->
+                SuspensionCoordinator.removeHold(app, pkg, SuspensionCoordinator.HoldReason.IMPULSE)
+            }
+            val active = mutableSetOf<String>()
+            targets.forEach { pkg ->
+                val before = SuspensionCoordinator.getHolds(app, pkg)
+                if (SuspensionCoordinator.addHold(app, pkg, SuspensionCoordinator.HoldReason.IMPULSE)) {
+                    active.add(pkg)
+                    if (SuspensionCoordinator.HoldReason.IMPULSE !in before) {
+                        SuspensionLogRepository.log(app, pkg, SuspensionReason.IMPULSE_LOCK)
+                    }
+                }
+            }
+            setActiveImpulseSuspension(app, active)
+            return active
         }
 
         fun getImpulseBlockRemainingTime(context: Context): Long {
@@ -216,6 +251,10 @@ class SecurityManager {
             active.forEach { pkg ->
                 SuspensionCoordinator.removeHold(app, pkg, SuspensionCoordinator.HoldReason.IMPULSE)
             }
+            SuspensionCoordinator.removeAllHoldsWithReason(
+                app,
+                SuspensionCoordinator.HoldReason.IMPULSE
+            )
             clearActiveImpulseSuspension(app)
             cancelImpulseBlockAlarm(app)
             ImpulseLockTileService.requestUpdate(app)
@@ -226,6 +265,9 @@ class SecurityManager {
             val remaining = getImpulseBlockRemainingTime(app)
             if (remaining > 0L) {
                 scheduleImpulseBlockAlarm(app, remaining)
+                if (getImpulseAction(app) == ImpulseAction.TIMER_AND_SUSPEND) {
+                    applyImpulseSuspension(app)
+                }
             } else {
                 expireImpulseBlock(app)
             }
@@ -242,6 +284,9 @@ class SecurityManager {
             val remaining = getImpulseBlockRemainingTime(app)
             if (remaining > 0L) {
                 scheduleImpulseBlockAlarm(app, remaining)
+                if (getImpulseAction(app) == ImpulseAction.TIMER_AND_SUSPEND) {
+                    applyImpulseSuspension(app)
+                }
             } else {
                 cancelImpulseBlockAlarm(app)
             }

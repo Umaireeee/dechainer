@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.DeviceAdmin
+import io.github.warleysr.dechainer.data.DeviceOwnerRepository
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.screens.common.NoDeviceOwnerPrivileges
@@ -187,13 +188,10 @@ fun SystemRestrictionsScreen(
                     targetKey = context.packageName,
                     onCheckedChange = { checked ->
                         val applyUninstallBlock = {
-                            val succeeded = runCatching {
-                                dpm?.setUninstallBlocked(
-                                    DeviceAdmin.component,
-                                    context.packageName,
-                                    checked
-                                )
-                            }.isSuccess
+                            val succeeded = DeviceOwnerRepository.setUninstallBlocked(
+                                context.packageName,
+                                checked
+                            )
                             if (succeeded) refresh()
                         }
                         if (checked) {

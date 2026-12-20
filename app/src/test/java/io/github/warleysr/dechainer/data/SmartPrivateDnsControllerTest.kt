@@ -28,6 +28,8 @@ private class FakeReachability(var online: Boolean = true) : InternetReachabilit
     override suspend fun isOnline(): Boolean = online
 }
 
+private class FakeClock(var nowMs: Long = 0L)
+
 private class FakeSetter(
     var currentHost: String? = null,
     var opportunistic: Boolean = false
@@ -55,7 +57,9 @@ private fun controller(
     setter: FakeSetter = FakeSetter(),
     initialActiveIndex: Int? = 0,
     initialEnabled: Boolean = true,
-    initialFallbackActive: Boolean = false
+    initialFallbackActive: Boolean = false,
+    initialManualPinnedIndex: Int? = null,
+    clock: FakeClock = FakeClock()
 ) = SmartPrivateDnsController(
     providers = SMART_DNS_PROVIDERS,
     probe = probe,
@@ -63,7 +67,9 @@ private fun controller(
     setter = setter,
     initialEnabled = initialEnabled,
     initialActiveIndex = initialActiveIndex,
-    initialFallbackActive = initialFallbackActive
+    initialFallbackActive = initialFallbackActive,
+    initialManualPinnedIndex = initialManualPinnedIndex,
+    clockMs = { clock.nowMs }
 )
 
 class SmartPrivateDnsControllerTest {
@@ -157,17 +163,28 @@ class SmartPrivateDnsControllerTest {
     }
 
     @Test
-    fun `enters verified-online fallback only when all probes fail and internet is reachable`() = runTest {
+    fun `enters verified-online fallback only after two full failed sweeps 10s apart`() = runTest {
         val probe = FakeDnsProbe().apply { setHealthy() }
         val reachability = FakeReachability(online = true)
         val setter = FakeSetter(currentHost = SMART_DNS_PROVIDERS[0].host)
+        val clock = FakeClock()
         val controller = controller(
             probe = probe,
             reachability = reachability,
             setter = setter,
-            initialActiveIndex = 0
+            initialActiveIndex = 0,
+            clock = clock
         )
 
+        assertEquals(SmartDnsCheckOutcome.KEPT_LOCKED, controller.check(SmartDnsTrigger.PERIODIC))
+        assertEquals(0, setter.opportunisticCalls)
+        assertFalse(controller.fallbackActive)
+
+        clock.nowMs += 9_999
+        assertEquals(SmartDnsCheckOutcome.KEPT_LOCKED, controller.check(SmartDnsTrigger.PERIODIC))
+        assertEquals(0, setter.opportunisticCalls)
+
+        clock.nowMs += 10_000
         val outcome = controller.check(SmartDnsTrigger.PERIODIC)
 
         assertEquals(SmartDnsCheckOutcome.ENTERED_FALLBACK, outcome)
@@ -182,13 +199,17 @@ class SmartPrivateDnsControllerTest {
         val probe = FakeDnsProbe().apply { setHealthy() }
         val reachability = FakeReachability(online = true)
         val setter = FakeSetter(currentHost = SMART_DNS_PROVIDERS[1].host)
+        val clock = FakeClock()
         val controller = controller(
             probe = probe,
             reachability = reachability,
             setter = setter,
-            initialActiveIndex = 1
+            initialActiveIndex = 1,
+            clock = clock
         )
 
+        assertEquals(SmartDnsCheckOutcome.KEPT_LOCKED, controller.check(SmartDnsTrigger.PERIODIC))
+        clock.nowMs += 10_000
         assertEquals(SmartDnsCheckOutcome.ENTERED_FALLBACK, controller.check(SmartDnsTrigger.PERIODIC))
         assertTrue(controller.fallbackActive)
 
@@ -207,13 +228,17 @@ class SmartPrivateDnsControllerTest {
         val probe = FakeDnsProbe().apply { setHealthy() }
         val reachability = FakeReachability(online = true)
         val setter = FakeSetter(currentHost = SMART_DNS_PROVIDERS[1].host)
+        val clock = FakeClock()
         val controller = controller(
             probe = probe,
             reachability = reachability,
             setter = setter,
-            initialActiveIndex = 1
+            initialActiveIndex = 1,
+            clock = clock
         )
 
+        assertEquals(SmartDnsCheckOutcome.KEPT_LOCKED, controller.check(SmartDnsTrigger.PERIODIC))
+        clock.nowMs += 10_000
         assertEquals(SmartDnsCheckOutcome.ENTERED_FALLBACK, controller.check(SmartDnsTrigger.PERIODIC))
         assertTrue(controller.fallbackActive)
 
@@ -224,6 +249,26 @@ class SmartPrivateDnsControllerTest {
         assertFalse(controller.fallbackActive)
         assertEquals(1, controller.activeIndex)
         assertEquals(SMART_DNS_PROVIDERS[1].host, setter.currentHost)
+    }
+
+    @Test
+    fun `single failed sweep after reconnect never calls setOpportunistic`() = runTest {
+        val probe = FakeDnsProbe().apply { setHealthy() }
+        val reachability = FakeReachability(online = true)
+        val setter = FakeSetter(currentHost = SMART_DNS_PROVIDERS[0].host)
+        val controller = controller(
+            probe = probe,
+            reachability = reachability,
+            setter = setter,
+            initialActiveIndex = 0
+        )
+
+        val outcome = controller.check(SmartDnsTrigger.NETWORK_CHANGE)
+
+        assertEquals(SmartDnsCheckOutcome.KEPT_LOCKED, outcome)
+        assertEquals(0, setter.opportunisticCalls)
+        assertFalse(setter.opportunistic)
+        assertFalse(controller.fallbackActive)
     }
 
     @Test
@@ -238,5 +283,27 @@ class SmartPrivateDnsControllerTest {
         assertEquals(2, controller.activeIndex)
         assertEquals(SMART_DNS_PROVIDERS[2].host, setter.currentHost)
         assertFalse(controller.fallbackActive)
+    }
+
+    @Test
+    fun `manual pin is not overwritten by auto promotion`() = runTest {
+        val probe = FakeDnsProbe().apply { setHealthy(0, 3) }
+        val setter = FakeSetter(currentHost = SMART_DNS_PROVIDERS[0].host)
+        val controller = controller(probe, setter = setter, initialActiveIndex = 0)
+
+        assertTrue(controller.selectProvider(3))
+        assertEquals(SmartDnsCheckOutcome.STAYED, controller.check(SmartDnsTrigger.PERIODIC))
+        assertEquals(3, controller.activeIndex)
+        assertEquals(3, controller.manualPinnedIndex)
+        assertEquals(SMART_DNS_PROVIDERS[3].host, setter.currentHost)
+
+        probe.setHealthy(0)
+        assertEquals(SmartDnsCheckOutcome.KEPT_LOCKED, controller.check(SmartDnsTrigger.PERIODIC))
+        assertEquals(3, controller.activeIndex)
+        assertEquals(SMART_DNS_PROVIDERS[3].host, setter.currentHost)
+
+        assertEquals(SmartDnsCheckOutcome.FAILOVER, controller.check(SmartDnsTrigger.PERIODIC))
+        assertEquals(0, controller.activeIndex)
+        assertEquals(SMART_DNS_PROVIDERS[0].host, setter.currentHost)
     }
 }

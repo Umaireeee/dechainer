@@ -1,10 +1,15 @@
 package io.github.warleysr.dechainer.data
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.edit
+import io.github.warleysr.dechainer.notifications.TimerCheckpointReceiver
+import timber.log.Timber
 import java.time.LocalDate
 
 /**
@@ -35,6 +40,10 @@ object MonotonicClockEngine {
 
     const val DAILY_MINIMUM_MONOTONIC_MS = 20L * 60 * 60 * 1000
     const val ONE_HOUR_MS = 60L * 60 * 1000
+
+    const val PERSIST_THROTTLE_MS = 15_000L
+    const val CHECKPOINT_INTERVAL_MS = 60_000L
+    private const val CHECKPOINT_REQUEST_CODE = 0x0C4EC4
 
     data class TimerState(
         val key: String,
@@ -94,6 +103,7 @@ object MonotonicClockEngine {
             lastElapsedRealtime = nowElapsed
         )
         saveTimer(context, state)
+        syncCheckpointAlarm(context)
         return state
     }
 
@@ -136,6 +146,8 @@ object MonotonicClockEngine {
             lastBootCount = prefs.getInt("$TIMER_PREFIX$key$TIMER_BOOT", bootCount),
             lastElapsedRealtime = prefs.getLong("$TIMER_PREFIX$key$TIMER_ELAPSED", nowElapsed)
         )
+        // A lower boot count is stale (e.g. a fallback read of BOOT_COUNT); never regress the baseline.
+        if (bootCount < stored.lastBootCount) return@synchronized stored
         val accumulated = advanceAccumulated(
             stored.accumulatedMs,
             stored.lastBootCount,
@@ -148,7 +160,16 @@ object MonotonicClockEngine {
             lastBootCount = bootCount,
             lastElapsedRealtime = nowElapsed
         )
-        if (persist) saveTimer(context, advanced, commit = persistCommit)
+        val bootChanged = stored.lastBootCount != bootCount
+        val elapsedSincePersist = nowElapsed - stored.lastElapsedRealtime
+        val nonMonotonic = nowElapsed < stored.lastElapsedRealtime
+        val throttleDue = bootChanged || nonMonotonic ||
+            elapsedSincePersist >= PERSIST_THROTTLE_MS
+        if (persist) {
+            saveTimer(context, advanced, commit = persistCommit || throttleDue)
+        } else if (throttleDue) {
+            saveTimer(context, advanced, commit = true)
+        }
         advanced
     }
 
@@ -163,22 +184,24 @@ object MonotonicClockEngine {
     }
 
     fun cancelTimer(context: Context, key: String) {
-        synchronized(prefsLock) {
+        val removed = synchronized(prefsLock) {
             val prefs = prefs(context)
             val keys = prefs.getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty().toMutableSet()
-            if (!keys.remove(key)) return
-            prefs.edit(commit = false) {
+            if (!keys.remove(key)) return@synchronized false
+            prefs.edit(commit = true) {
                 putStringSet(KEY_TIMER_KEYS, keys)
                 remove("$TIMER_PREFIX$key$TIMER_DURATION")
                 remove("$TIMER_PREFIX$key$TIMER_ACCUMULATED")
                 remove("$TIMER_PREFIX$key$TIMER_BOOT")
                 remove("$TIMER_PREFIX$key$TIMER_ELAPSED")
             }
+            true
         }
+        if (removed) syncCheckpointAlarm(context)
     }
 
     fun checkpoint(context: Context, key: String) {
-        getTimer(context, key, persist = true)
+        getTimer(context, key, persist = true, persistCommit = true)
     }
 
     /** Credits elapsed monotonic time up to now for every stored timer and the daily accumulator. */
@@ -186,7 +209,7 @@ object MonotonicClockEngine {
         context: Context,
         nowElapsed: Long = nowElapsedRealtime(),
         bootCount: Int = currentBootCount(context),
-        commit: Boolean = false
+        commit: Boolean = true
     ) {
         synchronized(prefsLock) {
             val prefs = prefs(context)
@@ -203,6 +226,7 @@ object MonotonicClockEngine {
             }
             checkpointDaily(context, nowElapsed, bootCount, commit)
         }
+        syncCheckpointAlarm(context)
     }
 
     /**
@@ -212,6 +236,83 @@ object MonotonicClockEngine {
     fun onShutdown(context: Context) {
         checkpointAll(context, commit = true)
     }
+
+    /** Reads a persisted timer without advancing or writing it back. */
+    private fun readTimerRaw(context: Context, key: String): TimerState? = synchronized(prefsLock) {
+        val prefs = prefs(context)
+        val keys = prefs.getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty()
+        if (key !in keys) return@synchronized null
+        val durationKey = "$TIMER_PREFIX$key$TIMER_DURATION"
+        if (!prefs.contains(durationKey)) return@synchronized null
+        TimerState(
+            key = key,
+            durationMs = prefs.getLong(durationKey, 0L),
+            accumulatedMs = prefs.getLong("$TIMER_PREFIX$key$TIMER_ACCUMULATED", 0L),
+            lastBootCount = prefs.getInt("$TIMER_PREFIX$key$TIMER_BOOT", currentBootCount(context)),
+            lastElapsedRealtime = prefs.getLong("$TIMER_PREFIX$key$TIMER_ELAPSED", 0L)
+        )
+    }
+
+    /** True when at least one persisted monotonic timer still has time remaining. */
+    fun hasAnyActiveTimer(context: Context): Boolean {
+        val app = context.applicationContext
+        val keys = synchronized(prefsLock) {
+            prefs(app).getStringSet(KEY_TIMER_KEYS, emptySet()).orEmpty().toList()
+        }
+        val nowElapsed = nowElapsedRealtime()
+        val bootCount = currentBootCount(app)
+        return keys.any { key ->
+            val stored = readTimerRaw(app, key) ?: return@any false
+            val accumulated = advanceAccumulated(
+                stored.accumulatedMs,
+                stored.lastBootCount,
+                stored.lastElapsedRealtime,
+                bootCount,
+                nowElapsed
+            )
+            stored.durationMs - accumulated > 0L
+        }
+    }
+
+    /**
+     * Schedules one 60s checkpoint alarm only while a timer or queue entry is active, and cancels it
+     * so idle time produces zero wakeups.
+     */
+    fun syncCheckpointAlarm(context: Context) {
+        val app = context.applicationContext
+        val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
+        val pendingIntent = checkpointPendingIntent(app)
+        val hasQueue = runCatching { LockPolicyEngine.getPendingItems(app).isNotEmpty() }
+            .getOrDefault(false)
+        if (!hasQueue && !hasAnyActiveTimer(app)) {
+            runCatching { alarmManager.cancel(pendingIntent) }
+            return
+        }
+        val triggerAt = nowElapsedRealtime() + CHECKPOINT_INTERVAL_MS
+        runCatching {
+            alarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                triggerAt,
+                pendingIntent
+            )
+        }.onFailure {
+            runCatching {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerAt,
+                    pendingIntent
+                )
+            }.onFailure { error -> Timber.w(error, "Failed to schedule checkpoint alarm") }
+        }
+    }
+
+    private fun checkpointPendingIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context.applicationContext,
+        CHECKPOINT_REQUEST_CODE,
+        Intent(context.applicationContext, TimerCheckpointReceiver::class.java)
+            .setAction(TimerCheckpointReceiver.ACTION_TIMER_CHECKPOINT),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     /**
      * Called on `LOCKED_BOOT_COMPLETED` / `BOOT_COMPLETED`. If this is a new boot, the stored
@@ -231,6 +332,7 @@ object MonotonicClockEngine {
                 if (!prefs.contains(durationKey)) return@forEach
                 val storedAccumulated = prefs.getLong("$TIMER_PREFIX$key$TIMER_ACCUMULATED", 0L)
                 val storedBoot = prefs.getInt("$TIMER_PREFIX$key$TIMER_BOOT", bootCount)
+                if (storedBoot > bootCount) return@forEach
                 val storedElapsed = prefs.getLong("$TIMER_PREFIX$key$TIMER_ELAPSED", nowElapsed)
                 val accumulated = if (storedBoot == bootCount) {
                     advanceAccumulated(storedAccumulated, storedBoot, storedElapsed, bootCount, nowElapsed)
@@ -252,19 +354,22 @@ object MonotonicClockEngine {
             if (prefs.contains(KEY_DAILY_LAST_DAY)) {
                 val storedAccumulated = prefs.getLong(KEY_DAILY_ACCUMULATED, 0L)
                 val storedBoot = prefs.getInt(KEY_DAILY_BOOT, bootCount)
-                val storedElapsed = prefs.getLong(KEY_DAILY_ELAPSED, nowElapsed)
-                val accumulated = if (storedBoot == bootCount) {
-                    advanceAccumulated(storedAccumulated, storedBoot, storedElapsed, bootCount, nowElapsed)
-                } else {
-                    storedAccumulated
-                }
-                prefs.edit(commit = true) {
-                    putLong(KEY_DAILY_ACCUMULATED, accumulated)
-                    putInt(KEY_DAILY_BOOT, bootCount)
-                    putLong(KEY_DAILY_ELAPSED, nowElapsed)
+                if (storedBoot <= bootCount) {
+                    val storedElapsed = prefs.getLong(KEY_DAILY_ELAPSED, nowElapsed)
+                    val accumulated = if (storedBoot == bootCount) {
+                        advanceAccumulated(storedAccumulated, storedBoot, storedElapsed, bootCount, nowElapsed)
+                    } else {
+                        storedAccumulated
+                    }
+                    prefs.edit(commit = true) {
+                        putLong(KEY_DAILY_ACCUMULATED, accumulated)
+                        putInt(KEY_DAILY_BOOT, bootCount)
+                        putLong(KEY_DAILY_ELAPSED, nowElapsed)
+                    }
                 }
             }
         }
+        syncCheckpointAlarm(context)
     }
 
     private fun checkpointDaily(
@@ -299,13 +404,25 @@ object MonotonicClockEngine {
     ): Long = synchronized(prefsLock) {
         val prefs = prefs(context)
         if (!prefs.contains(KEY_DAILY_LAST_DAY)) return@synchronized 0L
-        advanceAccumulated(
+        val storedBoot = prefs.getInt(KEY_DAILY_BOOT, bootCount)
+        val storedElapsed = prefs.getLong(KEY_DAILY_ELAPSED, nowElapsed)
+        val accumulated = advanceAccumulated(
             prefs.getLong(KEY_DAILY_ACCUMULATED, 0L),
-            prefs.getInt(KEY_DAILY_BOOT, bootCount),
-            prefs.getLong(KEY_DAILY_ELAPSED, nowElapsed),
+            storedBoot,
+            storedElapsed,
             bootCount,
             nowElapsed
         )
+        if (storedBoot != bootCount || nowElapsed < storedElapsed ||
+            nowElapsed - storedElapsed >= PERSIST_THROTTLE_MS
+        ) {
+            prefs.edit(commit = true) {
+                putLong(KEY_DAILY_ACCUMULATED, accumulated)
+                putInt(KEY_DAILY_BOOT, bootCount)
+                putLong(KEY_DAILY_ELAPSED, nowElapsed)
+            }
+        }
+        accumulated
     }
 
     /**

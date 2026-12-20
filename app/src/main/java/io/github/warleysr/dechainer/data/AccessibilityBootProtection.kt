@@ -1,6 +1,6 @@
 package io.github.warleysr.dechainer.data
 
-import android.app.admin.DevicePolicyManager
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
@@ -69,10 +69,12 @@ object AccessibilityBootProtection {
         )
         if (packages.isEmpty()) return false
 
-        val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return false
-        if (!dpm.isDeviceOwnerApp(app.packageName)) return false
-
-        return SafeSuspension.setSuspended(app, packages, true).isNotEmpty()
+        val applied = SuspensionCoordinator.addHolds(
+            app,
+            packages,
+            SuspensionCoordinator.HoldReason.BOOT_LOCK
+        )
+        return applied.isNotEmpty()
     }
 
     /**
@@ -130,7 +132,8 @@ object AccessibilityBootProtection {
 
     /**
      * Auto-heals `enabled_notification_listeners` while preserving every other listener. Requires
-     * WRITE_SECURE_SETTINGS; returns true only when the listener is present afterwards.
+     * WRITE_SECURE_SETTINGS; returns true only when [NotificationManager] confirms the grant
+     * afterwards (Android 15/16 may ignore direct Settings.Secure writes).
      */
     fun tryAutoHealNotificationListener(context: Context): Boolean {
         if (!DechainerAccessibilityService.hasSecureSettingsPermission(context)) return false
@@ -146,13 +149,20 @@ object AccessibilityBootProtection {
         val alreadyPresent = tokens.any { token ->
             runCatching { ComponentName.unflattenFromString(token) == target }.getOrDefault(false)
         }
-        if (alreadyPresent) return true
-        val updated = (tokens + target.flattenToString()).joinToString(":")
+        if (!alreadyPresent) {
+            val updated = (tokens + target.flattenToString()).joinToString(":")
+            val written = runCatching {
+                Settings.Secure.putString(resolver, "enabled_notification_listeners", updated)
+                true
+            }.onFailure { Timber.w(it, "Failed to auto-heal notification listener access") }
+                .getOrDefault(false)
+            if (!written) return false
+        }
+        val notificationManager = app.getSystemService(NotificationManager::class.java)
+            ?: return false
         return runCatching {
-            Settings.Secure.putString(resolver, "enabled_notification_listeners", updated)
-            true
-        }.onFailure { Timber.w(it, "Failed to auto-heal notification listener access") }
-            .getOrDefault(false)
+            notificationManager.isNotificationListenerAccessGranted(target)
+        }.getOrDefault(false)
     }
 
     /**

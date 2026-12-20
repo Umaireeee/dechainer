@@ -299,6 +299,18 @@ object DeviceOwnerRepository {
         return dpm.setGlobalPrivateDnsModeSpecifiedHost(adminName, host)
     }
 
+    /** Applies the uninstall block and verifies the real DPM state. */
+    fun setUninstallBlocked(packageName: String, block: Boolean): Boolean {
+        val verified = runCatching {
+            dpm.setUninstallBlocked(adminName, packageName, block)
+            dpm.isUninstallBlocked(adminName, packageName) == block
+        }.onFailure {
+            Timber.w(it, "Failed to set uninstall blocked=%s for %s", block, packageName)
+        }.getOrDefault(false)
+        AppRepository.invalidateCache()
+        return verified
+    }
+
     fun getPrivateDNS(): String? {
         if (dpm.getGlobalPrivateDnsMode(adminName) != DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME)
             return null

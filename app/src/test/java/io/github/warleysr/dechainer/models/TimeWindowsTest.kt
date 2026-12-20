@@ -100,6 +100,21 @@ class TimeWindowsTest {
     }
 
     @Test
+    fun `disjoint group and app windows resolve to always blocked instead of unrestricted`() {
+        val groupWindows = TimeWindows.daily(listOf(TimeWindow(8 * 60, 10 * 60)))
+        val appWindows = TimeWindows.daily(listOf(TimeWindow(12 * 60, 14 * 60)))
+
+        val intersected = TimeWindows.intersect(groupWindows, appWindows)
+
+        assertTrue(intersected.isSet)
+        val today = intersected.todayWindows()
+        assertTrue(today.isNotEmpty())
+        for (minute in 0 until 1440) {
+            assertFalse("minute $minute should be blocked", today.any { it.contains(minute) })
+        }
+    }
+
+    @Test
     fun `AppTimeWindows read and write handles daily and weekly persistence`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dailyPrefs = context.getSharedPreferences("test_daily_windows", Context.MODE_PRIVATE)
