@@ -241,6 +241,8 @@ object DeviceOwnerRepository {
         if (remove && (dpm.isAdminActive(adminName) || dpm.isDeviceOwnerApp(packageName))) {
             runCatching { dpm.clearDeviceOwnerApp(packageName) }
                 .onFailure { Timber.w(it, "Failed to clear device owner") }
+            runCatching { LockPolicyEngine.applyDeviceOwnerRemovedCleanup(context) }
+                .onFailure { Timber.w(it, "Failed to clean lock policy after device owner removal") }
             return ""
         }
 
@@ -297,6 +299,18 @@ object DeviceOwnerRepository {
 
     fun setPrivateDNS(host: String): Int {
         return dpm.setGlobalPrivateDnsModeSpecifiedHost(adminName, host)
+    }
+
+    /** Applies or clears application hiding and verifies the real DPM state. */
+    fun setApplicationHidden(packageName: String, hidden: Boolean): Boolean {
+        val verified = runCatching {
+            dpm.setApplicationHidden(adminName, packageName, hidden)
+            dpm.isApplicationHidden(adminName, packageName) == hidden
+        }.onFailure {
+            Timber.w(it, "Failed to set hidden=%s for %s", hidden, packageName)
+        }.getOrDefault(false)
+        AppRepository.invalidateCache()
+        return verified
     }
 
     /** Applies the uninstall block and verifies the real DPM state. */

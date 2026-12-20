@@ -584,6 +584,12 @@
     <string name="suspension_reason_accessibility_disabled">Accessibility service was disabled</string>
     <string name="suspension_reason_manual">Manual suspension</string>
     <string name="suspension_reason_quarantine">New app quarantine</string>
+    <string name="hold_reason_boot_lock">Protected during boot</string>
+    <string name="hold_reason_watchdog">Watchdog cooldown</string>
+    <string name="suspension_hold_reasons">Locked: %1$s</string>
+    <string name="app_hidden_label">Hidden</string>
+    <string name="hide_app">Hide app</string>
+    <string name="show_app">Show app</string>
     <string name="ensure_verify_apps">Enforce app verification (Play Protect)</string>
     <string name="add_item">Add item</string>
     <string name="remove_item">Remove item</string>
@@ -930,6 +936,8 @@
     <string name="browser_policy_disable_incognito_desc">Turns off private browsing in supported browsers.</string>
     <string name="browser_policy_force_safesearch">Force SafeSearch</string>
     <string name="browser_policy_force_safesearch_desc">Keeps Google searches in safe mode.</string>
+    <string name="browser_policy_force_youtube_restrict">Force YouTube Restricted Mode</string>
+    <string name="browser_policy_force_youtube_restrict_desc">Keeps YouTube in its strictest restricted mode.</string>
     <string name="browser_policy_disable_doh">Disable browser DoH</string>
     <string name="browser_policy_disable_doh_desc">Prevents browsers from bypassing the system Private DNS.</string>
     <string name="protect_app_from_uninstall">Protect App From Uninstall</string>

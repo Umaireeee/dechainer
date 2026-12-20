@@ -10,6 +10,7 @@ import android.os.UserManager
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import io.github.warleysr.dechainer.DechainerDeviceAdminReceiver
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,6 +29,10 @@ class PrivateDnsWatchdogTest {
         get() = context.getSystemService(DevicePolicyManager::class.java)
     private val admin: ComponentName
         get() = ComponentName(context, DechainerDeviceAdminReceiver::class.java)
+
+    private lateinit var originalWatchdogExecutor: (Runnable) -> Unit
+    private lateinit var originalRestorePrivateDns: (Context, String) -> Unit
+    private lateinit var originalWriteGlobalSettings: (Context, String) -> Unit
 
     private fun setSmartDnsState(enabled: Boolean, fallback: Boolean = false) {
         context.getSharedPreferences(SmartPrivateDnsEngine.PREFS_NAME, Context.MODE_PRIVATE)
@@ -48,12 +53,20 @@ class PrivateDnsWatchdogTest {
     private fun privateDnsSpecifier(): String? =
         Settings.Global.getString(context.contentResolver, "private_dns_specifier")
 
+    private fun privateDnsRestrictionActive(): Boolean =
+        context.getSystemService(UserManager::class.java)
+            ?.hasUserRestriction(UserManager.DISALLOW_CONFIG_PRIVATE_DNS) == true
+
     private fun drainMainLooper() {
         shadowOf(Looper.getMainLooper()).idleFor(150, TimeUnit.MILLISECONDS)
     }
 
     @Before
     fun setUp() {
+        originalWatchdogExecutor = SmartPrivateDnsEngine.watchdogExecutor
+        originalRestorePrivateDns = SmartPrivateDnsEngine.restorePrivateDnsWithDeviceAdmin
+        originalWriteGlobalSettings = SmartPrivateDnsEngine.writeGlobalPrivateDnsSettings
+        SmartPrivateDnsEngine.watchdogExecutor = { it.run() }
         shadowOf(dpm).setDeviceOwner(admin)
         shadowOf(dpm).setActiveAdmin(admin)
         shadowOf(context as Application).grantPermissions(Manifest.permission.WRITE_SECURE_SETTINGS)
@@ -68,6 +81,14 @@ class PrivateDnsWatchdogTest {
             .commit()
         runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS) }
         tamperSettings()
+    }
+
+    @After
+    fun tearDown() {
+        SmartPrivateDnsEngine.watchdogExecutor = originalWatchdogExecutor
+        SmartPrivateDnsEngine.restorePrivateDnsWithDeviceAdmin = originalRestorePrivateDns
+        SmartPrivateDnsEngine.writeGlobalPrivateDnsSettings = originalWriteGlobalSettings
+        runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS) }
     }
 
     @Test
@@ -174,6 +195,31 @@ class PrivateDnsWatchdogTest {
         assertEquals(SmartPrivateDnsEngine.DEFAULT_SAFE_HOST, privateDnsSpecifier())
         runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS) }
         drainMainLooper()
+    }
+
+    @Test
+    fun `settings global fallback clears and reapplies disallow config restriction around write`() {
+        setSmartDnsState(enabled = true)
+        dpm.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
+        tamperSettings(mode = "off", specifier = "evil.example")
+
+        var restrictionActiveDuringWrite = true
+        var wroteFallback = false
+        SmartPrivateDnsEngine.restorePrivateDnsWithDeviceAdmin = { _, _ -> }
+        SmartPrivateDnsEngine.writeGlobalPrivateDnsSettings = { ctx, expectedHost ->
+            wroteFallback = true
+            restrictionActiveDuringWrite = privateDnsRestrictionActive()
+            originalWriteGlobalSettings(ctx, expectedHost)
+        }
+
+        val changed = SmartPrivateDnsEngine.enforcePrivateDnsPolicy(context)
+
+        assertTrue(changed)
+        assertTrue(wroteFallback)
+        assertFalse(restrictionActiveDuringWrite)
+        assertTrue(privateDnsRestrictionActive())
+        assertEquals("hostname", privateDnsMode())
+        assertEquals(SmartPrivateDnsEngine.DEFAULT_SAFE_HOST, privateDnsSpecifier())
     }
 
     @Test

@@ -44,7 +44,7 @@ class SecurityManager {
         const val DEBUG_AUTO_START_SESSION_KEY = "debug_auto_start_session"
 
         private const val DEBUG_RESTORE_UNKNOWN_SOURCES_KEY = "debug_restore_unknown_sources_restriction"
-        private const val TIMER_IMPULSE_BLOCK = "impulse_block"
+        internal const val TIMER_IMPULSE_BLOCK = "impulse_block"
         private const val IMPULSE_ALARM_REQUEST_CODE = 0x0A17E1
 
         private val isRecoveryKeySet = mutableStateOf(false)
@@ -152,6 +152,7 @@ class SecurityManager {
                     minutes.coerceIn(IMPULSE_MIN_DURATION_MINUTES, IMPULSE_MAX_DURATION_MINUTES)
                 )
             }
+            ImpulseLockTileService.requestUpdate(context)
         }
 
         /** Apps the user picked to be suspended while an impulse block is running. */
@@ -227,6 +228,35 @@ class SecurityManager {
             }
             setActiveImpulseSuspension(app, active)
             return active
+        }
+
+        internal fun isImpulseHoldStale(context: Context, packageName: String): Boolean {
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
+            val activeSet = getActiveImpulseSuspension(app)
+            val blockActive = prefs.getBoolean("impulse_block_active", false)
+            if (!blockActive && packageName !in activeSet) return false
+            if (!blockActive) return true
+            val remaining = MonotonicClockEngine.getRemainingMs(app, TIMER_IMPULSE_BLOCK) ?: 0L
+            return remaining <= 0L
+        }
+
+        internal fun cleanupExpiredImpulseMetadata(context: Context, packageName: String) {
+            val app = context.applicationContext
+            if (!isImpulseHoldStale(app, packageName)) return
+            val prefs = app.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("impulse_block_active", false)) {
+                expireImpulseBlock(app)
+                return
+            }
+            val active = getActiveImpulseSuspension(app)
+            if (packageName in active) {
+                val updated = active - packageName
+                if (updated.isEmpty()) clearActiveImpulseSuspension(app)
+                else setActiveImpulseSuspension(app, updated)
+            }
+            val remaining = MonotonicClockEngine.getRemainingMs(app, TIMER_IMPULSE_BLOCK) ?: 0L
+            if (remaining <= 0L) MonotonicClockEngine.cancelTimer(app, TIMER_IMPULSE_BLOCK)
         }
 
         fun getImpulseBlockRemainingTime(context: Context): Long {

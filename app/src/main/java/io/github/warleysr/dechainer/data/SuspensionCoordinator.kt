@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import io.github.warleysr.dechainer.DechainerDeviceAdminReceiver
+import io.github.warleysr.dechainer.models.SuspensionReason
+import io.github.warleysr.dechainer.security.SecurityManager
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
@@ -13,6 +15,9 @@ import timber.log.Timber
 /**
  * Persisted, reference-counted suspension holds. A package is suspended while at least one hold
  * reason exists for it; removing a hold only lifts the OS suspension once no reason remains.
+ *
+ * Timed holds (IMPULSE, SPAM, WATCHDOG) and limit/window/media holds are validated against their
+ * source of truth when reconciling so an expired restriction can never orphan an app in Suspended.
  */
 object SuspensionCoordinator {
 
@@ -164,14 +169,180 @@ object SuspensionCoordinator {
         removeAllHoldsWithReason(context, HoldReason.BACKGROUND_MEDIA)
     }
 
-    /** Reconciles one package's OS suspension with its persisted hold set. */
+    /**
+     * Reconciles one package's holds and OS suspension. Expired timed holds and stale
+     * limit/window/media holds are dropped first; the package is unsuspended when nothing remains.
+     */
     @Synchronized
-    fun reconcilePackage(context: Context, packageName: String) {
+    fun reconcilePackage(context: Context, packageName: String): Set<HoldReason> {
         val app = context.applicationContext
         val pkg = packageName.trim()
-        if (pkg.isEmpty()) return
-        val reasons = load(app)[pkg]
-        reconcilePackageLocked(app, pkg, shouldBeSuspended = !reasons.isNullOrEmpty())
+        if (pkg.isEmpty()) return emptySet()
+        return pruneAndReconcilePackageLocked(app, pkg)
+    }
+
+    /**
+     * Prunes stale holds for every known held package and reconciles DPM. When [includeSuspendedScan]
+     * is true also lifts any OS suspension that has no corresponding active hold.
+     */
+    @Synchronized
+    fun reconcileAll(context: Context, includeSuspendedScan: Boolean = true) {
+        val app = context.applicationContext
+        val holds = load(app)
+        val toCleanup = mutableMapOf<String, Set<HoldReason>>()
+        var changed = false
+
+        holds.keys.toList().forEach { pkg ->
+            val reasons = holds[pkg]?.toMutableSet() ?: return@forEach
+            val stale = staleReasons(app, pkg, reasons)
+            if (stale.isNotEmpty()) {
+                reasons.removeAll(stale)
+                changed = true
+                toCleanup[pkg] = stale
+                if (reasons.isEmpty()) holds.remove(pkg) else holds[pkg] = reasons
+            }
+        }
+        if (changed) save(app, holds)
+
+        toCleanup.forEach { (pkg, stale) -> cleanupExpiredMetadata(app, pkg, stale) }
+
+        val heldPackages = holds.keys.toSet()
+        heldPackages.forEach { pkg ->
+            reconcilePackageLocked(app, pkg, shouldBeSuspended = true)
+        }
+        toCleanup.keys.forEach { pkg ->
+            if (pkg !in heldPackages) {
+                reconcilePackageLocked(app, pkg, shouldBeSuspended = false)
+            }
+        }
+
+        if (includeSuspendedScan) {
+            val dpm = runCatching { app.getSystemService(DevicePolicyManager::class.java) }.getOrNull()
+            if (dpm != null) {
+                val admin = ComponentName(app, DechainerDeviceAdminReceiver::class.java)
+                val installed = runCatching {
+                    app.packageManager.getInstalledApplications(0).map { it.packageName }
+                }.getOrDefault(emptyList())
+                installed.forEach { pkg ->
+                    if (pkg in heldPackages) return@forEach
+                    if (ProtectedPackages.isProtected(app, pkg)) return@forEach
+                    val suspended = runCatching { dpm.isPackageSuspended(admin, pkg) }.getOrDefault(false)
+                    if (suspended) {
+                        SafeSuspension.setSuspended(app, listOf(pkg), false)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Re-evaluates a package's TIME_LIMIT hold against the current app/group limits and usage.
+     * Called immediately after any limit edit so raising/disabling/deleting a limit releases a
+     * suspended app, while lowering a limit below current usage suspends it right away.
+     */
+    @Synchronized
+    fun reconcileTimeLimitHold(context: Context, packageName: String) {
+        val app = context.applicationContext
+        val pkg = packageName.trim()
+        if (pkg.isEmpty() || ProtectedPackages.isProtected(app, pkg)) return
+        val active = LimitRules.isTimeLimitReached(app, pkg)
+        val reasons = load(app)[pkg].orEmpty()
+        if (active) {
+            if (HoldReason.TIME_LIMIT !in reasons) {
+                if (addHold(app, pkg, HoldReason.TIME_LIMIT)) {
+                    SuspensionLogRepository.log(app, pkg, SuspensionReason.TIME_LIMIT, "Time limit reached")
+                }
+            } else {
+                reconcilePackageLocked(app, pkg, shouldBeSuspended = true)
+            }
+        } else if (HoldReason.TIME_LIMIT in reasons) {
+            removeHold(app, pkg, HoldReason.TIME_LIMIT)
+        }
+    }
+
+    @Synchronized
+    fun reconcileTimeLimitHolds(context: Context, packages: Collection<String>) {
+        packages.forEach { reconcileTimeLimitHold(context, it) }
+    }
+
+    /** Drops stale TIME_LIMIT/BACKGROUND_MEDIA/timed holds for a package without clearing manual holds. */
+    @Synchronized
+    fun prunePackage(context: Context, packageName: String): Set<HoldReason> {
+        val app = context.applicationContext
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return emptySet()
+        return pruneAndReconcilePackageLocked(app, pkg)
+    }
+
+    private fun pruneAndReconcilePackageLocked(app: Context, pkg: String): Set<HoldReason> {
+        val holds = load(app)
+        val reasons = holds[pkg]
+        if (reasons == null) {
+            reconcilePackageLocked(app, pkg, shouldBeSuspended = false)
+            return emptySet()
+        }
+        val stale = staleReasons(app, pkg, reasons)
+        if (stale.isNotEmpty()) {
+            reasons.removeAll(stale)
+            if (reasons.isEmpty()) holds.remove(pkg) else holds[pkg] = reasons
+            save(app, holds)
+            cleanupExpiredMetadata(app, pkg, stale)
+        }
+        val remaining = holds[pkg]?.toSet() ?: emptySet()
+        reconcilePackageLocked(app, pkg, shouldBeSuspended = remaining.isNotEmpty())
+        return remaining
+    }
+
+    private fun staleReasons(
+        app: Context,
+        pkg: String,
+        reasons: Set<HoldReason>
+    ): Set<HoldReason> {
+        val stale = mutableSetOf<HoldReason>()
+        if (HoldReason.TIME_LIMIT in reasons && !LimitRules.isTimeLimitReached(app, pkg)) {
+            stale.add(HoldReason.TIME_LIMIT)
+        }
+        if (HoldReason.TIME_WINDOW in reasons && !LimitRules.isOutsideTimeWindow(app, pkg)) {
+            stale.add(HoldReason.TIME_WINDOW)
+        }
+        if (HoldReason.BACKGROUND_MEDIA in reasons && !LimitRules.isBackgroundMediaRestricted(app, pkg)) {
+            stale.add(HoldReason.BACKGROUND_MEDIA)
+        }
+        if (HoldReason.IMPULSE in reasons && SecurityManager.isImpulseHoldStale(app, pkg)) {
+            stale.add(HoldReason.IMPULSE)
+        }
+        if (HoldReason.SPAM in reasons && ActivitySpamBreaker.isHoldExpired(app, pkg)) {
+            stale.add(HoldReason.SPAM)
+        }
+        if (HoldReason.WATCHDOG in reasons && WatchdogManager.isHoldExpired(app, pkg)) {
+            stale.add(HoldReason.WATCHDOG)
+        }
+        if (HoldReason.QUARANTINE in reasons &&
+            (pkg !in AutoQuarantineManager.getQuarantinedPackages(app) ||
+                !LockPolicyEngine.isAutoQuarantineEnabled(app))
+        ) {
+            stale.add(HoldReason.QUARANTINE)
+        }
+        return stale
+    }
+
+    private fun cleanupExpiredMetadata(app: Context, pkg: String, stale: Set<HoldReason>) {
+        if (HoldReason.IMPULSE in stale) {
+            runCatching { SecurityManager.cleanupExpiredImpulseMetadata(app, pkg) }
+                .onFailure { Timber.w(it, "Failed to clean expired impulse metadata") }
+        }
+        if (HoldReason.SPAM in stale) {
+            runCatching { ActivitySpamBreaker.cleanupExpiredMetadata(app, pkg) }
+                .onFailure { Timber.w(it, "Failed to clean expired spam metadata") }
+        }
+        if (HoldReason.WATCHDOG in stale) {
+            runCatching { WatchdogManager.cleanupExpiredMetadata(app, pkg) }
+                .onFailure { Timber.w(it, "Failed to clean expired watchdog metadata") }
+        }
+        if (HoldReason.QUARANTINE in stale) {
+            runCatching { AutoQuarantineManager.cleanupStaleQuarantine(app, pkg) }
+                .onFailure { Timber.w(it, "Failed to clean stale quarantine metadata") }
+        }
     }
 
     private fun reconcilePackageLocked(app: Context, pkg: String, shouldBeSuspended: Boolean) {
@@ -189,8 +360,8 @@ object SuspensionCoordinator {
     }
 
     /**
-     * Manual unsuspend clears only MANUAL and QUARANTINE; WATCHDOG, SPAM and IMPULSE holds keep the
-     * package suspended.
+     * Manual unsuspend clears MANUAL and QUARANTINE, then re-evaluates TIME_LIMIT and timed holds.
+     * WATCHDOG, SPAM and IMPULSE holds remain only while their underlying timer/block is active.
      */
     @Synchronized
     fun clearManualHolds(context: Context, packageName: String): Set<HoldReason> {
@@ -205,14 +376,20 @@ object SuspensionCoordinator {
         }
         reasons.remove(HoldReason.MANUAL)
         reasons.remove(HoldReason.QUARANTINE)
+        val stale = staleReasons(app, pkg, reasons)
+        if (stale.isNotEmpty()) {
+            reasons.removeAll(stale)
+        }
         if (reasons.isEmpty()) {
             holds.remove(pkg)
             save(app, holds)
+            if (stale.isNotEmpty()) cleanupExpiredMetadata(app, pkg, stale)
             reconcilePackageLocked(app, pkg, shouldBeSuspended = false)
             return emptySet()
         }
         holds[pkg] = reasons
         save(app, holds)
+        if (stale.isNotEmpty()) cleanupExpiredMetadata(app, pkg, stale)
         reconcilePackageLocked(app, pkg, shouldBeSuspended = true)
         return reasons.toSet()
     }

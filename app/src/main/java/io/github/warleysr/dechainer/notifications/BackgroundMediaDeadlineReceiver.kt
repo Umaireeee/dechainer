@@ -23,6 +23,7 @@ class BackgroundMediaDeadlineReceiver : BroadcastReceiver() {
 
         if (packages.isNotEmpty()) {
             val app = context.applicationContext
+            DechainerAccessibilityService.flushLiveUsage(app)
             packages.forEach { pkg ->
                 val before = SuspensionCoordinator.getHolds(app, pkg)
                 val suspended = SuspensionCoordinator.addHold(

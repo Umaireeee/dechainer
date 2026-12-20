@@ -29,6 +29,23 @@ object AccessibilityBootProtection {
     internal const val PREFS_NAME = "accessibility_boot_protection"
     private const val KEY_EXPECTED_ENABLED = "expected_enabled"
     private const val KEY_CONTROLLED_PACKAGES = "controlled_packages"
+    private const val AUTO_HEAL_COOLDOWN_MS = 2_000L
+
+    private val lastReenableAttemptMs = java.util.WeakHashMap<Context, Long>()
+    private val lastNotificationHealAttemptMs = java.util.WeakHashMap<Context, Long>()
+
+    @Synchronized
+    private fun beginAutoHealAttempt(
+        attempts: java.util.WeakHashMap<Context, Long>,
+        context: Context
+    ): Boolean {
+        val app = context.applicationContext
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = attempts[app]
+        if (last != null && now >= last && now - last < AUTO_HEAL_COOLDOWN_MS) return false
+        attempts[app] = now
+        return true
+    }
 
     private fun dpPrefs(context: Context): SharedPreferences =
         context.applicationContext
@@ -93,6 +110,7 @@ object AccessibilityBootProtection {
      */
     fun tryAutoReenable(context: Context): Boolean {
         if (!DechainerAccessibilityService.hasSecureSettingsPermission(context)) return false
+        if (!beginAutoHealAttempt(lastReenableAttemptMs, context)) return false
         return DechainerAccessibilityService.setEnabledInSettings(context, true)
     }
 
@@ -137,6 +155,7 @@ object AccessibilityBootProtection {
      */
     fun tryAutoHealNotificationListener(context: Context): Boolean {
         if (!DechainerAccessibilityService.hasSecureSettingsPermission(context)) return false
+        if (!beginAutoHealAttempt(lastNotificationHealAttemptMs, context)) return false
         val app = context.applicationContext
         val target = MediaSessionMonitorService.componentName(app)
         val resolver = app.contentResolver

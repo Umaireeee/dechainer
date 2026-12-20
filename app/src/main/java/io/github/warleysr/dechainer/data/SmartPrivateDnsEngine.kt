@@ -546,6 +546,30 @@ object SmartPrivateDnsEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val observerHandler = Handler(Looper.getMainLooper())
+
+    internal var watchdogExecutor: (Runnable) -> Unit = { runnable ->
+        scope.launch(Dispatchers.IO) { runnable.run() }
+    }
+
+    internal var restorePrivateDnsWithDeviceAdmin: (Context, String) -> Unit = { context, expectedHost ->
+        runCatching {
+            val result = DeviceAdmin.policyManager.setGlobalPrivateDnsModeSpecifiedHost(
+                DeviceAdmin.component,
+                expectedHost
+            )
+            if (result != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
+                Log.w(WATCHDOG_LOG_TAG, "device admin restore returned $result")
+            }
+        }.onFailure {
+            Log.w(WATCHDOG_LOG_TAG, "device admin restore failed", it)
+        }
+    }
+
+    internal var writeGlobalPrivateDnsSettings: (Context, String) -> Unit = { context, expectedHost ->
+        val resolver = context.applicationContext.contentResolver
+        Settings.Global.putString(resolver, SETTING_PRIVATE_DNS_MODE, PRIVATE_DNS_MODE_HOSTNAME)
+        Settings.Global.putString(resolver, SETTING_PRIVATE_DNS_SPECIFIER, expectedHost)
+    }
     private val _state = MutableStateFlow(SmartDnsUiState())
     val state: StateFlow<SmartDnsUiState> = _state.asStateFlow()
     val status: StateFlow<SmartDnsUiState> get() = state
@@ -591,7 +615,6 @@ object SmartPrivateDnsEngine {
             publish(created)
             if (enabled) {
                 startMonitoring(app)
-                scope.launch { runCheck(app, SmartDnsTrigger.STARTUP) }
             }
         }
     }
@@ -599,7 +622,7 @@ object SmartPrivateDnsEngine {
     /** Starts Smart DNS initialization/monitoring off the main thread (app startup and boot). */
     fun startFromBackground(context: Context) {
         val app = context.applicationContext
-        scope.launch { ensureStarted(app) }
+        scope.launch { runCatching { ensureStarted(app) } }
     }
 
     fun onAppResume(context: Context) {
@@ -614,12 +637,19 @@ object SmartPrivateDnsEngine {
         val ctrl = controller ?: return
         ctrl.updateEnabled(enabled)
         if (!enabled) {
-            runCatching {
-                val result = DeviceAdmin.policyManager
-                    .setGlobalPrivateDnsModeOpportunistic(DeviceAdmin.component)
-                if (result != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
-                    Log.w("SmartPrivateDns", "setGlobalPrivateDnsModeOpportunistic returned $result")
+            val restore = Runnable {
+                runCatching {
+                    val result = DeviceAdmin.policyManager
+                        .setGlobalPrivateDnsModeOpportunistic(DeviceAdmin.component)
+                    if (result != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
+                        Log.w("SmartPrivateDns", "setGlobalPrivateDnsModeOpportunistic returned $result")
+                    }
                 }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                watchdogExecutor(restore)
+            } else {
+                restore.run()
             }
             persist(app, ctrl)
             publish(ctrl)
@@ -634,15 +664,17 @@ object SmartPrivateDnsEngine {
     suspend fun selectProvider(context: Context, index: Int): Boolean {
         ensureStarted(context)
         val app = context.applicationContext
-        return mutex.withLock {
-            val ctrl = controller ?: return@withLock false
-            val applied = ctrl.selectProvider(index)
-            if (applied) {
-                SMART_DNS_PROVIDERS.getOrNull(index)?.let { recordAppliedSafeHost(app, it.host) }
-                persist(app, ctrl)
-                publish(ctrl)
+        return withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val ctrl = controller ?: return@withLock false
+                val applied = ctrl.selectProvider(index)
+                if (applied) {
+                    SMART_DNS_PROVIDERS.getOrNull(index)?.let { recordAppliedSafeHost(app, it.host) }
+                    persist(app, ctrl)
+                    publish(ctrl)
+                }
+                applied
             }
-            applied
         }
     }
 
@@ -661,22 +693,24 @@ object SmartPrivateDnsEngine {
     }
 
     private suspend fun runCheck(app: Context, trigger: SmartDnsTrigger) {
-        mutex.withLock {
-            val ctrl = controller ?: return
-            if (!ctrl.enabled) {
-                publish(ctrl, checking = false)
-                return@withLock
-            }
-            _state.value = _state.value.copy(isChecking = true)
-            try {
-                ctrl.check(trigger)
-                if (!ctrl.fallbackActive) {
-                    ctrl.activeIndex?.let { SMART_DNS_PROVIDERS.getOrNull(it)?.host }
-                        ?.let { recordAppliedSafeHost(app, it) }
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val ctrl = controller ?: return@withLock
+                if (!ctrl.enabled) {
+                    publish(ctrl, checking = false)
+                    return@withLock
                 }
-                persist(app, ctrl)
-            } finally {
-                publish(ctrl, checking = false)
+                _state.value = _state.value.copy(isChecking = true)
+                try {
+                    ctrl.check(trigger)
+                    if (!ctrl.fallbackActive) {
+                        ctrl.activeIndex?.let { SMART_DNS_PROVIDERS.getOrNull(it)?.host }
+                            ?.let { recordAppliedSafeHost(app, it) }
+                    }
+                    persist(app, ctrl)
+                } finally {
+                    publish(ctrl, checking = false)
+                }
             }
         }
     }
@@ -775,13 +809,27 @@ object SmartPrivateDnsEngine {
                     synchronized(this@SmartPrivateDnsEngine) {
                         if (pendingPolicyEnforce?.runnable === this) pendingPolicyEnforce = null
                     }
-                    enforcePrivateDnsPolicy(app)
+                    enforcePrivateDnsPolicyAsync(app)
                 }
             }
             pendingPolicyEnforce = PendingPolicyEnforce(handler, runnable)
             handler.postDelayed(runnable, WATCHDOG_DEBOUNCE_MS)
         }
         Log.i(WATCHDOG_LOG_TAG, "settings change received; restore scheduled")
+    }
+
+    fun enforcePrivateDnsPolicyAsync(context: Context) {
+        val app = context.applicationContext
+        watchdogExecutor(Runnable { enforcePrivateDnsPolicy(app) })
+    }
+
+    /**
+     * Queues the startup/boot enforcement after the current main-loop turn so observers,
+     * receivers and tests finish setting up before the worker runs.
+     */
+    fun requestPolicyEnforcement(context: Context) {
+        val app = context.applicationContext
+        Handler(Looper.getMainLooper()).post { enforcePrivateDnsPolicyAsync(app) }
     }
 
     /**
@@ -795,7 +843,6 @@ object SmartPrivateDnsEngine {
         val smartActive = isSmartDnsActive(app)
         val fallbackActive = isSmartDnsFallbackActive(app)
         val restrictionActive = isPrivateDnsConfigDisallowed(app)
-        val resolver = app.contentResolver
         val expectedHost = lastAppliedSafeHost(app).ifBlank { DEFAULT_SAFE_HOST }
         val mode = readGlobalSetting(app, SETTING_PRIVATE_DNS_MODE)
         val specifier = readGlobalSetting(app, SETTING_PRIVATE_DNS_SPECIFIER)
@@ -824,17 +871,7 @@ object SmartPrivateDnsEngine {
             WATCHDOG_LOG_TAG,
             "restoring private DNS to hostname/$expectedHost from mode=$mode specifier=$specifier"
         )
-        runCatching {
-            val result = DeviceAdmin.policyManager.setGlobalPrivateDnsModeSpecifiedHost(
-                DeviceAdmin.component,
-                expectedHost
-            )
-            if (result != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
-                Log.w(WATCHDOG_LOG_TAG, "device admin restore returned $result")
-            }
-        }.onFailure {
-            Log.w(WATCHDOG_LOG_TAG, "device admin restore failed", it)
-        }
+        restorePrivateDnsWithDeviceAdmin(app, expectedHost)
 
         val modeAfter = readGlobalSetting(app, SETTING_PRIVATE_DNS_MODE)
         val specifierAfter = readGlobalSetting(app, SETTING_PRIVATE_DNS_SPECIFIER)
@@ -847,9 +884,34 @@ object SmartPrivateDnsEngine {
             WATCHDOG_LOG_TAG,
             "device admin mismatch after restore mode=$modeAfter specifier=$specifierAfter; forcing Settings.Global"
         )
+        val restrictionKey = UserManager.DISALLOW_CONFIG_PRIVATE_DNS
+        val admin = DeviceAdmin.component
+        val policyManager = runCatching {
+            app.getSystemService(DevicePolicyManager::class.java)
+        }.getOrNull() ?: DeviceAdmin.policyManager
+        val disallowedByOwner = runCatching {
+            policyManager.getUserRestrictions(admin).getBoolean(restrictionKey, false)
+        }.getOrDefault(false)
+        val mustRestoreRestriction = disallowedByOwner || restrictionActive
         runCatching {
-            Settings.Global.putString(resolver, SETTING_PRIVATE_DNS_MODE, PRIVATE_DNS_MODE_HOSTNAME)
-            Settings.Global.putString(resolver, SETTING_PRIVATE_DNS_SPECIFIER, expectedHost)
+            if (mustRestoreRestriction) {
+                runCatching {
+                    policyManager.clearUserRestriction(admin, restrictionKey)
+                }.onFailure {
+                    Log.w(WATCHDOG_LOG_TAG, "temporary clear of DISALLOW_CONFIG_PRIVATE_DNS failed", it)
+                }
+            }
+            try {
+                writeGlobalPrivateDnsSettings(app, expectedHost)
+            } finally {
+                if (mustRestoreRestriction) {
+                    runCatching {
+                        policyManager.addUserRestriction(admin, restrictionKey)
+                    }.onFailure {
+                        Log.w(WATCHDOG_LOG_TAG, "re-apply of DISALLOW_CONFIG_PRIVATE_DNS failed", it)
+                    }
+                }
+            }
         }.onFailure {
             Log.w(WATCHDOG_LOG_TAG, "force-write private DNS settings failed", it)
         }

@@ -143,6 +143,39 @@ object AutoQuarantineManager {
         AppRepository.invalidateCache()
     }
 
+    internal fun cleanupStaleQuarantine(context: Context, packageName: String) {
+        val app = context.applicationContext
+        val quarantined = getQuarantinedPackages(app)
+        if (packageName in quarantined) {
+            val updated = quarantined - packageName
+            val approved = getApprovedPackages(app) + packageName
+            prefs(app).edit(commit = true) {
+                putStringSet(KEY_QUARANTINED_PACKAGES, updated)
+                putStringSet(KEY_APPROVED_PACKAGES, approved)
+            }
+        }
+    }
+
+    /** Releases every quarantined package without leaving orphan QUARANTINE holds. */
+    fun releaseAllQuarantines(context: Context) {
+        val app = context.applicationContext
+        val quarantined = getQuarantinedPackages(app)
+        if (quarantined.isEmpty()) return
+        val approved = getApprovedPackages(app) + quarantined
+        prefs(app).edit(commit = true) {
+            putStringSet(KEY_QUARANTINED_PACKAGES, emptySet())
+            putStringSet(KEY_APPROVED_PACKAGES, approved)
+        }
+        quarantined.forEach { pkg ->
+            SuspensionCoordinator.removeHold(
+                app,
+                pkg,
+                SuspensionCoordinator.HoldReason.QUARANTINE
+            )
+        }
+        AppRepository.invalidateCache()
+    }
+
     /** Auto-relock for an un-quarantined app: removes approval and suspends it again. */
     fun requarantinePackage(context: Context, packageName: String) {
         removeApproved(context, packageName)
@@ -167,11 +200,10 @@ object AutoQuarantineManager {
     fun onPackageAdded(context: Context, packageName: String, replacing: Boolean): Boolean {
         if (replacing) return false
         if (ProtectedPackages.isProtected(context, packageName)) return false
-        if (!LockPolicyEngine.isArmed(context)) {
+        if (!LockPolicyEngine.isArmed(context) || !isEnabled(context)) {
             addApproved(context, packageName)
             return false
         }
-        if (!isEnabled(context)) return false
 
         ensureInitialized(context, excludePackage = packageName)
         if (isApproved(context, packageName)) return false

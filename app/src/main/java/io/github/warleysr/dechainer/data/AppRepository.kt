@@ -62,6 +62,9 @@ object AppRepository {
         // main-thread invalidateCache() would block behind the scan.
         synchronized(scanLock) {
             if (!forceRefresh) cachedApps?.let { return it }
+            if (forceRefresh) {
+                runCatching { SuspensionCoordinator.reconcileAll(context) }
+            }
             val generation = cacheGeneration.get()
             val fresh = loadAppsFromSystem()
             synchronized(cacheLock) {
@@ -92,6 +95,7 @@ object AppRepository {
 
                 val isUninstallBlocked = try { dpm.isUninstallBlocked(adminName, packageName) } catch (_: Exception) { false }
                 val isUpdateBlocked = isUpdateBlocked(packageName)
+                val isHidden = try { dpm.isApplicationHidden(adminName, packageName) } catch (_: Exception) { false }
                 val isSuspended = try { dpm.isPackageSuspended(adminName, packageName) } catch (_: Exception) { false }
 
                 AppItem(
@@ -101,6 +105,7 @@ object AppRepository {
                     isSystem = isSystem,
                     isUninstallBlocked = isUninstallBlocked,
                     isUpdateBlocked = isUpdateBlocked,
+                    isHidden = isHidden,
                     timeLimit = AppTimeLimits.read(limitsPrefs, weeklyPrefs, packageName),
                     reopeningSeconds = reopenPrefs.getInt(packageName, 0),
                     timeWindows = AppTimeWindows.read(dailyWindowsPrefs, weeklyWindowsPrefs, packageName),
@@ -194,6 +199,12 @@ object AppRepository {
         invalidateCache()
     }
 
+    fun setAppHidden(packageName: String, hidden: Boolean) {
+        if (ProtectedPackages.isProtected(context, packageName)) return
+        DeviceOwnerRepository.setApplicationHidden(packageName, hidden)
+        invalidateCache()
+    }
+
     fun isUpdateBlocked(packageName: String): Boolean =
         updateBlockedAppsPrefs.getStringSet(KEY_UPDATE_BLOCKED_PACKAGES, emptySet())
             ?.contains(packageName) == true
@@ -210,14 +221,20 @@ object AppRepository {
 
     fun setAppTimeLimit(packageName: String, limit: TimeLimit) {
         if (ProtectedPackages.isProtected(context, packageName)) return
+        DechainerAccessibilityService.flushLiveUsage(context)
         AppTimeLimits.write(dailyLimitsPrefs, weeklyLimitsPrefs, packageName, limit)
         updateCachedApp(packageName) { it.copy(timeLimit = limit) }
+        SuspensionCoordinator.reconcileTimeLimitHold(context, packageName)
+        SuspensionCoordinator.prunePackage(context, packageName)
+        invalidateCache()
     }
 
     fun setAppTrackBackgroundMedia(packageName: String, enabled: Boolean) {
         if (ProtectedPackages.isProtected(context, packageName)) return
         AppBackgroundMediaSettings.setEnabled(backgroundMediaPrefs, packageName, enabled)
         updateCachedApp(packageName) { it.copy(trackBackgroundMedia = enabled) }
+        SuspensionCoordinator.prunePackage(context, packageName)
+        invalidateCache()
     }
 
     fun getAppTimeLimits(): Map<String, TimeLimit> = AppTimeLimits.readAll(dailyLimitsPrefs, weeklyLimitsPrefs)
@@ -243,6 +260,10 @@ object AppRepository {
         if (ProtectedPackages.isProtected(context, packageName)) return
         AppTimeWindows.write(dailyTimeWindowsPrefs, weeklyTimeWindowsPrefs, packageName, windows)
         updateCachedApp(packageName) { it.copy(timeWindows = windows) }
+        TimeWindowEnforcer.reconcile(context)
+        TimeWindowEnforcer.scheduleNextBoundary(context)
+        SuspensionCoordinator.prunePackage(context, packageName)
+        invalidateCache()
     }
 
     fun getApplicationRestrictions(packageName: String): Bundle {

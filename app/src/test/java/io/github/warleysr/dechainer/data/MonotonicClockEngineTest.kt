@@ -2,6 +2,7 @@ package io.github.warleysr.dechainer.data
 
 import android.app.Application
 import android.content.Context
+import android.os.Looper
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
@@ -10,6 +11,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -18,20 +20,27 @@ class MonotonicClockEngineTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
+    private fun clearPersistedState() {
+        val dp = context.createDeviceProtectedStorageContext()
+        listOf(MonotonicClockEngine.PREFS_NAME, LockPolicyEngine.PREFS_NAME).forEach { name ->
+            dp.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+    }
+
     @Before
     fun setUp() {
+        clearPersistedState()
+        shadowOf(Looper.getMainLooper()).idle()
         Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 1)
-        context.createDeviceProtectedStorageContext()
-            .getSharedPreferences(MonotonicClockEngine.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().clear().commit()
     }
 
     @After
     fun tearDown() {
         Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
-        context.createDeviceProtectedStorageContext()
-            .getSharedPreferences(MonotonicClockEngine.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().clear().commit()
+        clearPersistedState()
+        // Leave no checkpoint alarm or queued tasks behind for the next Robolectric test.
+        MonotonicClockEngine.syncCheckpointAlarm(context)
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test

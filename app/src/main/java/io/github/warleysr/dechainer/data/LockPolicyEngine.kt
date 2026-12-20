@@ -59,6 +59,7 @@ object LockPolicyEngine {
     const val ACTION_UNQUARANTINE_APP = "unquarantine_app"
     const val ACTION_SET_APP_LIMIT = "set_app_limit"
     const val ACTION_SET_APP_WINDOWS = "set_app_windows"
+    const val ACTION_SET_APP_HIDDEN = "set_app_hidden"
     const val ACTION_SET_APP_TRACK_BG = "set_app_track_bg"
     const val ACTION_SET_UNINSTALL_BLOCKED = "set_uninstall_blocked"
     const val ACTION_SET_UPDATE_BLOCKED = "set_update_blocked"
@@ -229,6 +230,8 @@ object LockPolicyEngine {
             } else {
                 AutoQuarantineManager.ensureInitializedAsync(context)
             }
+        } else {
+            AutoQuarantineManager.releaseAllQuarantines(context)
         }
     }
 
@@ -261,10 +264,9 @@ object LockPolicyEngine {
         }
     }
 
-    /** Disarms immediately. Policy gating happens before calling this. */
+    /** Disarms immediately. Policy gating happens before calling this; queued unlocks are preserved. */
     fun disarm(context: Context) {
         applyDisarmInternal(context)
-        cancelAllQueueItems(context)
     }
 
     fun setLockMode(context: Context, mode: LockMode) {
@@ -277,6 +279,7 @@ object LockPolicyEngine {
         SecurityManager.setImpulseEditingUnlocked(context, false)
         prefs(context).edit(commit = true) { putString(KEY_LOCK_MODE, LockMode.UNLOCKED.name) }
         publishConfig(context)
+        AutoQuarantineManager.releaseAllQuarantines(context)
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -304,6 +307,13 @@ object LockPolicyEngine {
             if (changed) saveQueue(context, updated, commit = true)
             updated
         }
+
+    /** Lock-free check used by the checkpoint alarm scheduler to avoid queue-lock recursion. */
+    internal fun hasQueuedItems(context: Context): Boolean {
+        val raw = runCatching { prefs(context).getString(KEY_QUEUE, null) }.getOrNull()
+        if (raw.isNullOrBlank()) return false
+        return runCatching { JSONArray(raw).length() > 0 }.getOrDefault(false)
+    }
 
     fun getRemainingMs(context: Context, item: PendingUnlockItem): Long {
         val nowElapsed = MonotonicClockEngine.nowElapsedRealtime()
@@ -480,9 +490,6 @@ object LockPolicyEngine {
             for (item in queue) {
                 val advanced = advanceItemClock(item, nowElapsed, bootCount)
                 if (advanced.accumulatedMs >= advanced.requiredMonotonicMs) {
-                    val value = payloadApplyValue(advanced.payload)
-                    val isDisarm = advanced.baseActionType == ACTION_SET_LOCK_MODE &&
-                        value == LockMode.UNLOCKED.name
                     val isRemoveDeviceOwner = advanced.baseActionType == ACTION_REMOVE_DEVICE_OWNER
                     runCatching { executeItem(context, advanced) }
                         .onFailure { Timber.e(it, "Failed to execute queued action %s", advanced.actionType) }
@@ -490,7 +497,7 @@ object LockPolicyEngine {
                     if (!advanced.isRelock && getAutoRelockEnabled(context)) {
                         buildRelockItem(context, advanced)?.let { autoRelocks.add(it) }
                     }
-                    if (isDisarm || isRemoveDeviceOwner) {
+                    if (isRemoveDeviceOwner) {
                         clearQueue = true
                         break
                     }
@@ -499,10 +506,17 @@ object LockPolicyEngine {
                 }
             }
 
+            val dedupedRelocks = autoRelocks.asReversed()
+                .distinctBy { it.actionType to it.targetKey }
+                .asReversed()
+            val relockKeys = dedupedRelocks.map { it.actionType to it.targetKey }.toSet()
+            val remainingFiltered = remaining.filterNot {
+                it.isRelock && (it.actionType to it.targetKey) in relockKeys
+            }
             val nextQueue = if (clearQueue) {
-                if (autoRelocks.isNotEmpty()) autoRelocks.toList() else emptyList()
+                if (dedupedRelocks.isNotEmpty()) dedupedRelocks else emptyList()
             } else {
-                remaining + autoRelocks
+                remainingFiltered + dedupedRelocks
             }
             saveQueue(context, nextQueue)
             rescheduleAlarm(context)
@@ -593,6 +607,7 @@ object LockPolicyEngine {
             val inferred = when (baseType) {
                 ACTION_SET_APP_SUSPENDED,
                 ACTION_UNQUARANTINE_APP,
+                ACTION_SET_APP_HIDDEN,
                 ACTION_SET_APP_TRACK_BG,
                 ACTION_SET_UNINSTALL_BLOCKED,
                 ACTION_SET_UPDATE_BLOCKED,
@@ -816,6 +831,13 @@ object LockPolicyEngine {
         applyDisarmInternal(context)
     }
 
+    /** Clears queued unlock/relock state after Device Owner removal, whether gated or immediate. */
+    fun applyDeviceOwnerRemovedCleanup(context: Context) {
+        val app = context.applicationContext
+        cancelAllQueueItems(app)
+        applyDisarmInternal(app)
+    }
+
     private fun clearDeviceOwner(context: Context) {
         val dpm = runCatching { DeviceAdmin.policyManager }.getOrNull() ?: return
         runCatching { dpm.clearDeviceOwnerApp(context.packageName) }
@@ -865,6 +887,10 @@ object LockPolicyEngine {
             ACTION_SET_APP_WINDOWS -> {
                 val obj = value as? JSONObject ?: return
                 AppRepository.setAppTimeWindows(targetKey, decodeTimeWindows(obj))
+            }
+            ACTION_SET_APP_HIDDEN -> {
+                val hidden = value as? Boolean ?: return
+                AppRepository.setAppHidden(targetKey, hidden)
             }
             ACTION_SET_APP_TRACK_BG -> {
                 val enabled = value as? Boolean ?: return
@@ -992,8 +1018,7 @@ object LockPolicyEngine {
             }
             ACTION_REMOVE_DEVICE_OWNER -> {
                 clearDeviceOwner(context)
-                cancelAllQueueItems(context)
-                applyDisarmInternal(context)
+                applyDeviceOwnerRemovedCleanup(context)
             }
         }
     }

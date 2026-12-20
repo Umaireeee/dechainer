@@ -155,7 +155,7 @@ class DechainerApplication : Application() {
             false,
             privateDnsSettingObserver
         )
-        SmartPrivateDnsEngine.enforcePrivateDnsPolicy(this)
+        SmartPrivateDnsEngine.requestPolicyEnforcement(this)
 
         // During Direct Boot (LOCKED_BOOT_COMPLETED), Credential Encrypted storage is unavailable.
         // Defer CE-backed initialization until the user unlocks the device.
@@ -238,6 +238,13 @@ class DechainerApplication : Application() {
 
         applicationScope.launch {
             SmartPrivateDnsEngine.startFromBackground(this@DechainerApplication)
+        }
+
+        applicationScope.launch {
+            runCatching {
+                io.github.warleysr.dechainer.data.LockPolicyEngine.processDueItems(this@DechainerApplication)
+                io.github.warleysr.dechainer.data.LockPolicyEngine.rescheduleAlarm(this@DechainerApplication)
+            }
         }
 
         applicationScope.launch {

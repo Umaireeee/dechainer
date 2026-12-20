@@ -173,6 +173,25 @@ object ActivitySpamBreaker {
         }
     }
 
+    internal fun isHoldExpired(context: Context, packageName: String): Boolean {
+        val app = context.applicationContext
+        if (packageName !in getSuspendedPackages(app)) return false
+        val timer = MonotonicClockEngine.getTimer(app, timerKey(packageName))
+        return timer == null || timer.expired
+    }
+
+    internal fun cleanupExpiredMetadata(context: Context, packageName: String) {
+        val app = context.applicationContext
+        if (!isHoldExpired(app, packageName)) return
+        MonotonicClockEngine.cancelTimer(app, timerKey(packageName))
+        val suspended = getSuspendedPackages(app)
+        if (packageName in suspended) {
+            prefs(app).edit(commit = true) {
+                putStringSet(KEY_SUSPENDED_PACKAGES, suspended - packageName)
+            }
+        }
+    }
+
     fun onAlarm(context: Context, packageName: String) {
         val app = context.applicationContext
         val key = timerKey(packageName)

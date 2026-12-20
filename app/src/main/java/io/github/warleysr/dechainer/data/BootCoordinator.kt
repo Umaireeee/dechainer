@@ -35,7 +35,7 @@ object BootCoordinator {
         // LockPolicyEngine.onBootCompleted advances the monotonic timers and processes due items.
         LockPolicyEngine.onBootCompleted(app)
         WatchdogManager.onLockedBootCompleted(app)
-        SmartPrivateDnsEngine.enforcePrivateDnsPolicy(app)
+        SmartPrivateDnsEngine.requestPolicyEnforcement(app)
         return true
     }
 
@@ -55,12 +55,13 @@ object BootCoordinator {
         LockPolicyEngine.rescheduleAlarm(app)
         SecurityManager.rescheduleImpulseBlockAlarm(app)
         SmartPrivateDnsEngine.startFromBackground(app)
-        SmartPrivateDnsEngine.enforcePrivateDnsPolicy(app)
+        SmartPrivateDnsEngine.requestPolicyEnforcement(app)
         BrowserRestrictionsManager(app).applyRestrictions()
         AccessibilityBootProtection.scrubShortcutTargets(app)
         TimeWindowEnforcer.reconcile(app)
         TimeWindowEnforcer.scheduleNextBoundary(app)
         TimeWindowEnforcer.scheduleMidnightRollover(app)
+        SuspensionCoordinator.reconcileAll(app, includeSuspendedScan = true)
 
         val advancedBlockingOn =
             DechainerAccessibilityService.isServiceEnabled(app) ||

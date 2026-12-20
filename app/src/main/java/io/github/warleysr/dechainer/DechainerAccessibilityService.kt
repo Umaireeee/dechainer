@@ -388,8 +388,8 @@ class DechainerAccessibilityService : AccessibilityService() {
                     app.getSharedPreferences("group_usage_stats", Context.MODE_PRIVATE)
                         .edit().clear().apply()
                     UsageWarningNotifier.resetAll(app)
+                    SuspensionCoordinator.releaseDailyHolds(app)
                 }
-                SuspensionCoordinator.releaseDailyHolds(app)
                 TimeWindowEnforcer.reconcile(app)
                 TimeWindowEnforcer.scheduleNextBoundary(app)
             }
@@ -417,6 +417,39 @@ class DechainerAccessibilityService : AccessibilityService() {
                     .getLong(groupId, 0L)
                 saved + usageTracker.liveMillisForGroup(packageNames, SystemClock.elapsedRealtime())
             }
+
+        /** Persists any live foreground/background-media usage before limit edits or alarms. */
+        fun flushLiveUsage(context: Context) {
+            val app = context.applicationContext
+            val delta = synchronized(usageLock) {
+                usageTracker.flush(SystemClock.elapsedRealtime()) { pkg ->
+                    AppGroupRepository.getGroupForPackage(pkg)?.id
+                }
+            }
+            if (delta.isEmpty) return
+            val usagePrefs = app.getSharedPreferences("internal_usage_stats", MODE_PRIVATE)
+            val groupUsagePrefs = app.getSharedPreferences("group_usage_stats", MODE_PRIVATE)
+            val daily = app.getSharedPreferences(AppTimeLimits.PREFS_NAME, MODE_PRIVATE)
+            val weekly = app.getSharedPreferences(AppTimeLimits.WEEKLY_PREFS_NAME, MODE_PRIVATE)
+            delta.activePackages.forEach { pkg ->
+                val appLimit = AppTimeLimits.read(daily, weekly, pkg).todayMinutes()
+                val group = AppGroupRepository.getGroupForPackage(pkg)
+                val hasGroupLimit = group != null && group.timeLimit.todayMinutes() > 0
+                if (appLimit > 0 || hasGroupLimit) {
+                    usagePrefs.edit {
+                        putLong(pkg, usagePrefs.getLong(pkg, 0L) + delta.elapsedMs)
+                    }
+                }
+            }
+            delta.activeGroupIds.forEach { groupId ->
+                val group = AppGroupRepository.getGroups().firstOrNull { it.id == groupId }
+                if (group != null && group.timeLimit.todayMinutes() > 0) {
+                    groupUsagePrefs.edit {
+                        putLong(groupId, groupUsagePrefs.getLong(groupId, 0L) + delta.elapsedMs)
+                    }
+                }
+            }
+        }
 
         fun prepareServiceDisable() { disablingService = true }
 
@@ -577,13 +610,13 @@ class DechainerAccessibilityService : AccessibilityService() {
 
             if (!suspend) {
                 allowed.forEach { pkg ->
-                    if (SuspensionCoordinator.hasHold(app, pkg)) {
-                        Timber.d("Skipping unsuspend of %s: active suspension hold", pkg)
+                    if (AppRepository.isManuallySuspended(pkg)) {
+                        Timber.d("Skipping automatic un-suspension of %s: manually suspended by user", pkg)
                         return@forEach
                     }
-                    val manuallySuspended = AppRepository.isManuallySuspended(pkg)
-                    if (manuallySuspended) {
-                        Timber.d("Skipping automatic un-suspension of %s: manually suspended by user", pkg)
+                    val remaining = SuspensionCoordinator.prunePackage(app, pkg)
+                    if (remaining.isNotEmpty()) {
+                        Timber.d("Skipping unsuspend of %s: active suspension holds %s", pkg, remaining)
                         return@forEach
                     }
                     if (AutoQuarantineManager.isQuarantined(app, pkg)) return@forEach
@@ -654,7 +687,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         TimeWindowEnforcer.reconcile(applicationContext)
         TimeWindowEnforcer.scheduleNextBoundary(applicationContext)
         AccessibilityBootProtection.scrubShortcutTargets(applicationContext)
-        SmartPrivateDnsEngine.enforcePrivateDnsPolicy(applicationContext)
+        SmartPrivateDnsEngine.enforcePrivateDnsPolicyAsync(applicationContext)
 
         contentResolver.registerContentObserver(
             Settings.Secure.getUriFor(Settings.Secure.ENABLED_INPUT_METHODS), false, inputMethodObserver
@@ -671,6 +704,7 @@ class DechainerAccessibilityService : AccessibilityService() {
             applicationContext,
             SuspensionCoordinator.HoldReason.BOOT_LOCK
         )
+        SuspensionCoordinator.reconcileAll(applicationContext)
         val heldByWatchdogs = WatchdogManager.getHeldPackages(applicationContext) +
             ActivitySpamBreaker.getSuspendedPackages(applicationContext)
         suspendPackages(blockedPackages.filter { it !in heldByWatchdogs }.toTypedArray(), false)
@@ -765,6 +799,16 @@ class DechainerAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         if (!unboundHandled) {
+            runCatching { stopTrackingAndSave() }
+            currentPackage = null
+            runCatching {
+                synchronized(usageLock) {
+                    val delta = usageTracker.clear(SystemClock.elapsedRealtime()) { pkg ->
+                        AppGroupRepository.getGroupForPackage(pkg)?.id
+                    }
+                    persistUsageDelta(delta)
+                }
+            }
             WatchdogManager.onAccessibilityServiceLost(applicationContext)
         }
         super.onDestroy()
@@ -776,6 +820,9 @@ class DechainerAccessibilityService : AccessibilityService() {
         handler.removeCallbacks(windowEndRunnable)
         handler.removeCallbacks(warnTickRunnable)
         handler.removeCallbacks(midnightResetRunnable)
+        stopTrackingAndSave()
+        currentPackage = null
+        windowHierarchyTracker.reset()
         cancelBackgroundMediaDeadline()
     }
 
@@ -809,6 +856,7 @@ class DechainerAccessibilityService : AccessibilityService() {
 
     private fun onSettingsWindowTransition(newPackage: String?) {
         if (newPackage.isNullOrBlank()) return
+        if (newPackage == lastObservedWindowPackage) return
         val wasSettings = lastObservedWindowPackage == SETTINGS_PACKAGE
         val isSettings = newPackage == SETTINGS_PACKAGE
         lastObservedWindowPackage = newPackage
@@ -817,7 +865,7 @@ class DechainerAccessibilityService : AccessibilityService() {
                 "PrivateDnsWatchdog",
                 "settings window transition into=$isSettings pkg=$newPackage; enforcing private DNS"
             )
-            SmartPrivateDnsEngine.enforcePrivateDnsPolicy(applicationContext)
+            SmartPrivateDnsEngine.enforcePrivateDnsPolicyAsync(applicationContext)
         }
     }
 
@@ -1211,13 +1259,14 @@ class DechainerAccessibilityService : AccessibilityService() {
         var limitReached = false
 
         if (config.appLimitMinutes > 0) {
-            val remaining = TimeUnit.MINUTES.toMillis(config.appLimitMinutes.toLong()) - usagePrefs.getLong(pkg, 0L)
+            val remaining = TimeUnit.MINUTES.toMillis(config.appLimitMinutes.toLong()) -
+                getAppUsageMillis(applicationContext, pkg)
             if (remaining <= 0) limitReached = true else appRemaining = remaining
         }
 
         if (config.group != null && config.groupLimitMinutes > 0) {
             val remaining = TimeUnit.MINUTES.toMillis(config.groupLimitMinutes.toLong()) -
-                groupUsagePrefs.getLong(config.group.id, 0L)
+                getGroupUsageMillis(applicationContext, config.group.id, config.group.packageNames)
             if (remaining <= 0) limitReached = true else groupRemaining = remaining
         }
 
@@ -1479,13 +1528,13 @@ class DechainerAccessibilityService : AccessibilityService() {
 
             if (config.appLimitMinutes > 0) {
                 val remaining = TimeUnit.MINUTES.toMillis(config.appLimitMinutes.toLong()) -
-                    usagePrefs.getLong(pkg, 0L)
+                    getAppUsageMillis(applicationContext, pkg)
                 if (remaining <= 0L) limitReached = true else appRemaining = remaining
             }
 
             if (config.group != null && config.groupLimitMinutes > 0) {
                 val remaining = TimeUnit.MINUTES.toMillis(config.groupLimitMinutes.toLong()) -
-                    groupUsagePrefs.getLong(config.group.id, 0L)
+                    getGroupUsageMillis(applicationContext, config.group.id, config.group.packageNames)
                 if (remaining <= 0L) limitReached = true else groupRemaining = remaining
             }
 
@@ -1609,10 +1658,14 @@ class DechainerAccessibilityService : AccessibilityService() {
         var displayName = individualAppName
         var displayLimit = config.appLimitMinutes
         if (!reopening && !outsideWindow && config.group != null && config.groupLimitMinutes > 0) {
-            val groupReached = groupUsagePrefs.getLong(config.group.id, 0L) >=
-                TimeUnit.MINUTES.toMillis(config.groupLimitMinutes.toLong())
+            val groupReached = getGroupUsageMillis(
+                applicationContext,
+                config.group.id,
+                config.group.packageNames
+            ) >= TimeUnit.MINUTES.toMillis(config.groupLimitMinutes.toLong())
             val appReached = config.appLimitMinutes > 0 &&
-                usagePrefs.getLong(pkg, 0L) >= TimeUnit.MINUTES.toMillis(config.appLimitMinutes.toLong())
+                getAppUsageMillis(applicationContext, pkg) >=
+                TimeUnit.MINUTES.toMillis(config.appLimitMinutes.toLong())
             if (groupReached && !appReached) {
                 displayName = config.group.name
                 displayLimit = config.groupLimitMinutes

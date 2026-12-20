@@ -47,36 +47,50 @@ object AppGroupRepository {
     }
 
     fun deleteGroup(groupId: String) {
-        synchronized(lock) { persist(getGroups().filterNot { it.id == groupId }) }
+        val old = getGroups()
+        synchronized(lock) { persist(old.filterNot { it.id == groupId }) }
         context.getSharedPreferences(USAGE_PREFS_NAME, Context.MODE_PRIVATE).edit { remove(groupId) }
+        reconcileAffected(old, getGroups())
     }
 
     fun renameGroup(groupId: String, name: String) = updateGroup(groupId) { it.copy(name = name) }
 
-    fun setGroupTimeLimit(groupId: String, limit: TimeLimit) =
+    fun setGroupTimeLimit(groupId: String, limit: TimeLimit) {
+        val old = getGroups()
         updateGroup(groupId) { it.copy(timeLimit = limit) }
+        reconcileAffected(old, getGroups())
+    }
 
-    fun setGroupTimeWindows(groupId: String, windows: TimeWindows) =
+    fun setGroupTimeWindows(groupId: String, windows: TimeWindows) {
+        val old = getGroups()
         updateGroup(groupId) { it.copy(timeWindows = windows) }
+        reconcileAffected(old, getGroups())
+    }
 
-    fun setGroupTrackBackgroundMedia(groupId: String, enabled: Boolean) =
+    fun setGroupTrackBackgroundMedia(groupId: String, enabled: Boolean) {
+        val old = getGroups()
         updateGroup(groupId) { it.copy(trackBackgroundMedia = enabled) }
+        reconcileAffected(old, getGroups())
+    }
 
     /** Replaces the group's members. Any package added here is removed from whichever other group held it, keeping each app in at most one group. */
     fun setGroupPackages(groupId: String, packageNames: Set<String>) {
+        val old = getGroups()
         synchronized(lock) {
-            val updated = getGroups().map { group ->
+            val updated = old.map { group ->
                 if (group.id == groupId) group.copy(packageNames = packageNames)
                 else group.copy(packageNames = group.packageNames - packageNames)
             }
             persist(updated)
         }
+        reconcileAffected(old, getGroups())
     }
 
     /** Assigns [packageName] to [groupId] (or removes it from any group when null), keeping the one-group-per-app invariant. */
     fun setPackageGroup(packageName: String, groupId: String?) {
+        val old = getGroups()
         synchronized(lock) {
-            val updated = getGroups().map { group ->
+            val updated = old.map { group ->
                 when {
                     group.id == groupId -> group.copy(packageNames = group.packageNames + packageName)
                     packageName in group.packageNames -> group.copy(packageNames = group.packageNames - packageName)
@@ -85,6 +99,7 @@ object AppGroupRepository {
             }
             persist(updated)
         }
+        reconcileAffected(old, getGroups())
     }
 
     fun getGroupUsage(groupId: String, inMinutes: Boolean = false): Long {
@@ -94,7 +109,24 @@ object AppGroupRepository {
     }
 
     fun replaceGroups(groups: List<AppGroup>) {
+        val old = getGroups()
         synchronized(lock) { persist(groups) }
+        reconcileAffected(old, groups)
+    }
+
+    private fun reconcileAffected(old: List<AppGroup>, new: List<AppGroup>) {
+        val oldPackages = old.flatMap { it.packageNames }.toSet()
+        val newPackages = new.flatMap { it.packageNames }.toSet()
+        val affected = oldPackages + newPackages
+        if (affected.isEmpty()) return
+        runCatching { SuspensionCoordinator.reconcileTimeLimitHolds(context, affected) }
+        affected.forEach { pkg ->
+            runCatching { SuspensionCoordinator.prunePackage(context, pkg) }
+        }
+        runCatching {
+            TimeWindowEnforcer.reconcile(context)
+            TimeWindowEnforcer.scheduleNextBoundary(context)
+        }
     }
 
     private fun updateGroup(groupId: String, transform: (AppGroup) -> AppGroup) {

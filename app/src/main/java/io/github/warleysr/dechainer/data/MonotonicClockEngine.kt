@@ -282,7 +282,7 @@ object MonotonicClockEngine {
         val app = context.applicationContext
         val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
         val pendingIntent = checkpointPendingIntent(app)
-        val hasQueue = runCatching { LockPolicyEngine.getPendingItems(app).isNotEmpty() }
+        val hasQueue = runCatching { LockPolicyEngine.hasQueuedItems(app) }
             .getOrDefault(false)
         if (!hasQueue && !hasAnyActiveTimer(app)) {
             runCatching { alarmManager.cancel(pendingIntent) }

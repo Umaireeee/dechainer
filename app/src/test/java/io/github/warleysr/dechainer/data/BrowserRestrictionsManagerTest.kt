@@ -232,14 +232,7 @@ class BrowserRestrictionsManagerTest {
                 arrayOf("*"),
                 applied.getStringArray(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY)
             )
-            assertArrayEquals(
-                arrayOf(
-                    "fkgkibajhfbepljeaefdnfnegdcjomkh;https://cdn.jsdelivr.net/gh/gorhill/uBlock@master/dist/chromium/update.xml",
-                    "khncfooichmfjbepaaaebmommgaepoid;https://clients2.google.com/service/update2/crx",
-                    "ojhbilcpmgdaaollkmdnhalkakdijonl;https://clients2.google.com/service/update2/crx"
-                ),
-                applied.getStringArray(BrowserRestrictionsManager.EXTENSION_INSTALL_FORCELIST_KEY)
-            )
+            assertFalse(applied.containsKey("ExtensionInstallForcelist"))
             assertArrayEquals(
                 arrayOf(
                     "jlbggdgofbcndkkdimpeccablefilpkm",
@@ -277,7 +270,7 @@ class BrowserRestrictionsManagerTest {
         manager.applyRestrictions()
 
         val applied = dpm.getApplicationRestrictions(DeviceAdmin.component, chrome)
-        assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_INSTALL_FORCELIST_KEY))
+        assertFalse(applied.containsKey("ExtensionInstallForcelist"))
         assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_INSTALL_ALLOWLIST_KEY))
         assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY))
         assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_DEVELOPER_MODE_SETTINGS_KEY))

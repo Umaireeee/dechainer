@@ -36,6 +36,8 @@ import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.AppRepository
 import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
+import io.github.warleysr.dechainer.data.SuspensionCoordinator
+import io.github.warleysr.dechainer.data.SuspensionCoordinator.HoldReason
 import io.github.warleysr.dechainer.screens.common.NoDeviceOwnerPrivileges
 import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
@@ -160,7 +162,7 @@ fun AppsScreen(
         viewModel.apps, viewModel.groups, searchQuery, showSystemApps, selectedGroupFilter, launchablePackages
     ) {
         viewModel.apps.filter {
-            (showSystemApps || it.packageName in launchablePackages) &&
+            (showSystemApps || it.packageName in launchablePackages || it.isHidden) &&
             (it.name.contains(searchQuery, ignoreCase = true) ||
             it.packageName.contains(searchQuery, ignoreCase = true)) &&
             (selectedGroupFilter == null ||
@@ -316,7 +318,14 @@ fun AppsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(filteredApps, key = { it.packageName }) { app ->
-                    AppRow(app, viewModel, usageRefreshTick, countdownTick, pendingItems) { selectedApp = app }
+                    AppRow(
+                        app,
+                        viewModel,
+                        usageRefreshTick,
+                        countdownTick,
+                        pendingItems,
+                        viewModel.refreshTick
+                    ) { selectedApp = app }
                 }
             }
         }
@@ -349,6 +358,17 @@ fun AppsScreen(
                 ) { viewModel.setUpdateBlocked(app.packageName, newValue) }
                 selectedApp = null
             },
+            onToggleHidden = {
+                val newValue = !app.isHidden
+                recoveryGate.change(
+                    loosening = app.isHidden,
+                    actionType = LockPolicyEngine.ACTION_SET_APP_HIDDEN,
+                    targetKey = app.packageName,
+                    label = app.name,
+                    payload = LockPolicyEngine.payload(newValue, app.isHidden)
+                ) { viewModel.setAppHidden(app.packageName, newValue) }
+                selectedApp = null
+            },
             onSuspend = {
                 val newValue = !app.isSuspended
                 val quarantined = io.github.warleysr.dechainer.data.AutoQuarantineManager.isQuarantined(context, app.packageName)
@@ -366,7 +386,7 @@ fun AppsScreen(
                     if (quarantined && !newValue) {
                         io.github.warleysr.dechainer.data.AutoQuarantineManager
                             .approveAndUnsuspend(context, app.packageName)
-                        viewModel.loadApps()
+                        viewModel.loadApps(forceRefresh = true)
                     } else {
                         viewModel.suspendApp(app.packageName, newValue)
                     }
@@ -618,6 +638,7 @@ fun AppRow(
     usageRefreshTick: Int = 0,
     countdownTick: Long = 0L,
     pendingItems: List<LockPolicyEngine.PendingUnlockItem> = emptyList(),
+    refreshTick: Int = 0,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -655,6 +676,13 @@ fun AppRow(
     val quarantined = remember(app.packageName, viewModel.apps) {
         AutoQuarantineManager.isQuarantined(context, app.packageName)
     }
+    val holdReasons = remember(app, refreshTick) {
+        if (app.isSuspended) SuspensionCoordinator.getHolds(context, app.packageName) else emptySet()
+    }
+    val holdReasonText = holdReasons
+        .sortedBy { it.ordinal }
+        .map { context.getString(holdReasonRes(it)) }
+        .joinToString(", ")
     val pendingCountdowns = remember(app.packageName, group?.id, pendingItems, countdownTick) {
 
         val targetKeys = buildSet {
@@ -747,8 +775,15 @@ fun AppRow(
                     )
                 }
 
-                val hasBadges = app.isUninstallBlocked || app.isUpdateBlocked || app.isSuspended ||
-                    quarantined || pendingCountdowns.isNotEmpty()
+                val hasBadges = app.isUninstallBlocked || app.isUpdateBlocked || app.isHidden ||
+                    app.isSuspended || quarantined || pendingCountdowns.isNotEmpty()
+                if (app.isSuspended && holdReasonText.isNotBlank()) {
+                    Text(
+                        text = stringResource(R.string.suspension_hold_reasons, holdReasonText),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 if (hasBadges) {
                     Spacer(modifier = Modifier.height(4.dp))
                     FlowRow(
@@ -761,6 +796,13 @@ fun AppRow(
                                 text = stringResource(R.string.quarantined_label),
                                 containerColor = MaterialTheme.colorScheme.errorContainer,
                                 contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        if (app.isHidden) {
+                            StatusBadge(
+                                text = stringResource(R.string.app_hidden_label),
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
                         if (app.isUninstallBlocked) {
@@ -837,8 +879,17 @@ fun AppActionDialog(
     onSetTimeWindows: () -> Unit,
     onSetGroup: () -> Unit,
     currentGroupName: String?,
-    onManageRestrictions: () -> Unit
+    onManageRestrictions: () -> Unit,
+    onToggleHidden: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val holdReasons = remember(app) {
+        if (app.isSuspended) SuspensionCoordinator.getHolds(context, app.packageName) else emptySet()
+    }
+    val holdReasonText = holdReasons
+        .sortedBy { it.ordinal }
+        .map { context.getString(holdReasonRes(it)) }
+        .joinToString(", ")
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
@@ -872,6 +923,15 @@ fun AppActionDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+
+                if (app.isSuspended && holdReasonText.isNotBlank()) {
+                    Text(
+                        text = stringResource(R.string.suspension_hold_reasons, holdReasonText),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+                    )
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(bottom = 4.dp))
@@ -928,9 +988,29 @@ fun AppActionDialog(
                     pendingActionType = LockPolicyEngine.ACTION_SET_UPDATE_BLOCKED,
                     pendingTargetKey = app.packageName
                 )
+                AppActionItem(
+                    icon = if (app.isHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                    label = if (app.isHidden) stringResource(R.string.show_app) else stringResource(R.string.hide_app),
+                    onClick = onToggleHidden,
+                    pendingActionType = LockPolicyEngine.ACTION_SET_APP_HIDDEN,
+                    pendingTargetKey = app.packageName
+                )
             }
         }
     }
+}
+
+private fun holdReasonRes(reason: HoldReason): Int = when (reason) {
+    HoldReason.MANUAL -> R.string.suspension_reason_manual
+    HoldReason.TIME_LIMIT -> R.string.suspension_reason_time_limit
+    HoldReason.TIME_WINDOW -> R.string.suspension_reason_time_window
+    HoldReason.BACKGROUND_MEDIA -> R.string.suspension_reason_background_media
+    HoldReason.BOOT_LOCK -> R.string.hold_reason_boot_lock
+    HoldReason.UNSUPPORTED_BROWSER -> R.string.suspension_reason_browser_unsupported
+    HoldReason.QUARANTINE -> R.string.suspension_reason_quarantine
+    HoldReason.WATCHDOG -> R.string.hold_reason_watchdog
+    HoldReason.SPAM -> R.string.suspension_reason_blocked_activity_spam
+    HoldReason.IMPULSE -> R.string.suspension_reason_impulse
 }
 
 @Composable

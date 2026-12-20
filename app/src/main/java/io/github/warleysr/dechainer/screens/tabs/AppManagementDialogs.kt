@@ -41,6 +41,10 @@ fun AppManagementDialogs(
     var showEditGroupDialog by remember { mutableStateOf<AppGroup?>(null) }
     var showNotificationAccessDialog by remember { mutableStateOf(false) }
     val recoveryGate = rememberRecoveryGate()
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
+    LaunchedEffect(pendingItems) {
+        viewModel.loadApps(forceRefresh = true)
+    }
 
     fun applyTrackBackgroundMedia(app: AppItem, enabled: Boolean) {
         recoveryGate.change(
@@ -93,6 +97,17 @@ fun AppManagementDialogs(
                 ) { viewModel.setUpdateBlocked(app.packageName, newValue) }
                 onDismissSelectedApp()
             },
+            onToggleHidden = {
+                val newValue = !app.isHidden
+                recoveryGate.change(
+                    loosening = app.isHidden,
+                    actionType = LockPolicyEngine.ACTION_SET_APP_HIDDEN,
+                    targetKey = app.packageName,
+                    label = app.name,
+                    payload = LockPolicyEngine.payload(newValue, app.isHidden)
+                ) { viewModel.setAppHidden(app.packageName, newValue) }
+                onDismissSelectedApp()
+            },
             onSuspend = {
                 val newValue = !app.isSuspended
                 val quarantined = io.github.warleysr.dechainer.data.AutoQuarantineManager.isQuarantined(context, app.packageName)
@@ -110,7 +125,7 @@ fun AppManagementDialogs(
                     if (quarantined && !newValue) {
                         io.github.warleysr.dechainer.data.AutoQuarantineManager
                             .approveAndUnsuspend(context, app.packageName)
-                        viewModel.loadApps()
+                        viewModel.loadApps(forceRefresh = true)
                     } else {
                         viewModel.suspendApp(app.packageName, newValue)
                     }

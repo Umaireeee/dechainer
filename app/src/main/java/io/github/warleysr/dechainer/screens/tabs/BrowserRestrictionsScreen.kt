@@ -399,6 +399,11 @@ fun BrowserPolicyToggles(
             R.string.browser_policy_force_safesearch_desc
         ),
         BrowserPolicyOption(
+            BrowserRestrictionsManager.POLICY_FORCE_YOUTUBE_RESTRICT,
+            R.string.browser_policy_force_youtube_restrict,
+            R.string.browser_policy_force_youtube_restrict_desc
+        ),
+        BrowserPolicyOption(
             BrowserRestrictionsManager.POLICY_DISABLE_DOH,
             R.string.browser_policy_disable_doh,
             R.string.browser_policy_disable_doh_desc

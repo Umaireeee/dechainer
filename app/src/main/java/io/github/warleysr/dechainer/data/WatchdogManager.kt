@@ -192,6 +192,34 @@ object WatchdogManager {
     fun isPackageHeldByWatchdog(context: Context, packageName: String): Boolean =
         packageName in getHeldPackages(context)
 
+    internal fun isHoldExpired(context: Context, packageName: String): Boolean {
+        val app = context.applicationContext
+        val acc = getSuspendedSet(app, Watchdog.ACCESSIBILITY)
+        val media = getSuspendedSet(app, Watchdog.NOTIFICATION)
+        val inAcc = packageName in acc
+        val inMedia = packageName in media
+        if (!inAcc && !inMedia) return false
+        val accActive = inAcc && getPenaltyRemainingMs(app, Watchdog.ACCESSIBILITY) > 0L
+        val mediaActive = inMedia && getPenaltyRemainingMs(app, Watchdog.NOTIFICATION) > 0L
+        return !accActive && !mediaActive
+    }
+
+    internal fun cleanupExpiredMetadata(context: Context, packageName: String) {
+        val app = context.applicationContext
+        val acc = getSuspendedSet(app, Watchdog.ACCESSIBILITY)
+        val media = getSuspendedSet(app, Watchdog.NOTIFICATION)
+        val accActive = packageName in acc && getPenaltyRemainingMs(app, Watchdog.ACCESSIBILITY) > 0L
+        val mediaActive = packageName in media && getPenaltyRemainingMs(app, Watchdog.NOTIFICATION) > 0L
+        val newAcc = if (packageName in acc && !accActive) acc - packageName else acc
+        val newMedia = if (packageName in media && !mediaActive) media - packageName else media
+        if (newAcc != acc || newMedia != media) {
+            prefs(app).edit(commit = true) {
+                putStringSet(KEY_ACC_SUSPENDED, newAcc)
+                putStringSet(KEY_MEDIA_SUSPENDED, newMedia)
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Penalty state / alarms
     // ---------------------------------------------------------------------------------------------
@@ -357,8 +385,6 @@ object WatchdogManager {
             scheduleAlarm(app, Watchdog.ACCESSIBILITY, getPenaltyRemainingMs(app, Watchdog.ACCESSIBILITY))
             return false
         }
-        if (!DechainerAccessibilityService.isEnabledInSettings(app)) return false
-
         cancelAlarm(app, Watchdog.ACCESSIBILITY)
         val held = getSuspendedSet(app, Watchdog.ACCESSIBILITY)
         val mediaHeld = getSuspendedSet(app, Watchdog.NOTIFICATION)
@@ -421,6 +447,11 @@ object WatchdogManager {
             return
         }
         if (!DechainerAccessibilityService.isEnabledInSettings(app)) {
+            val existingRemaining = getPenaltyRemainingMs(app, Watchdog.ACCESSIBILITY)
+            if (existingRemaining > 0L) {
+                scheduleAlarm(app, Watchdog.ACCESSIBILITY, existingRemaining)
+                return
+            }
             // Auto-heal first; reactive suspension penalty only if the heal fails/is unavailable.
             AccessibilityBootProtection.enforceIfUnexpectedlyDisabled(app)
             return
@@ -473,8 +504,6 @@ object WatchdogManager {
             scheduleAlarm(app, Watchdog.NOTIFICATION, getPenaltyRemainingMs(app, Watchdog.NOTIFICATION))
             return false
         }
-        if (!MediaSessionMonitorService.isEnabled(app)) return false
-
         cancelAlarm(app, Watchdog.NOTIFICATION)
         val held = getSuspendedSet(app, Watchdog.NOTIFICATION)
         val accHeld = getSuspendedSet(app, Watchdog.ACCESSIBILITY)
@@ -516,6 +545,11 @@ object WatchdogManager {
         }
         if (AccessibilityBootProtection.tryAutoHealNotificationListener(app)) {
             releaseNotificationPenaltyIfDue(app)
+            return
+        }
+        val existingRemaining = getPenaltyRemainingMs(app, Watchdog.NOTIFICATION)
+        if (existingRemaining > 0L) {
+            scheduleAlarm(app, Watchdog.NOTIFICATION, existingRemaining)
             return
         }
         enforceNotificationPenalty(app)
@@ -561,17 +595,13 @@ object WatchdogManager {
         }
         when (watchdog) {
             Watchdog.ACCESSIBILITY -> {
-                if (DechainerAccessibilityService.isEnabledInSettings(app)) {
-                    releaseAccessibilityPenaltyIfDue(app)
-                }
+                releaseAccessibilityPenaltyIfDue(app)
             }
             Watchdog.NOTIFICATION -> {
-                if (MediaSessionMonitorService.isEnabled(app)) {
-                    releaseNotificationPenaltyIfDue(app)
-                } else if (!hasAnyBackgroundMediaTracking(app)) {
+                if (!hasAnyBackgroundMediaTracking(app)) {
                     clearNotificationPenalty(app)
                 } else {
-                    scheduleNotificationGate(app)
+                    releaseNotificationPenaltyIfDue(app)
                 }
             }
         }
@@ -586,10 +616,12 @@ object WatchdogManager {
         Watchdog.ACCESSIBILITY.let { watchdog ->
             val remaining = getPenaltyRemainingMs(app, watchdog)
             if (remaining > 0L) scheduleAlarm(app, watchdog, remaining)
+            else if (getSuspendedSet(app, watchdog).isNotEmpty()) releaseAccessibilityPenaltyIfDue(app)
         }
         Watchdog.NOTIFICATION.let { watchdog ->
             val remaining = getPenaltyRemainingMs(app, watchdog)
             if (remaining > 0L) scheduleAlarm(app, watchdog, remaining)
+            else if (getSuspendedSet(app, watchdog).isNotEmpty()) releaseNotificationPenaltyIfDue(app)
         }
     }
 

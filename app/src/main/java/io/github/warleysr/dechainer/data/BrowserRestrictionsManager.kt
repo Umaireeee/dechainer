@@ -24,7 +24,7 @@ class BrowserRestrictionsManager(
 
     companion object {
         const val EXTENSION_INSTALL_BLOCKLIST_KEY = "ExtensionInstallBlocklist"
-        const val EXTENSION_INSTALL_FORCELIST_KEY = "ExtensionInstallForcelist"
+        private const val LEGACY_EXTENSION_INSTALL_FORCELIST_KEY = "ExtensionInstallForcelist"
         const val EXTENSION_INSTALL_ALLOWLIST_KEY = "ExtensionInstallAllowlist"
         const val EXTENSION_DEVELOPER_MODE_SETTINGS_KEY = "ExtensionDeveloperModeSettings"
         const val EXTENSION_DEVELOPER_MODE_DISABLED = 1
@@ -33,6 +33,7 @@ class BrowserRestrictionsManager(
         const val URL_BLOCKLIST_KEY = "URLBlocklist"
         const val FORCE_GOOGLE_SAFE_SEARCH_KEY = "ForceGoogleSafeSearch"
         const val FORCE_YOUTUBE_RESTRICT_KEY = "ForceYouTubeRestrict"
+        const val FORCE_YOUTUBE_RESTRICT_STRICT = 2
         const val DNS_OVER_HTTPS_MODE_KEY = "DnsOverHttpsMode"
         const val DNS_OVER_HTTPS_MODE_OFF = "off"
         const val BRAVE_VPN_DISABLED_KEY = "BraveVPNDisabled"
@@ -43,6 +44,7 @@ class BrowserRestrictionsManager(
         const val POLICY_LOCK_EXTENSIONS = "policy_lock_extensions"
         const val POLICY_DISABLE_INCOGNITO = "policy_disable_incognito"
         const val POLICY_FORCE_SAFESEARCH = "policy_force_safesearch"
+        const val POLICY_FORCE_YOUTUBE_RESTRICT = "policy_force_youtube_restrict"
         const val POLICY_DISABLE_DOH = "policy_disable_doh"
 
         const val TITANIUM_BROWSER_PACKAGE = "io.github.jqssun.helium"
@@ -69,12 +71,6 @@ class BrowserRestrictionsManager(
             "chrome.google.com/webstore"
         )
 
-        val LOCKED_EXTENSION_FORCELIST: List<String> = listOf(
-            "fkgkibajhfbepljeaefdnfnegdcjomkh;https://cdn.jsdelivr.net/gh/gorhill/uBlock@master/dist/chromium/update.xml",
-            "khncfooichmfjbepaaaebmommgaepoid;https://clients2.google.com/service/update2/crx",
-            "ojhbilcpmgdaaollkmdnhalkakdijonl;https://clients2.google.com/service/update2/crx"
-        )
-
         val LOCKED_EXTENSION_ALLOWLIST: List<String> = listOf(
             "jlbggdgofbcndkkdimpeccablefilpkm",
             "fkgkibajhfbepljeaefdnfnegdcjomkh",
@@ -86,6 +82,7 @@ class BrowserRestrictionsManager(
             POLICY_LOCK_EXTENSIONS,
             POLICY_DISABLE_INCOGNITO,
             POLICY_FORCE_SAFESEARCH,
+            POLICY_FORCE_YOUTUBE_RESTRICT,
             POLICY_DISABLE_DOH
         )
     }
@@ -269,6 +266,7 @@ class BrowserRestrictionsManager(
         val lockExtensions = isPolicyEnabled(POLICY_LOCK_EXTENSIONS)
         val disableIncognito = isPolicyEnabled(POLICY_DISABLE_INCOGNITO)
         val forceSafeSearch = isPolicyEnabled(POLICY_FORCE_SAFESEARCH)
+        val forceYouTubeRestrict = isPolicyEnabled(POLICY_FORCE_YOUTUBE_RESTRICT)
         val disableDoh = isPolicyEnabled(POLICY_DISABLE_DOH)
 
         val blockedSites = mutableSetOf<String>()
@@ -300,11 +298,12 @@ class BrowserRestrictionsManager(
             // Rebuild managed policy keys from scratch so turning a toggle off actually clears it.
             browserRestrictions.remove(URL_BLOCKLIST_KEY)
             browserRestrictions.remove(EXTENSION_INSTALL_BLOCKLIST_KEY)
-            browserRestrictions.remove(EXTENSION_INSTALL_FORCELIST_KEY)
+            browserRestrictions.remove(LEGACY_EXTENSION_INSTALL_FORCELIST_KEY)
             browserRestrictions.remove(EXTENSION_INSTALL_ALLOWLIST_KEY)
             browserRestrictions.remove(EXTENSION_DEVELOPER_MODE_SETTINGS_KEY)
             browserRestrictions.remove(INCOGNITO_MODE_AVAILABILITY_KEY)
             browserRestrictions.remove(FORCE_GOOGLE_SAFE_SEARCH_KEY)
+            browserRestrictions.remove(FORCE_YOUTUBE_RESTRICT_KEY)
             browserRestrictions.remove(DNS_OVER_HTTPS_MODE_KEY)
             browserRestrictions.remove(BRAVE_VPN_DISABLED_KEY)
             browserRestrictions.remove(TOR_DISABLED_KEY)
@@ -314,10 +313,6 @@ class BrowserRestrictionsManager(
             }
             if (lockExtensions) {
                 browserRestrictions.putStringArray(EXTENSION_INSTALL_BLOCKLIST_KEY, arrayOf("*"))
-                browserRestrictions.putStringArray(
-                    EXTENSION_INSTALL_FORCELIST_KEY,
-                    LOCKED_EXTENSION_FORCELIST.toTypedArray()
-                )
                 browserRestrictions.putStringArray(
                     EXTENSION_INSTALL_ALLOWLIST_KEY,
                     LOCKED_EXTENSION_ALLOWLIST.toTypedArray()
@@ -329,6 +324,12 @@ class BrowserRestrictionsManager(
             }
             if (forceSafeSearch) {
                 browserRestrictions.putBoolean(FORCE_GOOGLE_SAFE_SEARCH_KEY, true)
+            }
+            if (forceYouTubeRestrict) {
+                browserRestrictions.putInt(
+                    FORCE_YOUTUBE_RESTRICT_KEY,
+                    FORCE_YOUTUBE_RESTRICT_STRICT
+                )
             }
             if (disableDoh) {
                 browserRestrictions.putString(DNS_OVER_HTTPS_MODE_KEY, DNS_OVER_HTTPS_MODE_OFF)

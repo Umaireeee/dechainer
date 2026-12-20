@@ -1,6 +1,7 @@
 package io.github.warleysr.dechainer.viewmodels
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -23,6 +24,9 @@ class AppsViewModel : ViewModel() {
     var isLoading by mutableStateOf(false)
         private set
 
+    var refreshTick by mutableIntStateOf(0)
+        private set
+
     var groups by mutableStateOf<List<AppGroup>>(emptyList())
         private set
 
@@ -41,6 +45,7 @@ class AppsViewModel : ViewModel() {
                     emptyList()
                 }
             }
+            refreshTick++
             isLoading = false
         }
     }
@@ -63,6 +68,15 @@ class AppsViewModel : ViewModel() {
         }
     }
 
+    fun setAppHidden(packageName: String, hidden: Boolean) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { AppRepository.setAppHidden(packageName, hidden) }
+            }
+            loadApps(forceRefresh = true)
+        }
+    }
+
     fun setUpdateBlocked(packageName: String, block: Boolean) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -75,11 +89,13 @@ class AppsViewModel : ViewModel() {
     fun setAppTimeLimit(packageName: String, limit: TimeLimit) {
         AppRepository.setAppTimeLimit(packageName, limit)
         apps = apps.map { if (it.packageName == packageName) it.copy(timeLimit = limit) else it }
+        loadApps(forceRefresh = true)
     }
 
     fun setAppTrackBackgroundMedia(packageName: String, enabled: Boolean) {
         AppRepository.setAppTrackBackgroundMedia(packageName, enabled)
         apps = apps.map { if (it.packageName == packageName) it.copy(trackBackgroundMedia = enabled) else it }
+        loadApps(forceRefresh = true)
     }
 
     fun getAppUsage(packageName: String, inMinutes: Boolean = false): Long {
@@ -98,6 +114,7 @@ class AppsViewModel : ViewModel() {
     fun setAppTimeWindows(packageName: String, windows: TimeWindows) {
         AppRepository.setAppTimeWindows(packageName, windows)
         apps = apps.map { if (it.packageName == packageName) it.copy(timeWindows = windows) else it }
+        loadApps(forceRefresh = true)
     }
 
     fun setAppTimeWindows(packageName: String, windows: List<TimeWindow>) {
@@ -119,6 +136,7 @@ class AppsViewModel : ViewModel() {
     fun deleteGroup(groupId: String) {
         AppGroupRepository.deleteGroup(groupId)
         loadGroups()
+        loadApps(forceRefresh = true)
     }
 
     fun renameGroup(groupId: String, name: String) {
@@ -129,16 +147,19 @@ class AppsViewModel : ViewModel() {
     fun setGroupTimeLimit(groupId: String, limit: TimeLimit) {
         AppGroupRepository.setGroupTimeLimit(groupId, limit)
         loadGroups()
+        loadApps(forceRefresh = true)
     }
 
     fun setGroupTimeWindows(groupId: String, windows: TimeWindows) {
         AppGroupRepository.setGroupTimeWindows(groupId, windows)
         loadGroups()
+        loadApps(forceRefresh = true)
     }
 
     fun setGroupTrackBackgroundMedia(groupId: String, enabled: Boolean) {
         AppGroupRepository.setGroupTrackBackgroundMedia(groupId, enabled)
         loadGroups()
+        loadApps(forceRefresh = true)
     }
 
     fun setGroupTimeWindows(groupId: String, windows: List<TimeWindow>) {
@@ -148,11 +169,13 @@ class AppsViewModel : ViewModel() {
     fun setGroupPackages(groupId: String, packageNames: Set<String>) {
         AppGroupRepository.setGroupPackages(groupId, packageNames)
         loadGroups()
+        loadApps(forceRefresh = true)
     }
 
     fun setPackageGroup(packageName: String, groupId: String?) {
         AppGroupRepository.setPackageGroup(packageName, groupId)
         loadGroups()
+        loadApps(forceRefresh = true)
     }
 
     fun getGroupUsage(groupId: String, inMinutes: Boolean = false): Long {
