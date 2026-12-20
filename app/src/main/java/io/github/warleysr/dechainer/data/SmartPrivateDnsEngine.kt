@@ -1,0 +1,588 @@
+package io.github.warleysr.dechainer.data
+
+import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Network
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+
+data class SmartDnsProvider(
+    val id: String,
+    val name: String,
+    val host: String,
+    val ipv4: String,
+    val flexible: Boolean
+) {
+    val strictFallback: Boolean get() = !flexible
+}
+
+val SMART_DNS_PROVIDERS: List<SmartDnsProvider> = listOf(
+    SmartDnsProvider(
+        id = "cloudflare_family",
+        name = "Cloudflare for Families",
+        host = "family.cloudflare-dns.com",
+        ipv4 = "1.1.1.3",
+        flexible = true
+    ),
+    SmartDnsProvider(
+        id = "cleanbrowsing_adult",
+        name = "CleanBrowsing Adult",
+        host = "adult-filter-dns.cleanbrowsing.org",
+        ipv4 = "185.228.168.10",
+        flexible = true
+    ),
+    SmartDnsProvider(
+        id = "controld_family",
+        name = "Control D Family",
+        host = "family.freedns.controld.com",
+        ipv4 = "76.76.2.4",
+        flexible = true
+    ),
+    SmartDnsProvider(
+        id = "adguard_family",
+        name = "AdGuard Family",
+        host = "family.adguard-dns.com",
+        ipv4 = "94.140.14.15",
+        flexible = true
+    ),
+    SmartDnsProvider(
+        id = "cleanbrowsing_family",
+        name = "CleanBrowsing Family",
+        host = "family-filter-dns.cleanbrowsing.org",
+        ipv4 = "185.228.168.168",
+        flexible = false
+    )
+)
+
+val SMART_DNS_REACHABILITY_TARGETS: List<Pair<String, Int>> = listOf(
+    "1.1.1.1" to 443,
+    "8.8.8.8" to 443
+)
+
+data class DnsProbeResult(
+    val reachable: Boolean,
+    val latencyMs: Long? = null
+)
+
+data class SmartDnsProviderStatus(
+    val provider: SmartDnsProvider,
+    val checked: Boolean = false,
+    val reachable: Boolean? = null,
+    val latencyMs: Long? = null
+)
+
+enum class SmartDnsTrigger {
+    STARTUP,
+    NETWORK_CHANGE,
+    SCREEN_ON,
+    MANUAL,
+    PERIODIC
+}
+
+enum class SmartDnsCheckOutcome {
+    DISABLED,
+    STAYED,
+    APPLIED,
+    PROMOTED,
+    FAILOVER,
+    FAILOVER_FAILED,
+    KEPT_LOCKED,
+    ENTERED_FALLBACK,
+    IN_FALLBACK,
+    FALLBACK_FAILED,
+    RELOCKED_FROM_FALLBACK,
+    RELOCK_FAILED
+}
+
+interface DnsProbe {
+    suspend fun probe(provider: SmartDnsProvider): DnsProbeResult
+}
+
+interface InternetReachabilityProbe {
+    suspend fun isOnline(): Boolean
+}
+
+interface PrivateDnsSetter {
+    fun setSpecifiedHost(host: String): Boolean
+    fun setOpportunistic(): Boolean
+}
+
+/**
+ * Pure failover/promotion state machine for Smart Private DNS. All Android I/O is behind the
+ * probe/setter interfaces so the policy is unit-testable.
+ */
+class SmartPrivateDnsController(
+    val providers: List<SmartDnsProvider> = SMART_DNS_PROVIDERS,
+    private val probe: DnsProbe,
+    private val reachability: InternetReachabilityProbe,
+    private val setter: PrivateDnsSetter,
+    initialEnabled: Boolean = true,
+    initialActiveIndex: Int? = null,
+    initialFallbackActive: Boolean = false
+) {
+    var enabled: Boolean = initialEnabled
+        private set
+
+    var activeIndex: Int? = initialActiveIndex?.takeIf { it in providers.indices }
+        private set
+
+    var fallbackActive: Boolean = initialFallbackActive
+        private set
+
+    var consecutiveActiveFailures: Int = 0
+        private set
+
+    var lastTrigger: SmartDnsTrigger? = null
+        private set
+
+    var lastProbeAtMs: Long? = null
+        private set
+
+    private var statuses: List<SmartDnsProviderStatus> = providers.map { SmartDnsProviderStatus(it) }
+    val currentStatuses: List<SmartDnsProviderStatus> get() = statuses
+
+    fun updateEnabled(enabled: Boolean) {
+        this.enabled = enabled
+        if (!enabled) {
+            fallbackActive = false
+            consecutiveActiveFailures = 0
+        }
+    }
+
+    /** Manual safe-provider switch. Always applies the specified host immediately. */
+    fun selectProvider(index: Int): Boolean {
+        if (index !in providers.indices) return false
+        val applied = setter.setSpecifiedHost(providers[index].host)
+        if (applied) {
+            activeIndex = index
+            fallbackActive = false
+            consecutiveActiveFailures = 0
+        }
+        return applied
+    }
+
+    suspend fun check(trigger: SmartDnsTrigger): SmartDnsCheckOutcome {
+        if (!enabled) return SmartDnsCheckOutcome.DISABLED
+
+        val results = coroutineScope {
+            providers.map { provider ->
+                async {
+                    runCatching { probe.probe(provider) }.getOrElse {
+                        DnsProbeResult(reachable = false)
+                    }
+                }
+            }.awaitAll()
+        }
+
+        statuses = providers.mapIndexed { index, provider ->
+            val result = results[index]
+            SmartDnsProviderStatus(
+                provider = provider,
+                checked = true,
+                reachable = result.reachable,
+                latencyMs = result.latencyMs
+            )
+        }
+        lastTrigger = trigger
+        lastProbeAtMs = System.currentTimeMillis()
+
+        val healthyIndices = results.indices.filter { results[it].reachable }
+
+        if (healthyIndices.isNotEmpty()) {
+            val highestHealthy = healthyIndices.first()
+            val previous = activeIndex
+
+            if (fallbackActive) {
+                val applied = applySpecified(highestHealthy)
+                fallbackActive = false
+                consecutiveActiveFailures = 0
+                return if (applied) SmartDnsCheckOutcome.RELOCKED_FROM_FALLBACK
+                else SmartDnsCheckOutcome.RELOCK_FAILED
+            }
+
+            if (previous == null) {
+                applySpecified(highestHealthy)
+                consecutiveActiveFailures = 0
+                return SmartDnsCheckOutcome.APPLIED
+            }
+
+            val activeHealthy = results.getOrNull(previous)?.reachable == true
+            if (!activeHealthy) {
+                consecutiveActiveFailures++
+                val immediateFailover = trigger == SmartDnsTrigger.NETWORK_CHANGE ||
+                    trigger == SmartDnsTrigger.MANUAL ||
+                    trigger == SmartDnsTrigger.STARTUP
+                if (consecutiveActiveFailures >= 2 || immediateFailover) {
+                    val applied = applySpecified(highestHealthy)
+                    consecutiveActiveFailures = 0
+                    return if (applied) SmartDnsCheckOutcome.FAILOVER
+                    else SmartDnsCheckOutcome.FAILOVER_FAILED
+                }
+                // One failure only: keep the last safe host locked until the second failure.
+                setter.setSpecifiedHost(providers[previous].host)
+                return SmartDnsCheckOutcome.KEPT_LOCKED
+            }
+
+            consecutiveActiveFailures = 0
+            if (highestHealthy != previous) {
+                val applied = applySpecified(highestHealthy)
+                return if (applied) SmartDnsCheckOutcome.PROMOTED
+                else SmartDnsCheckOutcome.KEPT_LOCKED
+            }
+            setter.setSpecifiedHost(providers[previous].host)
+            return SmartDnsCheckOutcome.STAYED
+        }
+
+        // All five port-853 probes failed.
+        if (activeIndex != null) consecutiveActiveFailures++
+        val online = runCatching { reachability.isOnline() }.getOrDefault(false)
+
+        if (online) {
+            if (!fallbackActive) {
+                val ok = setter.setOpportunistic()
+                if (ok) {
+                    fallbackActive = true
+                    return SmartDnsCheckOutcome.ENTERED_FALLBACK
+                }
+                return SmartDnsCheckOutcome.FALLBACK_FAILED
+            }
+            return SmartDnsCheckOutcome.IN_FALLBACK
+        }
+
+        // Offline / Airplane Mode: never fall back to Opportunistic; keep the last safe DNS locked.
+        val keepIndex = activeIndex ?: 0
+        applySpecified(keepIndex)
+        fallbackActive = false
+        return SmartDnsCheckOutcome.KEPT_LOCKED
+    }
+
+    private fun applySpecified(index: Int): Boolean {
+        val provider = providers.getOrNull(index) ?: return false
+        val applied = setter.setSpecifiedHost(provider.host)
+        if (applied) {
+            activeIndex = index
+            fallbackActive = false
+        }
+        return applied
+    }
+}
+
+class DirectDotProber(
+    private val timeoutMs: Int = 2500,
+    private val queryHost: String = "example.com",
+    private val sslContext: SSLContext = SSLContext.getDefault()
+) : DnsProbe {
+
+    override suspend fun probe(provider: SmartDnsProvider): DnsProbeResult = withContext(Dispatchers.IO) {
+        var socket: SSLSocket? = null
+        try {
+            val startNs = System.nanoTime()
+            val raw = sslContext.socketFactory.createSocket() as SSLSocket
+            socket = raw
+            raw.soTimeout = timeoutMs
+            raw.connect(InetSocketAddress(provider.ipv4, 853), timeoutMs)
+
+            val params = raw.sslParameters
+            params.serverNames = listOf(SNIHostName(provider.host))
+            raw.sslParameters = params
+            raw.startHandshake()
+
+            val query = buildDnsQuery(queryHost)
+            val output = raw.outputStream
+            output.write((query.size shr 8) and 0xFF)
+            output.write(query.size and 0xFF)
+            output.write(query)
+            output.flush()
+
+            val input = DataInputStream(raw.inputStream)
+            val responseLength = input.readUnsignedShort()
+            if (responseLength !in 12..4096) return@withContext DnsProbeResult(false)
+            val response = ByteArray(responseLength)
+            input.readFully(response)
+
+            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            val responseId = ((response[0].toInt() and 0xFF) shl 8) or (response[1].toInt() and 0xFF)
+            val isDnsResponse = (response[2].toInt() and 0x80) != 0
+            if (responseId == DNS_QUERY_ID && isDnsResponse) {
+                DnsProbeResult(reachable = true, latencyMs = elapsedMs)
+            } else {
+                DnsProbeResult(reachable = false)
+            }
+        } catch (_: Throwable) {
+            DnsProbeResult(reachable = false)
+        } finally {
+            runCatching { socket?.close() }
+        }
+    }
+
+    private fun buildDnsQuery(host: String): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write((DNS_QUERY_ID shr 8) and 0xFF)
+        out.write(DNS_QUERY_ID and 0xFF)
+        // Standard query, recursion desired.
+        out.write(0x01)
+        out.write(0x00)
+        // QDCOUNT = 1, ANCOUNT/NSCOUNT/ARCOUNT = 0.
+        out.write(0x00)
+        out.write(0x01)
+        repeat(6) { out.write(0x00) }
+        host.split('.').forEach { label ->
+            val bytes = label.toByteArray(Charsets.US_ASCII)
+            out.write(bytes.size)
+            out.write(bytes)
+        }
+        out.write(0x00)
+        // QTYPE A, QCLASS IN.
+        out.write(0x00)
+        out.write(0x01)
+        out.write(0x00)
+        out.write(0x01)
+        return out.toByteArray()
+    }
+
+    private companion object {
+        const val DNS_QUERY_ID = 0x4D2F
+    }
+}
+
+/** Direct non-DNS TCP reachability test to literal IPs; proves internet without using DNS. */
+class SocketReachabilityProbe(
+    private val timeoutMs: Int = 2500,
+    private val targets: List<Pair<String, Int>> = SMART_DNS_REACHABILITY_TARGETS
+) : InternetReachabilityProbe {
+
+    override suspend fun isOnline(): Boolean = withContext(Dispatchers.IO) {
+        targets.any { (ip, port) ->
+            runCatching {
+                Socket().use { socket ->
+                    socket.soTimeout = timeoutMs
+                    socket.connect(InetSocketAddress(ip, port), timeoutMs)
+                }
+                true
+            }.getOrDefault(false)
+        }
+    }
+}
+
+private class AndroidPrivateDnsSetter : PrivateDnsSetter {
+    override fun setSpecifiedHost(host: String): Boolean = runCatching {
+        DeviceAdmin.policyManager.setGlobalPrivateDnsModeSpecifiedHost(
+            DeviceAdmin.component,
+            host
+        ) == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR
+    }.getOrDefault(false)
+
+    override fun setOpportunistic(): Boolean = runCatching {
+        DeviceAdmin.policyManager.setGlobalPrivateDnsModeOpportunistic(DeviceAdmin.component)
+        true
+    }.getOrDefault(false)
+}
+
+data class SmartDnsUiState(
+    val initialized: Boolean = false,
+    val isEnabled: Boolean = false,
+    val isChecking: Boolean = false,
+    val activeIndex: Int? = null,
+    val activeHost: String? = null,
+    val fallbackActive: Boolean = false,
+    val providers: List<SmartDnsProviderStatus> = SMART_DNS_PROVIDERS.map { SmartDnsProviderStatus(it) },
+    val lastCheckedAtMs: Long? = null
+)
+
+object SmartPrivateDnsEngine {
+    const val SMART_DNS_TARGET_KEY = "private_dns_smart"
+    private const val PREFS_NAME = "smart_private_dns_prefs"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_ACTIVE_INDEX = "active_index"
+    private const val KEY_FALLBACK_ACTIVE = "fallback_active"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
+    private val _state = MutableStateFlow(SmartDnsUiState())
+    val state: StateFlow<SmartDnsUiState> = _state.asStateFlow()
+
+    private var appContext: Context? = null
+    private var prefs: SharedPreferences? = null
+    private var controller: SmartPrivateDnsController? = null
+    private var monitoringStarted = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var screenReceiver: BroadcastReceiver? = null
+
+    fun ensureStarted(context: Context) {
+        synchronized(this) {
+            if (controller != null) return
+            val app = context.applicationContext
+            appContext = app
+            prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val stored = prefs
+            val enabled = stored?.getBoolean(KEY_ENABLED, false) ?: false
+            val activeIndex = stored?.getInt(KEY_ACTIVE_INDEX, -1)
+                ?.takeIf { it >= 0 && it < SMART_DNS_PROVIDERS.size }
+            val fallback = stored?.getBoolean(KEY_FALLBACK_ACTIVE, false) ?: false
+            val created = SmartPrivateDnsController(
+                probe = DirectDotProber(),
+                reachability = SocketReachabilityProbe(),
+                setter = AndroidPrivateDnsSetter(),
+                initialEnabled = enabled,
+                initialActiveIndex = activeIndex,
+                initialFallbackActive = fallback
+            )
+            controller = created
+            publish(created)
+            startMonitoring(app)
+            if (enabled) {
+                scope.launch { runCheck(app, SmartDnsTrigger.STARTUP) }
+            }
+        }
+    }
+
+    fun onAppResume(context: Context) {
+        ensureStarted(context)
+        val app = context.applicationContext
+        triggerCheck(app, SmartDnsTrigger.SCREEN_ON)
+    }
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        ensureStarted(context)
+        val app = context.applicationContext
+        val ctrl = controller ?: return
+        ctrl.updateEnabled(enabled)
+        if (!enabled) {
+            runCatching {
+                DeviceAdmin.policyManager.setGlobalPrivateDnsModeOpportunistic(DeviceAdmin.component)
+            }
+            persist(app, ctrl)
+            publish(ctrl)
+        } else {
+            persist(app, ctrl)
+            publish(ctrl)
+            scope.launch { runCheck(app, SmartDnsTrigger.STARTUP) }
+        }
+    }
+
+    fun selectProvider(context: Context, index: Int): Boolean {
+        ensureStarted(context)
+        val app = context.applicationContext
+        val ctrl = controller ?: return false
+        val applied = ctrl.selectProvider(index)
+        if (applied) {
+            persist(app, ctrl)
+            publish(ctrl)
+        }
+        return applied
+    }
+
+    suspend fun checkNow(context: Context) {
+        ensureStarted(context)
+        val app = context.applicationContext
+        runCheck(app, SmartDnsTrigger.MANUAL)
+    }
+
+    fun triggerCheck(context: Context, trigger: SmartDnsTrigger = SmartDnsTrigger.PERIODIC) {
+        ensureStarted(context)
+        val app = context.applicationContext
+        val ctrl = controller ?: return
+        if (!ctrl.enabled) return
+        scope.launch { runCheck(app, trigger) }
+    }
+
+    private suspend fun runCheck(app: Context, trigger: SmartDnsTrigger) {
+        val ctrl = controller ?: return
+        if (!ctrl.enabled) {
+            publish(ctrl)
+            return
+        }
+        mutex.withLock {
+            if (!ctrl.enabled) {
+                publish(ctrl)
+                return@withLock
+            }
+            _state.value = _state.value.copy(isChecking = true)
+            ctrl.check(trigger)
+            persist(app, ctrl)
+            publish(ctrl)
+        }
+    }
+
+    private fun persist(context: Context, ctrl: SmartPrivateDnsController) {
+        prefs?.edit()?.apply {
+            putBoolean(KEY_ENABLED, ctrl.enabled)
+            putInt(KEY_ACTIVE_INDEX, ctrl.activeIndex ?: -1)
+            putBoolean(KEY_FALLBACK_ACTIVE, ctrl.fallbackActive)
+        }?.apply()
+    }
+
+    private fun publish(ctrl: SmartPrivateDnsController, checking: Boolean = false) {
+        val activeProvider = ctrl.activeIndex?.let { SMART_DNS_PROVIDERS.getOrNull(it) }
+        _state.value = SmartDnsUiState(
+            initialized = true,
+            isEnabled = ctrl.enabled,
+            isChecking = checking,
+            activeIndex = ctrl.activeIndex,
+            activeHost = activeProvider?.host,
+            fallbackActive = ctrl.fallbackActive,
+            providers = ctrl.currentStatuses,
+            lastCheckedAtMs = ctrl.lastProbeAtMs
+        )
+    }
+
+    private fun startMonitoring(context: Context) {
+        if (monitoringStarted) return
+        monitoringStarted = true
+
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        if (cm != null) {
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    triggerCheck(context, SmartDnsTrigger.NETWORK_CHANGE)
+                }
+
+                override fun onLost(network: Network) {
+                    triggerCheck(context, SmartDnsTrigger.NETWORK_CHANGE)
+                }
+            }
+            runCatching { cm.registerDefaultNetworkCallback(callback) }
+                .onSuccess { networkCallback = callback }
+        }
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_SCREEN_ON) {
+                    triggerCheck(context ?: appContext ?: return, SmartDnsTrigger.SCREEN_ON)
+                }
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                IntentFilter(Intent.ACTION_SCREEN_ON),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }.onSuccess { screenReceiver = receiver }
+    }
+}

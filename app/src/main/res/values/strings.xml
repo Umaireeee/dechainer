@@ -978,6 +978,23 @@
     <string name="open_app_info">Open Android App Info</string>
     <string name="open_app_info_desc">Manage Autostart and battery settings</string>
     <string name="suspension_reason_background_media">Background media limit</string>
+    <string name="smart_dns_master_desc">Keeps an adult-filtering DNS-over-TLS provider locked with automatic safe failover. If port 853 is blocked while the internet is still reachable, it temporarily uses Opportunistic DNS and re-locks as soon as a safe provider responds.</string>
+    <string name="smart_dns_off">Off</string>
+    <string name="smart_dns_active_badge">ACTIVE</string>
+    <string name="smart_dns_active_provider">Active: %1$s</string>
+    <string name="smart_dns_checking_short">Checking…</string>
+    <string name="smart_dns_status_checking">Checking providers…</string>
+    <string name="smart_dns_pool_title">5-provider adult-filtering DoT pool</string>
+    <string name="smart_dns_flexible">Flexible</string>
+    <string name="smart_dns_strict_fallback">Strict fallback</string>
+    <string name="smart_dns_latency_ms">%1$d ms</string>
+    <string name="smart_dns_reachable">Online</string>
+    <string name="smart_dns_unreachable">Unreachable</string>
+    <string name="smart_dns_check_switch_now">Check &amp; Switch Now</string>
+    <string name="smart_dns_retry_preferred">Retry Preferred</string>
+    <string name="smart_dns_fallback_banner">Temporary verified-online fallback active: all port-853 DoT probes failed, but direct internet reachability succeeded. Private DNS is temporarily Opportunistic and will re-lock to the highest healthy safe provider as soon as any responds.</string>
+    <string name="smart_dns_subtitle_fallback">Fallback: Opportunistic (online)</string>
+    <string name="smart_dns_subtitle_active">%1$s · %2$d ms</string>
 </resources>
 
 

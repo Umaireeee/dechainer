@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,8 @@ import io.github.warleysr.dechainer.data.DeviceAdmin
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.LockPolicyEngine.LockMode
+import io.github.warleysr.dechainer.data.SMART_DNS_PROVIDERS
+import io.github.warleysr.dechainer.data.SmartPrivateDnsEngine
 import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.screens.common.formatDurationMsShort
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
@@ -78,7 +81,9 @@ fun ConfigTab(
     }
 
     var tick by remember { mutableLongStateOf(0L) }
+    val smartDnsState by SmartPrivateDnsEngine.state.collectAsState()
     LaunchedEffect(Unit) {
+        SmartPrivateDnsEngine.ensureStarted(context)
         while (true) {
             tick++
             delay(1_000L)
@@ -104,6 +109,36 @@ fun ConfigTab(
     }
     val enabledBrowserPolicies = browserFlags.values.count { it }
     val currentDns = remember(tick) { runCatching { viewModel.getPrivateDNS() }.getOrNull() }
+    val smartDnsSubtitle = when {
+        smartDnsState.initialized && smartDnsState.isEnabled -> {
+            if (smartDnsState.fallbackActive) {
+                stringResource(R.string.smart_dns_subtitle_fallback)
+            } else {
+                val activeIndex = smartDnsState.activeIndex
+                val activeProvider = activeIndex?.let { SMART_DNS_PROVIDERS.getOrNull(it) }
+                val latencyMs = activeIndex?.let { smartDnsState.providers.getOrNull(it)?.latencyMs }
+                when {
+                    activeProvider != null && latencyMs != null -> stringResource(
+                        R.string.smart_dns_subtitle_active,
+                        activeProvider.name,
+                        latencyMs.toInt()
+                    )
+                    activeProvider != null -> stringResource(
+                        R.string.smart_dns_active_provider,
+                        activeProvider.name
+                    )
+                    smartDnsState.isChecking -> stringResource(R.string.smart_dns_checking_short)
+                    else -> stringResource(R.string.smart_dns_off)
+                }
+            }
+        }
+        smartDnsState.initialized -> currentDns?.let {
+            stringResource(R.string.private_dns_pinned, it)
+        } ?: stringResource(R.string.smart_dns_off)
+        else -> currentDns?.let {
+            stringResource(R.string.private_dns_pinned, it)
+        } ?: stringResource(R.string.private_dns_none)
+    }
     val accessibilityOn = remember(tick) {
         DechainerAccessibilityService.isEnabledInSettings(context) ||
             DechainerAccessibilityService.isRunning
@@ -233,9 +268,7 @@ fun ConfigTab(
                         SettingsGroupItem(
                             icon = Icons.Outlined.Dns,
                             headline = { SettingsItemTitle(stringResource(R.string.smart_private_dns)) },
-                            supportingText = currentDns?.let {
-                                stringResource(R.string.private_dns_pinned, it)
-                            } ?: stringResource(R.string.private_dns_none),
+                            supportingText = smartDnsSubtitle,
                             trailingContent = chevron,
                             onClick = { navViewModel.navigateTo("private_dns") }
                         )
