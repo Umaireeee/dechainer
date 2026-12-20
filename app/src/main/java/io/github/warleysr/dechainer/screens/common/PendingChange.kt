@@ -31,9 +31,10 @@ object PendingChange {
         private set
 
     private var messageFormatter by mutableStateOf<(Int) -> String>({ "" })
+    private var queuedMessage by mutableStateOf<String?>(null)
 
     val currentMessage: String
-        get() = messageFormatter(remainingSeconds)
+        get() = queuedMessage ?: messageFormatter(remainingSeconds)
 
     // App-wide scope: the screen that started the change may be gone before the delay ends.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -47,6 +48,7 @@ object PendingChange {
     ) {
         // Dismissing a showing snackbar commits its change right away, so changes never overlap.
         countdownJob?.cancel()
+        queuedMessage = null
         snackbarHost.currentSnackbarData?.dismiss()
         messageFormatter = messageForSeconds
         remainingSeconds = UNDO_WINDOW_SECONDS
@@ -68,6 +70,18 @@ object PendingChange {
                 ticker.cancel()
             }
             if (result == SnackbarResult.ActionPerformed) onUndo?.invoke() else action()
+        }
+    }
+
+    /** Immediate feedback when a loosening action enters the Lock & Delay queue. */
+    fun showQueued(message: String) {
+        queuedMessage = message
+        scope.launch {
+            try {
+                snackbarHost.showSnackbar(message, duration = SnackbarDuration.Short)
+            } finally {
+                if (queuedMessage == message) queuedMessage = null
+            }
         }
     }
 }

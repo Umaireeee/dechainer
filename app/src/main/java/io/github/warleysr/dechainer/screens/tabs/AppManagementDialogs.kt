@@ -43,6 +43,30 @@ fun AppManagementDialogs(
     var showNotificationAccessDialog by remember { mutableStateOf(false) }
     val recoveryGate = rememberRecoveryGate()
 
+    fun applyTrackBackgroundMedia(app: AppItem, enabled: Boolean) {
+        recoveryGate.change(
+            loosening = app.trackBackgroundMedia && !enabled,
+            actionType = LockPolicyEngine.ACTION_SET_APP_TRACK_BG,
+            targetKey = app.packageName,
+            label = app.name,
+            payload = LockPolicyEngine.payload(enabled, app.trackBackgroundMedia)
+        ) {
+            viewModel.setAppTrackBackgroundMedia(app.packageName, enabled)
+        }
+        if (enabled && !MediaSessionMonitorService.isEnabled(context)) {
+            scope.launch {
+                val granted = withContext(Dispatchers.IO) {
+                    MediaSessionMonitorService.grantViaShizuku(context)
+                }
+                if (granted) {
+                    DechainerAccessibilityService.syncBackgroundMedia()
+                } else {
+                    showNotificationAccessDialog = true
+                }
+            }
+        }
+    }
+
     selectedApp?.let { snapshot ->
         val app = viewModel.apps.find { it.packageName == snapshot.packageName } ?: snapshot
         AppActionDialog(
@@ -100,29 +124,6 @@ fun AppManagementDialogs(
             onSetTimeWindows = {
                 showTimeWindowsDialog = app
             },
-            onToggleBackgroundMedia = { enabled ->
-                recoveryGate.change(
-                    loosening = app.trackBackgroundMedia && !enabled,
-                    actionType = LockPolicyEngine.ACTION_SET_APP_TRACK_BG,
-                    targetKey = app.packageName,
-                    label = app.name,
-                    payload = LockPolicyEngine.payload(enabled, app.trackBackgroundMedia)
-                ) {
-                    viewModel.setAppTrackBackgroundMedia(app.packageName, enabled)
-                }
-                if (enabled && !MediaSessionMonitorService.isEnabled(context)) {
-                    scope.launch {
-                        val granted = withContext(Dispatchers.IO) {
-                            MediaSessionMonitorService.grantViaShizuku(context)
-                        }
-                        if (granted) {
-                            DechainerAccessibilityService.syncBackgroundMedia()
-                        } else {
-                            showNotificationAccessDialog = true
-                        }
-                    }
-                }
-            },
             onSetGroup = {
                 showGroupPickerDialog = app
             },
@@ -145,7 +146,7 @@ fun AppManagementDialogs(
         TimeLimitDialog(
             app = app,
             onDismiss = { showTimeLimitDialog = null },
-            onConfirm = { limit, reopeningSeconds ->
+            onConfirm = { limit, reopeningSeconds, trackBackgroundMedia ->
                 val applyObj = org.json.JSONObject()
                     .put("limit", LockPolicyEngine.encodeTimeLimit(limit))
                     .put("reopen", reopeningSeconds)
@@ -162,6 +163,9 @@ fun AppManagementDialogs(
                 ) {
                     viewModel.setAppTimeLimit(app.packageName, limit)
                     viewModel.setAppReopenTime(app.packageName, reopeningSeconds)
+                }
+                if (trackBackgroundMedia != app.trackBackgroundMedia) {
+                    applyTrackBackgroundMedia(app, trackBackgroundMedia)
                 }
                 showTimeLimitDialog = null
             }

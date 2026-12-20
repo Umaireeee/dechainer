@@ -21,7 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -31,9 +33,11 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.AppRepository
 import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.screens.common.NoDeviceOwnerPrivileges
+import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.countdownText
 import io.github.warleysr.dechainer.screens.common.durationText
@@ -109,6 +113,7 @@ fun AppsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedApp by remember { mutableStateOf<AppItem?>(null) }
     var showTimeLimitDialog by remember { mutableStateOf<AppItem?>(null) }
@@ -152,11 +157,13 @@ fun AppsScreen(
             .toSet()
     }
 
-    val filteredApps = remember(viewModel.apps, viewModel.groups, searchQuery, showSystemApps, selectedGroupFilter) {
+    val launchablePackages = remember(viewModel.apps) { AppRepository.getLaunchablePackages() }
+
+    val filteredApps = remember(
+        viewModel.apps, viewModel.groups, searchQuery, showSystemApps, selectedGroupFilter, launchablePackages
+    ) {
         viewModel.apps.filter {
-            (showSystemApps || !it.isSystem || it.isUninstallBlocked ||
-                it.isUpdateBlocked || it.timeLimit.isSet || it.timeWindows.isNotEmpty() ||
-                it.packageName in restrictedGroupPackages) &&
+            (showSystemApps || it.packageName in launchablePackages) &&
             (it.name.contains(searchQuery, ignoreCase = true) ||
             it.packageName.contains(searchQuery, ignoreCase = true)) &&
             (selectedGroupFilter == null ||
@@ -164,6 +171,30 @@ fun AppsScreen(
         }
         .sortedBy {
             !it.timeLimit.isSet && it.timeWindows.isEmpty() && it.packageName !in restrictedGroupPackages
+        }
+    }
+
+    fun applyTrackBackgroundMedia(app: AppItem, enabled: Boolean) {
+        recoveryGate.change(
+            loosening = app.trackBackgroundMedia && !enabled,
+            actionType = LockPolicyEngine.ACTION_SET_APP_TRACK_BG,
+            targetKey = app.packageName,
+            label = app.name,
+            payload = LockPolicyEngine.payload(enabled, app.trackBackgroundMedia)
+        ) {
+            viewModel.setAppTrackBackgroundMedia(app.packageName, enabled)
+        }
+        if (enabled && !MediaSessionMonitorService.isEnabled(context)) {
+            scope.launch {
+                val granted = withContext(Dispatchers.IO) {
+                    MediaSessionMonitorService.grantViaShizuku(context)
+                }
+                if (granted) {
+                    DechainerAccessibilityService.syncBackgroundMedia()
+                } else {
+                    showNotificationAccessDialog = true
+                }
+            }
         }
     }
 
@@ -332,29 +363,6 @@ fun AppsScreen(
             onSetTimeWindows = {
                 showTimeWindowsDialog = app
             },
-            onToggleBackgroundMedia = { enabled ->
-                recoveryGate.change(
-                    loosening = app.trackBackgroundMedia && !enabled,
-                    actionType = LockPolicyEngine.ACTION_SET_APP_TRACK_BG,
-                    targetKey = app.packageName,
-                    label = app.name,
-                    payload = LockPolicyEngine.payload(enabled, app.trackBackgroundMedia)
-                ) {
-                    viewModel.setAppTrackBackgroundMedia(app.packageName, enabled)
-                }
-                if (enabled && !MediaSessionMonitorService.isEnabled(context)) {
-                    scope.launch {
-                        val granted = withContext(Dispatchers.IO) {
-                            MediaSessionMonitorService.grantViaShizuku(context)
-                        }
-                        if (granted) {
-                            DechainerAccessibilityService.syncBackgroundMedia()
-                        } else {
-                            showNotificationAccessDialog = true
-                        }
-                    }
-                }
-            },
             onSetGroup = {
                 showGroupPickerDialog = app
             },
@@ -376,7 +384,7 @@ fun AppsScreen(
         TimeLimitDialog(
             app = app,
             onDismiss = { showTimeLimitDialog = null },
-            onConfirm = { limit, reopeningSeconds ->
+            onConfirm = { limit, reopeningSeconds, trackBackgroundMedia ->
                 val applyObj = org.json.JSONObject()
                     .put("limit", LockPolicyEngine.encodeTimeLimit(limit))
                     .put("reopen", reopeningSeconds)
@@ -393,6 +401,9 @@ fun AppsScreen(
                 ) {
                     viewModel.setAppTimeLimit(app.packageName, limit)
                     viewModel.setAppReopenTime(app.packageName, reopeningSeconds)
+                }
+                if (trackBackgroundMedia != app.trackBackgroundMedia) {
+                    applyTrackBackgroundMedia(app, trackBackgroundMedia)
                 }
                 showTimeLimitDialog = null
             }
@@ -593,6 +604,7 @@ fun AppRow(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val group = remember(app.packageName, viewModel.groups) { viewModel.groupFor(app.packageName) }
     val appUsedMinutes = remember(app.packageName, usageRefreshTick) {
         if (app.timeLimit.isSet) viewModel.getAppUsage(app.packageName, inMinutes = true) else 0L
@@ -603,7 +615,8 @@ fun AppRow(
     val quarantined = remember(app.packageName, viewModel.apps) {
         AutoQuarantineManager.isQuarantined(context, app.packageName)
     }
-    val pendingCountdowns = remember(app.packageName, group?.id, countdownTick) {
+    var localRefresh by remember { mutableIntStateOf(0) }
+    val pendingCountdowns = remember(app.packageName, group?.id, countdownTick, localRefresh) {
         val targetKeys = buildSet {
             add(app.packageName)
             group?.id?.let { add(it) }
@@ -729,22 +742,24 @@ fun AppRow(
                         }
                         pendingCountdowns.forEach { (item, remaining) ->
                             val countdown = countdownText(remaining)
-                            StatusBadge(
-                                text = stringResource(
-                                    if (item.isRelock) R.string.app_relock_countdown else R.string.app_unlock_countdown,
-                                    countdown
-                                ),
-                                containerColor = if (item.isRelock) {
-                                    MaterialTheme.colorScheme.tertiaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                },
-                                contentColor = if (item.isRelock) {
-                                    MaterialTheme.colorScheme.onTertiaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                }
-                            )
+                            if (item.isRelock) {
+                                StatusBadge(
+                                    text = stringResource(R.string.app_relock_countdown, countdown),
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.unlock_inline_badge, countdown),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        LockPolicyEngine.cancelItem(context, item.id)
+                                        localRefresh++
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -777,7 +792,6 @@ fun AppActionDialog(
     onSuspend: () -> Unit,
     onSetTimeLimit: () -> Unit,
     onSetTimeWindows: () -> Unit,
-    onToggleBackgroundMedia: (Boolean) -> Unit,
     onSetGroup: () -> Unit,
     currentGroupName: String?,
     onManageRestrictions: () -> Unit
@@ -818,51 +832,30 @@ fun AppActionDialog(
                 AppActionItem(
                     icon = Icons.Default.Group,
                     label = currentGroupName?.let { stringResource(R.string.group_label, it) } ?: stringResource(R.string.app_group),
-                    onClick = onSetGroup
+                    onClick = onSetGroup,
+                    pendingActionType = LockPolicyEngine.ACTION_SET_APP_GROUP,
+                    pendingTargetKey = app.packageName
                 )
                 AppActionItem(
                     icon = Icons.Default.Timer,
                     label = stringResource(R.string.set_time_limit),
-                    onClick = onSetTimeLimit
+                    onClick = onSetTimeLimit,
+                    pendingActionType = LockPolicyEngine.ACTION_SET_APP_LIMIT,
+                    pendingTargetKey = app.packageName
                 )
                 AppActionItem(
                     icon = Icons.Default.Schedule,
                     label = stringResource(R.string.time_windows),
-                    onClick = onSetTimeWindows
+                    onClick = onSetTimeWindows,
+                    pendingActionType = LockPolicyEngine.ACTION_SET_APP_WINDOWS,
+                    pendingTargetKey = app.packageName
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onToggleBackgroundMedia(!app.trackBackgroundMedia) }
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.width(20.dp))
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            stringResource(R.string.track_background_media),
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Text(
-                            stringResource(R.string.track_background_media_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = app.trackBackgroundMedia,
-                        onCheckedChange = onToggleBackgroundMedia
-                    )
-                }
                 AppActionItem(
                     icon = Icons.Default.Block,
                     label = stringResource(R.string.manage_app_restrictions),
-                    onClick = onManageRestrictions
+                    onClick = onManageRestrictions,
+                    pendingActionType = LockPolicyEngine.ACTION_SET_APP_RESTRICTIONS,
+                    pendingTargetKey = app.packageName
                 )
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -870,17 +863,23 @@ fun AppActionDialog(
                 AppActionItem(
                     icon = if (app.isSuspended) Icons.Default.PlayArrow else Icons.Default.Pause,
                     label = if (app.isSuspended) stringResource(R.string.unsuspend) else stringResource(R.string.suspend),
-                    onClick = onSuspend
+                    onClick = onSuspend,
+                    pendingActionType = LockPolicyEngine.ACTION_SET_APP_SUSPENDED,
+                    pendingTargetKey = app.packageName
                 )
                 AppActionItem(
                     icon = if (app.isUninstallBlocked) Icons.Default.LockOpen else Icons.Default.Lock,
                     label = if (app.isUninstallBlocked) stringResource(R.string.allow_uninstall) else stringResource(R.string.prevent_uninstall),
-                    onClick = onToggleUninstall
+                    onClick = onToggleUninstall,
+                    pendingActionType = LockPolicyEngine.ACTION_SET_UNINSTALL_BLOCKED,
+                    pendingTargetKey = app.packageName
                 )
                 AppActionItem(
                     icon = if (app.isUpdateBlocked) Icons.Outlined.SystemUpdate else Icons.Default.UpdateDisabled,
                     label = if (app.isUpdateBlocked) stringResource(R.string.allow_update) else stringResource(R.string.prevent_update),
-                    onClick = onToggleUpdateBlock
+                    onClick = onToggleUpdateBlock,
+                    pendingActionType = LockPolicyEngine.ACTION_SET_UPDATE_BLOCKED,
+                    pendingTargetKey = app.packageName
                 )
             }
         }
@@ -891,22 +890,37 @@ fun AppActionDialog(
 private fun AppActionItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    pendingActionType: String? = null,
+    pendingTargetKey: String? = null
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.width(20.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge)
+    val haptics = LocalHapticFeedback.current
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+                .padding(horizontal = 24.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(20.dp))
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+        }
+        if (pendingActionType != null && pendingTargetKey != null) {
+            PendingUnlockInlineRow(
+                actionType = pendingActionType,
+                targetKey = pendingTargetKey,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp)
+            )
+        }
     }
 }
 
@@ -936,13 +950,21 @@ fun NotificationAccessDialog(
 fun TimeLimitDialog(
     app: AppItem,
     onDismiss: () -> Unit,
-    onConfirm: (TimeLimit, Int) -> Unit
+    onConfirm: (TimeLimit, Int, Boolean) -> Unit
 ) {
     val limitState = rememberTimeLimitEditorState(app.timeLimit)
     var reopeningSeconds by remember { mutableIntStateOf(app.reopeningSeconds) }
+    var trackBackgroundMedia by remember { mutableStateOf(app.trackBackgroundMedia) }
+    val haptics = LocalHapticFeedback.current
+    val hasEnabledLimit = if (limitState.perDay) {
+        limitState.weeklyMinutes.any { it > 0 }
+    } else {
+        limitState.dailyMinutes > 0
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text(stringResource(R.string.app_time_limit_dialog_title, app.name)) },
         text = {
             Column(
@@ -950,6 +972,32 @@ fun TimeLimitDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
                 TimeLimitEditor(limitState)
+                if (hasEnabledLimit) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                trackBackgroundMedia = !trackBackgroundMedia
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = trackBackgroundMedia,
+                            onCheckedChange = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                trackBackgroundMedia = it
+                            }
+                        )
+                        Text(
+                            text = stringResource(R.string.time_limit_count_background_audio),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                }
                 Spacer(Modifier.height(16.dp))
                 HorizontalDivider()
                 Spacer(Modifier.height(16.dp))
@@ -961,7 +1009,10 @@ fun TimeLimitDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(limitState.toTimeLimit(), reopeningSeconds) }) {
+            TextButton(onClick = {
+                val finalTrack = if (hasEnabledLimit) trackBackgroundMedia else false
+                onConfirm(limitState.toTimeLimit(), reopeningSeconds, finalTrack)
+            }) {
                 Text(stringResource(R.string.confirm))
             }
         },

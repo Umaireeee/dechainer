@@ -22,6 +22,19 @@ object SystemRestrictions {
         )
     ).distinct()
 
+    /** Core anti-tamper protections shown as instant-apply switches in System Restrictions. */
+    val coreAntiTamperKeys: List<String> = listOf(
+        UserManager.DISALLOW_DEBUGGING_FEATURES,
+        UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY,
+        UserManager.DISALLOW_SAFE_BOOT,
+        UserManager.DISALLOW_FACTORY_RESET,
+        UserManager.DISALLOW_CONFIG_DATE_TIME,
+        UserManager.DISALLOW_ADD_USER,
+        "no_add_clone_profile",
+        UserManager.DISALLOW_CONFIG_VPN,
+        UserManager.DISALLOW_CONFIG_PRIVATE_DNS
+    )
+
     // Additional known vendor / Knox / OEM restrictions
     val additionalKeys = listOf(
         "disallow_biometric",

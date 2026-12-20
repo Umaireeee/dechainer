@@ -282,10 +282,6 @@ class DechainerAccessibilityService : AccessibilityService() {
         executeBlocking(outsideWindow = true)
     }
 
-    private val bgMediaDeadlineRunnable = Runnable {
-        evaluateBackgroundMedia()
-    }
-
     private val warnTickRunnable = Runnable {
         tickUsageWarning()
     }
@@ -703,10 +699,10 @@ class DechainerAccessibilityService : AccessibilityService() {
             return
         }
 
-        // App tracking to control time limits and time between re-openings
+        // App tracking to control time limits and time between re-openings.
+        // Accessibility events are strictly scoped to TYPE_WINDOW_STATE_CHANGED.
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> handleWindowStateChanged(event, isSwitch)
-            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> inspectActiveWindowsForBlockedActivities()
         }
     }
 
@@ -753,39 +749,6 @@ class DechainerAccessibilityService : AccessibilityService() {
             onBlockedActivityDetected(newPackage, currentPath)
             return
         }
-    }
-
-    /**
-     * On `TYPE_WINDOWS_CHANGED` every active application window is inspected (split-screen and
-     * floating windows included) so a blocked activity cannot hide in a secondary window.
-     */
-    private fun inspectActiveWindowsForBlockedActivities() {
-        if (compiledScreenRules.isEmpty()) return
-        val snapshots = runCatching {
-            windows.orEmpty().mapNotNull { window ->
-                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@mapNotNull null
-                val root = window.root ?: return@mapNotNull null
-                try {
-                    val pkg = root.packageName?.toString() ?: return@mapNotNull null
-                    if (pkg == packageName || pkg == SYSTEM_UI_PACKAGE) return@mapNotNull null
-                    WindowHierarchyTracker.ActiveWindowSnapshot(
-                        packageName = pkg,
-                        className = root.className?.toString(),
-                        windowId = window.id,
-                        isFocused = window.isFocused
-                    )
-                } catch (_: Exception) {
-                    null
-                } finally {
-                    root.recycle()
-                }
-            }
-        }.getOrDefault(emptyList())
-
-        if (snapshots.isEmpty()) return
-        val match = windowHierarchyTracker.findBlockedActiveWindow(snapshots, compiledScreenRules)
-            ?: return
-        onBlockedActivityDetected(match.packageName, match.hierarchyPath)
     }
 
     private fun onBlockedActivityDetected(pkg: String, hierarchyPath: List<String>) {
@@ -1343,6 +1306,7 @@ class DechainerAccessibilityService : AccessibilityService() {
 
         val nowMinute = currentMinuteOfDay()
         var earliestDeadlineMs: Long? = null
+        val earliestDeadlinePackages = mutableSetOf<String>()
 
         for (pkg in bgOnly) {
             val config = trackingConfigFor(pkg)
@@ -1384,11 +1348,18 @@ class DechainerAccessibilityService : AccessibilityService() {
                 appRemaining, groupRemaining, windowRemainingMs
             ).minOrNull()
             if (pkgDeadline != null) {
-                earliestDeadlineMs = if (earliestDeadlineMs == null) pkgDeadline else minOf(earliestDeadlineMs, pkgDeadline)
+                val currentEarliest = earliestDeadlineMs
+                if (currentEarliest == null || pkgDeadline < currentEarliest) {
+                    earliestDeadlineMs = pkgDeadline
+                    earliestDeadlinePackages.clear()
+                    earliestDeadlinePackages.add(pkg)
+                } else if (pkgDeadline == currentEarliest) {
+                    earliestDeadlinePackages.add(pkg)
+                }
             }
         }
 
-        earliestDeadlineMs?.let { scheduleBackgroundMediaDeadline(it) }
+        earliestDeadlineMs?.let { scheduleBackgroundMediaDeadline(it, earliestDeadlinePackages) }
     }
 
     private fun executeBackgroundMediaBlocking(pkg: String, outsideWindow: Boolean) {
@@ -1401,7 +1372,16 @@ class DechainerAccessibilityService : AccessibilityService() {
             persistUsageDelta(delta)
         }
         backgroundMediaMonitor?.stopPlayback(pkg)
-        pulseSuspension(pkg)
+        val alreadySuspended = runCatching {
+            DeviceAdmin.policyManager.isPackageSuspended(DeviceAdmin.component, pkg)
+        }.getOrDefault(false)
+        if (!alreadySuspended) {
+            suspendPackage(
+                pkg,
+                reason = SuspensionReason.BACKGROUND_MEDIA,
+                details = if (outsideWindow) "Background media outside time window" else "Background media limit reached"
+            )
+        }
 
         if (!outsideWindow) {
             usageWarningStages.forEach { stage ->
@@ -1413,12 +1393,11 @@ class DechainerAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun scheduleBackgroundMediaDeadline(delayMs: Long) {
+    private fun scheduleBackgroundMediaDeadline(delayMs: Long, packages: Set<String>) {
         val safeDelay = delayMs.coerceAtLeast(500L)
-        handler.postDelayed(bgMediaDeadlineRunnable, safeDelay)
         val alarmManager = getSystemService(AlarmManager::class.java) ?: return
         val triggerAt = SystemClock.elapsedRealtime() + safeDelay
-        val pendingIntent = bgMediaDeadlinePendingIntent()
+        val pendingIntent = bgMediaDeadlinePendingIntent(packages)
         val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
         if (canExact) {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
@@ -1428,17 +1407,17 @@ class DechainerAccessibilityService : AccessibilityService() {
     }
 
     private fun cancelBackgroundMediaDeadline() {
-        handler.removeCallbacks(bgMediaDeadlineRunnable)
         val alarmManager = getSystemService(AlarmManager::class.java) ?: return
-        alarmManager.cancel(bgMediaDeadlinePendingIntent())
+        alarmManager.cancel(bgMediaDeadlinePendingIntent(emptySet()))
     }
 
-    private fun bgMediaDeadlinePendingIntent(): PendingIntent =
+    private fun bgMediaDeadlinePendingIntent(packages: Set<String>): PendingIntent =
         PendingIntent.getBroadcast(
             applicationContext,
             BG_MEDIA_DEADLINE_REQUEST_CODE,
             Intent(applicationContext, BackgroundMediaDeadlineReceiver::class.java)
-                .setAction(BackgroundMediaDeadlineReceiver.ACTION_DEADLINE),
+                .setAction(BackgroundMediaDeadlineReceiver.ACTION_DEADLINE)
+                .putExtra(BackgroundMediaDeadlineReceiver.EXTRA_PACKAGES, packages.toTypedArray()),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 

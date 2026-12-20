@@ -20,7 +20,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
@@ -29,6 +31,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
+import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGate
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
@@ -64,6 +67,20 @@ fun BrowserRestrictionsScreen(
                 .padding(horizontal = 16.dp)
         ) {
             item {
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    stringResource(R.string.browser_protection_title),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    stringResource(R.string.browser_titanium_policies_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                BrowserPolicyToggles(recoveryGate = recoveryGate)
+                Spacer(Modifier.height(16.dp))
+
                 Text(
                     stringResource(R.string.allowed_browsers),
                     style = MaterialTheme.typography.titleLarge,
@@ -145,22 +162,7 @@ fun BrowserRestrictionsScreen(
             }
 
             item {
-                Spacer(Modifier.height(24.dp))
-                Text(
-                    stringResource(R.string.browser_titanium_policies),
-                    style = MaterialTheme.typography.titleLarge
-                )
-                Text(
-                    stringResource(R.string.browser_titanium_policies_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                BrowserPolicyToggles(recoveryGate = recoveryGate)
-                Spacer(Modifier.height(24.dp))
-            }
-
-            item {
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -307,6 +309,7 @@ fun BrowserPolicyToggles(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val manager = remember { BrowserRestrictionsManager(context) }
     var flags by remember { mutableStateOf(manager.readPolicyFlags()) }
 
@@ -344,6 +347,7 @@ fun BrowserPolicyToggles(
                 if (index > 0) SettingsGroupDivider()
                 val enabled = flags[option.key] ?: true
                 val toggle: (Boolean) -> Unit = { checked ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     val loosening = enabled && !checked
                     recoveryGate.change(
                         loosening = loosening,
@@ -356,27 +360,33 @@ fun BrowserPolicyToggles(
                         flags = manager.readPolicyFlags()
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { toggle(!enabled) }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text(
-                            stringResource(option.titleRes),
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Text(
-                            stringResource(option.descriptionRes),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { toggle(!enabled) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                stringResource(option.titleRes),
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                stringResource(option.descriptionRes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = enabled,
+                            onCheckedChange = { checked -> toggle(checked) }
                         )
                     }
-                    Switch(
-                        checked = enabled,
-                        onCheckedChange = { checked -> toggle(checked) }
+                    PendingUnlockInlineRow(
+                        actionType = LockPolicyEngine.ACTION_SET_BROWSER_POLICY,
+                        targetKey = option.key
                     )
                 }
             }

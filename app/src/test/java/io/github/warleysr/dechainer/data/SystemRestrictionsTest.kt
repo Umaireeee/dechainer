@@ -74,6 +74,24 @@ class SystemRestrictionsTest {
     }
 
     @Test
+    fun `core anti-tamper keys cover the required protections and are valid restrictions`() {
+        val core = SystemRestrictions.coreAntiTamperKeys
+        val required = listOf(
+            UserManager.DISALLOW_DEBUGGING_FEATURES,
+            UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY,
+            UserManager.DISALLOW_SAFE_BOOT,
+            UserManager.DISALLOW_FACTORY_RESET,
+            UserManager.DISALLOW_CONFIG_DATE_TIME,
+            UserManager.DISALLOW_ADD_USER,
+            "no_add_clone_profile",
+            UserManager.DISALLOW_CONFIG_VPN,
+            UserManager.DISALLOW_CONFIG_PRIVATE_DNS
+        )
+        assertTrue(core.containsAll(required))
+        assertTrue(SystemRestrictions.allKeys.containsAll(core))
+    }
+
+    @Test
     fun `excludedKeys are not present in restriction lists`() {
         assertFalse(SystemRestrictions.restrictionFieldNames.containsKey("no_oem_unlock"))
         assertFalse(SystemRestrictions.otherKeys.contains("no_oem_unlock"))

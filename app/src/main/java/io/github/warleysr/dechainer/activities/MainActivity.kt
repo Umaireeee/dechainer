@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
                 val seenScreens = rememberSaveable(saver = listSaver({ it.toList() }, { it.toMutableSet() })) {
                     mutableSetOf<String>()
                 }
-                val isRoot = currentScreen in listOf("restrictions", "apps", "config")
+                val isRoot = currentScreen in NavigationViewModel.ROOT_SCREENS
 
                 BackHandler(enabled = !isRoot) {
                     navViewModel.goBack()
@@ -258,16 +258,17 @@ class MainActivity : ComponentActivity() {
                         if (!authenticated.value) return@Scaffold
 
                         val tabs = listOf(
-                            Pair("restrictions", stringResource(R.string.tab_protection)),
-                            Pair("apps", stringResource(R.string.tab_apps)),
-                            Pair("config", stringResource(R.string.tab_lock_settings))
+                            Pair(NavigationViewModel.ROOT_APPS, stringResource(R.string.tab_apps)),
+                            Pair(NavigationViewModel.ROOT_SETTINGS, stringResource(R.string.tab_settings))
                         )
 
                         val selectedBaseTab = when (currentScreen) {
-                            "restrictions" -> "restrictions"
-                            "apps", "app_restrictions" -> "apps"
-                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "impulse_lock", "usage_warning", "suspension_logs", "appearance", "lock_policy" -> "config"
-                            else -> "restrictions"
+                            "apps", "app_restrictions" -> NavigationViewModel.ROOT_APPS
+                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker",
+                            "browser_restrictions", "impulse_lock", "usage_warning", "suspension_logs",
+                            "appearance", "lock_policy", "private_dns", "advanced_blocking",
+                            "system_restrictions", "device_owner_settings" -> NavigationViewModel.ROOT_SETTINGS
+                            else -> NavigationViewModel.ROOT_APPS
                         }
 
                         Column {
@@ -290,9 +291,10 @@ class MainActivity : ComponentActivity() {
                                         icon = {
                                             Icon(
                                                 when (pair.first) {
-                                                    "restrictions" -> if (selected) Icons.Filled.Shield else Icons.Outlined.Shield
-                                                    "apps" -> if (selected) Icons.Filled.Apps else Icons.Outlined.Apps
-                                                    else -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
+                                                    NavigationViewModel.ROOT_APPS ->
+                                                        if (selected) Icons.Filled.Apps else Icons.Outlined.Apps
+                                                    else ->
+                                                        if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
                                                 },
                                                 contentDescription = null
                                             )
@@ -326,7 +328,6 @@ class MainActivity : ComponentActivity() {
                             }
                             screenStates.SaveableStateProvider(currentScreen) {
                                 when (currentScreen) {
-                                    "restrictions" -> RestrictionsTab()
                                     "apps" -> AppsTab()
                                     "config" -> ConfigTab()
                                     "setup_device_owner" -> SetupDeviceOwnerPrivileges()
@@ -338,6 +339,10 @@ class MainActivity : ComponentActivity() {
                                     "suspension_logs" -> SuspensionLogsScreen()
                                     "appearance" -> AppearanceScreen()
                                     "lock_policy" -> LockPolicyScreen()
+                                    "private_dns" -> PrivateDnsScreen()
+                                    "advanced_blocking" -> AdvancedBlockingScreen()
+                                    "system_restrictions" -> SystemRestrictionsScreen()
+                                    "device_owner_settings" -> DeviceOwnerAppearanceScreen()
                                     "app_restrictions" -> {
                                         navViewModel.selectedAppForRestrictions?.let { app ->
                                             AppRestrictionsScreen(
@@ -367,18 +372,21 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun resolveScreenTitle(currentScreen: String, navViewModel: NavigationViewModel): String =
     when (currentScreen) {
-        "restrictions" -> stringResource(R.string.restrictions)
-        "apps" -> stringResource(R.string.apps)
-        "config" -> stringResource(R.string.config)
+        "apps" -> stringResource(R.string.tab_apps)
+        "config" -> stringResource(R.string.tab_settings)
         "setup_device_owner" -> stringResource(R.string.device_owner_state)
         "device_owner_texts" -> stringResource(R.string.device_owner_texts)
         "activity_blocker" -> stringResource(R.string.blocked_activities)
-        "browser_restrictions" -> stringResource(R.string.browser_restrictions)
+        "browser_restrictions" -> stringResource(R.string.browser_protection_title)
         "impulse_lock" -> stringResource(R.string.impulse_lock)
         "usage_warning" -> stringResource(R.string.usage_warning_settings)
         "suspension_logs" -> stringResource(R.string.suspension_logs)
         "appearance" -> stringResource(R.string.appearance_settings)
-        "lock_policy" -> stringResource(R.string.lock_policy)
+        "lock_policy" -> stringResource(R.string.lock_and_delay_title)
+        "private_dns" -> stringResource(R.string.smart_private_dns)
+        "advanced_blocking" -> stringResource(R.string.advanced_blocking_title)
+        "system_restrictions" -> stringResource(R.string.system_restrictions_title)
+        "device_owner_settings" -> stringResource(R.string.device_owner_appearance_title)
         "app_restrictions" -> navViewModel.selectedAppForRestrictions?.let {
             stringResource(R.string.manage_restrictions, it.name)
         } ?: stringResource(R.string.manage_app_restrictions)

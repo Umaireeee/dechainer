@@ -8,7 +8,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,9 +16,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
@@ -45,7 +45,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.warleysr.dechainer.R
@@ -58,9 +57,22 @@ import io.github.warleysr.dechainer.ui.theme.SettingsItemTitle
 import io.github.warleysr.dechainer.ui.theme.SettingsSectionHeader
 import io.github.warleysr.dechainer.ui.theme.resolveColorScheme
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppearanceScreen() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        AppearanceSettingsContent()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppearanceSettingsContent(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val config by ThemeSettings.config.collectAsState()
     val systemDark = isSystemInDarkTheme()
@@ -71,7 +83,6 @@ fun AppearanceScreen() {
     }
     val dynamicSupported = ThemeSettings.isDynamicColorSupported()
     val materialYouEnabled = config.preset == AppThemePreset.MATERIAL_YOU
-
     val customThemes = listOf(
         AppThemePreset.LIQUID_GLASS,
         AppThemePreset.DEFAULT,
@@ -79,12 +90,11 @@ fun AppearanceScreen() {
         AppThemePreset.TERRACOTTA
     )
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item {
+        Column {
             SettingsSectionHeader(
                 title = stringResource(R.string.theme_mode_section),
                 modifier = Modifier.padding(horizontal = 0.dp)
@@ -123,7 +133,7 @@ fun AppearanceScreen() {
         }
 
         if (dynamicSupported) {
-            item {
+            Column {
                 SettingsSectionHeader(
                     title = stringResource(R.string.theme_material_you_section),
                     modifier = Modifier.padding(horizontal = 0.dp)
@@ -155,7 +165,7 @@ fun AppearanceScreen() {
             }
         }
 
-        item {
+        Column {
             SettingsSectionHeader(
                 title = stringResource(R.string.theme_custom_section),
                 modifier = Modifier.padding(horizontal = 0.dp)
@@ -183,7 +193,7 @@ fun AppearanceScreen() {
             }
         }
 
-        item {
+        Column {
             SettingsSectionHeader(
                 title = stringResource(R.string.theme_display_section),
                 modifier = Modifier.padding(horizontal = 0.dp)
@@ -209,7 +219,6 @@ fun AppearanceScreen() {
                     } else null
                 )
             }
-            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -239,7 +248,6 @@ private fun ThemePresetTile(
         shape = shape
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            // Tactile miniature preview of the theme's surface + accent + card language
             ThemePreviewThumbnail(
                 preset = preset,
                 isDark = isDark,
@@ -307,7 +315,6 @@ private fun ThemePreviewThumbnail(
             )
             .padding(10.dp)
     ) {
-        // Miniature card inside the preview
         val miniCardShape = RoundedCornerShape(10.dp)
         Box(
             modifier = Modifier
@@ -354,7 +361,6 @@ private fun ThemePreviewThumbnail(
             }
         }
 
-        // Top-left accent bar
         Box(
             modifier = Modifier
                 .width(34.dp)

@@ -1,6 +1,7 @@
 package io.github.warleysr.dechainer.data
 
 import android.content.Context
+import android.content.Intent
 import android.content.RestrictionEntry
 import android.content.RestrictionsManager
 import android.content.pm.ApplicationInfo
@@ -107,6 +108,14 @@ object AppRepository {
             cachedApps = null
         }
     }
+
+    /** Packages with a launcher entry (ACTION_MAIN + CATEGORY_LAUNCHER). */
+    fun getLaunchablePackages(): Set<String> = runCatching {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        packageManager.queryIntentActivities(intent, 0)
+            .mapNotNull { it.activityInfo?.packageName }
+            .toSet()
+    }.getOrDefault(emptySet())
 
     private fun updateCachedApp(packageName: String, transform: (AppItem) -> AppItem) {
         synchronized(cacheLock) {

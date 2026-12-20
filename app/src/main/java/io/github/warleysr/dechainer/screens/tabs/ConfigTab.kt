@@ -1,165 +1,74 @@
 package io.github.warleysr.dechainer.screens.tabs
 
 import android.app.admin.DevicePolicyManager
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.os.UserManager
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Accessibility
-import androidx.compose.material.icons.outlined.Adb
 import androidx.compose.material.icons.outlined.Badge
-import androidx.compose.material.icons.outlined.BarChart
-import androidx.compose.material.icons.outlined.BatterySaver
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.ImageSearch
-import androidx.compose.material.icons.outlined.ImportExport
-import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockClock
-import androidx.compose.material.icons.outlined.NoAdultContent
-import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material.icons.outlined.Web
-import androidx.core.content.FileProvider
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.warleysr.dechainer.DechainerAccessibilityService
+import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
+import io.github.warleysr.dechainer.data.DeviceAdmin
+import io.github.warleysr.dechainer.data.DeviceOwnerRepository
+import io.github.warleysr.dechainer.data.LockPolicyEngine
+import io.github.warleysr.dechainer.data.LockPolicyEngine.LockMode
+import io.github.warleysr.dechainer.data.SystemRestrictions
+import io.github.warleysr.dechainer.screens.common.formatDurationMsShort
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
 import io.github.warleysr.dechainer.ui.theme.SettingsGroupDivider
 import io.github.warleysr.dechainer.ui.theme.SettingsGroupItem
 import io.github.warleysr.dechainer.ui.theme.SettingsItemTitle
-import io.github.warleysr.dechainer.ui.theme.SettingsSectionHeader
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.warleysr.dechainer.R
-import io.github.warleysr.dechainer.data.BatteryOptimization
-import io.github.warleysr.dechainer.data.LockPolicyEngine
-import io.github.warleysr.dechainer.data.CrashLogRepository
-import io.github.warleysr.dechainer.data.SystemRestrictions
-import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
-import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
-import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
-import kotlinx.coroutines.CoroutineScope
-import rikka.shizuku.Shizuku
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import java.text.DateFormat
-import java.util.Date
-import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 
 @Composable
 fun ConfigTab(
     viewModel: DeviceOwnerViewModel = viewModel(),
     navViewModel: NavigationViewModel = viewModel()
 ) {
-    var showDnsDialog by remember { mutableStateOf(false) }
-    var dnsErrorRes by remember { mutableStateOf<Int?>(null) }
-    var isApplyingDns by remember { mutableStateOf(false) }
-    val recoveryGate = rememberRecoveryGate()
-    var showStartForcedRemovalDialog by remember { mutableStateOf(false) }
-    var showCancelForcedRemovalDialog by remember { mutableStateOf(false) }
-    var showFinishForcedRemovalDialog by remember { mutableStateOf(false) }
-    var confirmForcedRemoval by remember { mutableStateOf(false) }
-    var showCrashLogsDialog by remember { mutableStateOf(false) }
-    var isExportingCrashLogs by remember { mutableStateOf(false) }
-
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
-    val shizukuNotRunningMsg = stringResource(R.string.shizuku_not_running)
-    val ownerPrivilegesFirstMsg = stringResource(R.string.get_owner_privileges_first)
-    val crashLogsSavedMsg = stringResource(R.string.crash_logs_saved)
-    val crashLogsExportErrorMsg = stringResource(R.string.crash_logs_export_error)
-    val crashLogsClearedMsg = stringResource(R.string.crash_logs_cleared)
-    val crashLogsShareChooserTitle = stringResource(R.string.crash_logs_share_chooser)
-
-    var batteryExempt by remember { mutableStateOf(BatteryOptimization.isExempt(context)) }
-    var crashLogCount by remember { mutableIntStateOf(CrashLogRepository.getCrashLogCount(context)) }
-    var latestCrashTimestamp by remember { mutableStateOf(CrashLogRepository.getLatestCrashTimestamp(context)) }
-    var hasAnyCrashLogs by remember { mutableStateOf(CrashLogRepository.hasAnyLogs(context)) }
-    val refreshCrashLogState = {
-        crashLogCount = CrashLogRepository.getCrashLogCount(context)
-        latestCrashTimestamp = CrashLogRepository.getLatestCrashTimestamp(context)
-        hasAnyCrashLogs = CrashLogRepository.hasAnyLogs(context)
-    }
-    val saveCrashLogsLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            isExportingCrashLogs = true
-            val ok = withContext(Dispatchers.IO) {
-                try {
-                    val report = CrashLogRepository.buildExportReport(context)
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(report.toByteArray(Charsets.UTF_8))
-                    } != null
-                } catch (_: Throwable) {
-                    false
-                }
-            }
-            isExportingCrashLogs = false
-            showCrashLogsDialog = false
-            snackbarHostState.showSnackbar(if (ok) crashLogsSavedMsg else crashLogsExportErrorMsg)
-        }
-    }
-    LifecycleResumeEffect(Unit) {
-        batteryExempt = BatteryOptimization.isExempt(context)
-        refreshCrashLogState()
-        onPauseOrDispose { }
-    }
-
-    var forcedRemovalRemaining by remember { mutableLongStateOf(io.github.warleysr.dechainer.security.SecurityManager.getForcedRemovalRemainingTime(context)) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            forcedRemovalRemaining = SecurityManager.getForcedRemovalRemainingTime(context)
-            kotlinx.coroutines.delay(60000.milliseconds)
-        }
-    }
-
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    val normalizedQuery = remember(searchQuery) { SystemRestrictions.normalizeForSearch(searchQuery.trim()) }
-    fun matches(title: String, desc: String): Boolean {
-        if (normalizedQuery.isEmpty()) return true
-        return SystemRestrictions.normalizeForSearch(title).contains(normalizedQuery) ||
-            SystemRestrictions.normalizeForSearch(desc).contains(normalizedQuery)
-    }
-
     val chevron: @Composable () -> Unit = {
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -168,730 +77,205 @@ fun ConfigTab(
         )
     }
 
-    // Build searchable sections so filtering hides empty sections and avoids dangling dividers.
-    val protectionItems = buildList<@Composable () -> Unit> {
-        val ownerTitle = stringResource(R.string.device_owner_state)
-        val ownerDesc = stringResource(R.string.device_owner_description)
-        if (matches(ownerTitle, ownerDesc)) {
-            add {
-                val owner = viewModel.isDeviceOwner()
-                val statusColor = if (owner) Color(0xFF1F8A4C) else MaterialTheme.colorScheme.error
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Adb,
-                    headline = { SettingsItemTitle(ownerTitle) },
-                    supportingText = ownerDesc,
-                    trailingContent = {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = statusColor.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = stringResource(if (owner) R.string.granted else R.string.not_granted),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = statusColor,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    },
-                    onClick = { navViewModel.navigateTo("setup_device_owner") }
-                )
-            }
+    var tick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            tick++
+            delay(1_000L)
         }
     }
-
-    val wellbeingItems = buildList<@Composable () -> Unit> {
-        val impulseTitle = stringResource(R.string.impulse_lock)
-        val impulseDesc = stringResource(R.string.impulse_lock_desc)
-        if (matches(impulseTitle, impulseDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.LockClock,
-                    headline = { SettingsItemTitle(impulseTitle) },
-                    supportingText = impulseDesc,
-                    trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("impulse_lock") }
-                )
-            }
-        }
-        val warnTitle = stringResource(R.string.usage_warning_settings)
-        val warnDesc = stringResource(R.string.usage_warning_settings_desc)
-        if (matches(warnTitle, warnDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.NotificationsActive,
-                    headline = { SettingsItemTitle(warnTitle) },
-                    supportingText = warnDesc,
-                    trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("usage_warning") }
-                )
-            }
-        }
+    LifecycleResumeEffect(Unit) {
+        tick++
+        onPauseOrDispose { }
     }
 
-    val privacyItems = buildList<@Composable () -> Unit> {
-        val textsTitle = stringResource(R.string.device_owner_texts)
-        val textsDesc = stringResource(R.string.device_owner_texts_desc)
-        if (matches(textsTitle, textsDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Badge,
-                    headline = { SettingsItemTitle(textsTitle) },
-                    supportingText = textsDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        if (!viewModel.isDeviceOwner()) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(ownerPrivilegesFirstMsg)
-                            }
-                            return@SettingsGroupItem
-                        }
-                        navViewModel.navigateTo("device_owner_texts")
-                    }
-                )
-            }
-        }
+    val lockMode = remember(tick) {
+        runCatching { LockPolicyEngine.getLockMode(context) }.getOrDefault(LockMode.UNLOCKED)
+    }
+    val globalDelayMs = remember(tick) {
+        runCatching { LockPolicyEngine.getGlobalDelayMs(context) }
+            .getOrDefault(LockPolicyEngine.DEFAULT_GLOBAL_DELAY_MS)
+    }
+    val pendingCount = remember(tick) {
+        runCatching { LockPolicyEngine.getPendingItems(context).size }.getOrDefault(0)
+    }
+    val browserFlags = remember(tick) {
+        runCatching { BrowserRestrictionsManager(context).readPolicyFlags() }.getOrDefault(emptyMap())
+    }
+    val enabledBrowserPolicies = browserFlags.values.count { it }
+    val currentDns = remember(tick) { runCatching { viewModel.getPrivateDNS() }.getOrNull() }
+    val accessibilityOn = remember(tick) {
+        DechainerAccessibilityService.isEnabledInSettings(context) ||
+            DechainerAccessibilityService.isRunning
+    }
+    val userRestrictions = remember(tick) {
+        runCatching {
+            DeviceAdmin.policyManager.getUserRestrictions(DeviceAdmin.component)
+        }.getOrNull()
+    }
+    val coreEnabledCount = SystemRestrictions.coreAntiTamperKeys.count {
+        userRestrictions?.getBoolean(it, false) == true
+    }
+    val isOwner = remember(tick) {
+        runCatching { DeviceOwnerRepository.isDeviceOwner() }.getOrDefault(viewModel.isDeviceOwner())
     }
 
-    val preferencesItems = buildList<@Composable () -> Unit> {
-        val appearanceTitle = stringResource(R.string.appearance_settings)
-        val appearanceDesc = stringResource(R.string.appearance_settings_desc)
-        if (matches(appearanceTitle, appearanceDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.ColorLens,
-                    headline = { SettingsItemTitle(appearanceTitle) },
-                    supportingText = appearanceDesc,
-                    trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("appearance") }
-                )
-            }
-        }
-        if (!batteryExempt) {
-            val battTitle = stringResource(R.string.battery_optimization)
-            val battDesc = stringResource(R.string.battery_optimization_desc)
-            if (matches(battTitle, battDesc)) {
-                add {
-                    SettingsGroupItem(
-                        icon = Icons.Outlined.BatterySaver,
-                        headline = { SettingsItemTitle(battTitle) },
-                        supportingText = battDesc,
-                        trailingContent = chevron,
-                        onClick = { BatteryOptimization.request(context) }
-                    )
-                }
-            }
-        }
+    val delaySummary = if (globalDelayMs >= 24L * 60 * 60 * 1000) {
+        "${globalDelayMs / (60 * 60 * 1000)}h"
+    } else {
+        formatDurationMsShort(globalDelayMs)
     }
-
-    val securityDiagnosticsItems = buildList<@Composable () -> Unit> {
-        val removeOwnerTitle = stringResource(R.string.remove_device_owner_standard)
-        val removeOwnerDesc = stringResource(R.string.remove_device_owner_standard_desc)
-        if (viewModel.isDeviceOwner() && matches(removeOwnerTitle, removeOwnerDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Lock,
-                    headline = { SettingsItemTitle(removeOwnerTitle) },
-                    supportingText = removeOwnerDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        recoveryGate.change(
-                            loosening = true,
-                            actionType = LockPolicyEngine.ACTION_REMOVE_DEVICE_OWNER,
-                            targetKey = context.packageName,
-                            label = context.getString(R.string.remove_device_owner_standard),
-                            payload = null
-                        ) { viewModel.processDeviceOwnerPrivileges(remove = true) }
-                    }
-                )
-            }
-        }
-        val forcedTitle = stringResource(R.string.forced_removal)
-        val forcedDesc = stringResource(R.string.forced_removal_desc)
-        if (matches(forcedTitle, forcedDesc)) {
-            add {
-                val forcedRemovalText = if (forcedRemovalRemaining > 0) {
-                    val hours = (forcedRemovalRemaining / (1000 * 60 * 60)).toInt()
-                    val minutes = ((forcedRemovalRemaining / (1000 * 60)) % 60).toInt()
-                    if (hours > 0) stringResource(R.string.time_hours_minutes, hours, minutes)
-                    else stringResource(R.string.time_minutes, minutes)
-                } else if (forcedRemovalRemaining == 0L) {
-                    stringResource(R.string.active)
-                } else null
-                SettingsGroupItem(
-                    icon = Icons.Outlined.LockClock,
-                    headline = { SettingsItemTitle(forcedTitle) },
-                    supportingText = forcedDesc,
-                    trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (forcedRemovalText != null) {
-                                Text(
-                                    text = forcedRemovalText,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
-                            chevron()
-                        }
-                    },
-                    onClick = {
-                        if (forcedRemovalRemaining < 0) showStartForcedRemovalDialog = true
-                        else if (forcedRemovalRemaining == 0L) showFinishForcedRemovalDialog = true
-                        else showCancelForcedRemovalDialog = true
-                    }
-                )
-            }
-        }
-        val logsTitle = stringResource(R.string.suspension_logs)
-        val logsDesc = stringResource(R.string.suspension_logs_desc)
-        if (matches(logsTitle, logsDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.History,
-                    headline = { SettingsItemTitle(logsTitle) },
-                    supportingText = logsDesc,
-                    trailingContent = chevron,
-                    onClick = { navViewModel.navigateTo("suspension_logs") }
-                )
-            }
-        }
-        val crashTitle = stringResource(R.string.crash_logs)
-        val crashDesc = stringResource(R.string.crash_logs_desc)
-        if (matches(crashTitle, crashDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.BugReport,
-                    headline = { SettingsItemTitle(crashTitle) },
-                    supportingText = crashDesc,
-                    trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (crashLogCount > 0) {
-                                Badge(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                ) {
-                                    Text(crashLogCount.toString())
-                                }
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
-                            chevron()
-                        }
-                    },
-                    onClick = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                CrashLogRepository.captureHistoricalProcessExits(context)
-                            }
-                            refreshCrashLogState()
-                            showCrashLogsDialog = true
-                        }
-                    }
-                )
-            }
-        }
+    val lockStatusText = when (lockMode) {
+        LockMode.UNLOCKED -> stringResource(R.string.lock_mode_unlocked)
+        LockMode.DELAY_ONLY -> stringResource(
+            R.string.settings_lock_status_delay,
+            delaySummary
+        )
+        LockMode.CODE_ONLY -> stringResource(R.string.lock_mode_code_only)
     }
-
-    val sections = listOf(
-        Pair(stringResource(R.string.config_section_protection), protectionItems),
-        Pair(stringResource(R.string.config_section_wellbeing), wellbeingItems),
-        Pair(stringResource(R.string.config_section_privacy), privacyItems),
-        Pair(stringResource(R.string.config_section_preferences), preferencesItems),
-        Pair(stringResource(R.string.config_section_security_diagnostics), securityDiagnosticsItems)
-    ).filter { it.second.isNotEmpty() }
-
-    val lockSectionTitle = stringResource(R.string.cold_turkey_lock_section)
-    val lockSectionDesc = stringResource(R.string.lock_policy_desc)
-    val showColdTurkeyLock = matches(lockSectionTitle, lockSectionDesc)
-    val queueSectionTitle = stringResource(R.string.pending_queue_section)
-    val queueSectionDesc = stringResource(R.string.delay_queue_empty)
-    val showPendingQueue = matches(queueSectionTitle, queueSectionDesc)
+    val lockStatusColor = if (lockMode.isArmed) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val lockSubtitle = when (lockMode) {
+        LockMode.UNLOCKED -> stringResource(R.string.settings_hero_unlocked_subtitle)
+        LockMode.DELAY_ONLY -> lockStatusText
+        LockMode.CODE_ONLY -> stringResource(R.string.lock_mode_code_only_desc)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
-                shape = RoundedCornerShape(16.dp),
-                placeholder = { Text(stringResource(R.string.search_config)) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = if (searchQuery.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = null)
-                        }
-                    }
-                } else null,
-                singleLine = true
-            )
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp)
-            ) {
-                if (showColdTurkeyLock) {
-                    item(key = "cold_turkey_lock") {
-                        SettingsSectionHeader(
-                            title = lockSectionTitle,
-                            modifier = Modifier.padding(horizontal = 4.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item(key = "lock_hero") {
+                DechainerCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { navViewModel.navigateTo("lock_policy") }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = lockStatusColor,
+                            modifier = Modifier.size(26.dp)
                         )
-                        ColdTurkeyLockCard(modifier = Modifier.padding(bottom = 8.dp))
-                    }
-                }
-                if (showPendingQueue) {
-                    item(key = "pending_queue") {
-                        PendingQueueCard(modifier = Modifier.padding(bottom = 8.dp))
-                    }
-                }
-                if (sections.isEmpty() && !showColdTurkeyLock && !showPendingQueue) {
-                    item {
-                        DechainerCard(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 16.dp)
+                        Spacer(Modifier.width(14.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = stringResource(R.string.search_config_empty),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(20.dp)
+                                text = stringResource(R.string.settings_hero_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
                             )
-                        }
-                    }
-                } else {
-                    sections.forEach { (sectionTitle, items) ->
-                        item(key = sectionTitle) {
-                            SettingsSectionHeader(
-                                title = sectionTitle,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                            DechainerCard(modifier = Modifier.fillMaxWidth()) {
-                                items.forEachIndexed { index, renderItem ->
-                                    if (index > 0) SettingsGroupDivider()
-                                    renderItem()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = lockStatusColor.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = lockStatusText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = lockStatusColor,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                                if (pendingCount > 0) {
+                                    Text(
+                                        text = stringResource(R.string.settings_hero_pending, pendingCount),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
                         }
+                        chevron()
+                    }
+                }
+            }
+
+            item(key = "settings_menu") {
+                DechainerCard(modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        SettingsGroupItem(
+                            icon = Icons.Outlined.LockClock,
+                            headline = { SettingsItemTitle(stringResource(R.string.lock_and_delay_title)) },
+                            supportingText = lockSubtitle,
+                            trailingContent = chevron,
+                            onClick = { navViewModel.navigateTo("lock_policy") }
+                        )
+                        SettingsGroupDivider()
+                        SettingsGroupItem(
+                            icon = Icons.Outlined.Web,
+                            headline = { SettingsItemTitle(stringResource(R.string.browser_protection_title)) },
+                            supportingText = stringResource(
+                                R.string.settings_browser_subtitle,
+                                enabledBrowserPolicies,
+                                BrowserRestrictionsManager.ALL_POLICY_KEYS.size
+                            ),
+                            trailingContent = chevron,
+                            onClick = { navViewModel.navigateTo("browser_restrictions") }
+                        )
+                        SettingsGroupDivider()
+                        SettingsGroupItem(
+                            icon = Icons.Outlined.Dns,
+                            headline = { SettingsItemTitle(stringResource(R.string.smart_private_dns)) },
+                            supportingText = currentDns?.let {
+                                stringResource(R.string.private_dns_pinned, it)
+                            } ?: stringResource(R.string.private_dns_none),
+                            trailingContent = chevron,
+                            onClick = { navViewModel.navigateTo("private_dns") }
+                        )
+                        SettingsGroupDivider()
+                        SettingsGroupItem(
+                            icon = Icons.Outlined.Accessibility,
+                            headline = { SettingsItemTitle(stringResource(R.string.advanced_blocking_title)) },
+                            supportingText = stringResource(
+                                if (accessibilityOn) R.string.settings_advanced_blocking_on
+                                else R.string.settings_advanced_blocking_off
+                            ),
+                            trailingContent = chevron,
+                            onClick = { navViewModel.navigateTo("advanced_blocking") }
+                        )
+                        SettingsGroupDivider()
+                        SettingsGroupItem(
+                            icon = Icons.Outlined.Security,
+                            headline = { SettingsItemTitle(stringResource(R.string.system_restrictions_title)) },
+                            supportingText = stringResource(
+                                R.string.settings_system_restrictions_subtitle,
+                                coreEnabledCount,
+                                SystemRestrictions.coreAntiTamperKeys.size
+                            ),
+                            trailingContent = chevron,
+                            onClick = { navViewModel.navigateTo("system_restrictions") }
+                        )
+                        SettingsGroupDivider()
+                        SettingsGroupItem(
+                            icon = Icons.Outlined.Badge,
+                            headline = { SettingsItemTitle(stringResource(R.string.device_owner_appearance_title)) },
+                            supportingText = stringResource(
+                                if (isOwner) R.string.settings_device_owner_active
+                                else R.string.settings_device_owner_inactive
+                            ),
+                            trailingContent = chevron,
+                            onClick = { navViewModel.navigateTo("device_owner_settings") }
+                        )
                     }
                 }
             }
         }
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
     }
-
-    if (showStartForcedRemovalDialog) {
-        AlertDialog(
-            onDismissRequest = { showStartForcedRemovalDialog = false },
-            title = { Text(stringResource(R.string.forced_removal_dialog_title)) },
-            text = {
-                Column {
-                    Text(stringResource(R.string.forced_removal_dialog_text))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        SecurityManager.startForcedRemoval(context)
-                        forcedRemovalRemaining = SecurityManager.getForcedRemovalRemainingTime(context)
-                        showStartForcedRemovalDialog = false
-                        confirmForcedRemoval = false
-                    }
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStartForcedRemovalDialog = false; confirmForcedRemoval = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        )
-    }
-
-    if (showCancelForcedRemovalDialog) {
-        AlertDialog(
-            onDismissRequest = { showCancelForcedRemovalDialog = false },
-            title = { Text(stringResource(R.string.forced_removal_cancel_dialog_title)) },
-            text = { Text(stringResource(R.string.forced_removal_cancel_dialog_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    SecurityManager.cancelForcedRemoval(context)
-                    forcedRemovalRemaining = -1L
-                    showCancelForcedRemovalDialog = false
-                }) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCancelForcedRemovalDialog = false }) {
-                    Text(stringResource(R.string.close))
-                }
-            }
-        )
-    }
-
-    if (showFinishForcedRemovalDialog) {
-        AlertDialog(
-            onDismissRequest = { 
-                showFinishForcedRemovalDialog = false
-                confirmForcedRemoval = false
-            },
-            title = { Text(stringResource(R.string.forced_removal_finish_dialog_title)) },
-            text = {
-                Column {
-                    Text(stringResource(R.string.forced_removal_finish_dialog_text))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { confirmForcedRemoval = !confirmForcedRemoval }
-                            .padding(top = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(checked = confirmForcedRemoval, onCheckedChange = { confirmForcedRemoval = it })
-                        Text(stringResource(R.string.forced_removal_confirm_checkbox), modifier = Modifier.padding(start = 8.dp))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = confirmForcedRemoval,
-                    onClick = {
-                        SecurityManager.completeForcedRemoval(context)
-                        viewModel.removeDeviceOwner()
-                        showFinishForcedRemovalDialog = false
-                        confirmForcedRemoval = false
-                        (context as? android.app.Activity)?.recreate()
-                    }
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    SecurityManager.cancelForcedRemoval(context)
-                    forcedRemovalRemaining = -1L
-                    showFinishForcedRemovalDialog = false
-                    confirmForcedRemoval = false
-                }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        )
-    }
-
-    if (showDnsDialog) {
-        val currentDns = viewModel.getPrivateDNS()
-        val externalScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-
-        DnsSelectionDialog(
-            currentDns = currentDns,
-            errorRes = dnsErrorRes,
-            isLoading = isApplyingDns,
-            onDismiss = { if (!isApplyingDns) showDnsDialog = false },
-            onApply = { host ->
-                recoveryGate.change(
-                    loosening = true,
-                    actionType = LockPolicyEngine.ACTION_SET_PRIVATE_DNS,
-                    targetKey = "private_dns",
-                    label = context.getString(R.string.dns_settings),
-                    payload = LockPolicyEngine.payload(
-                        host,
-                        currentDns ?: org.json.JSONObject.NULL
-                    )
-                ) {
-                    dnsErrorRes = null
-                    isApplyingDns = true
-                    scope.launch {
-                        val result = withTimeoutOrNull(15000.milliseconds) {
-                            val deferred = externalScope.async {
-                                viewModel.setPrivateDNS(host)
-                            }
-                            deferred.await()
-                        }
-                        isApplyingDns = false
-                        if (result == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
-                            showDnsDialog = false
-                        } else {
-                            dnsErrorRes = when (result) {
-                                DevicePolicyManager.PRIVATE_DNS_SET_ERROR_HOST_NOT_SERVING -> R.string.dns_error_not_serving
-                                else -> R.string.dns_error_failure
-                            }
-                        }
-                    }
-                }
-            }
-        )
-    }
-
-    if (showCrashLogsDialog) {
-        CrashLogsDialog(
-            crashCount = crashLogCount,
-            latestTimestamp = latestCrashTimestamp,
-            hasAnyLogs = hasAnyCrashLogs,
-            isExporting = isExportingCrashLogs,
-            onDismiss = { if (!isExportingCrashLogs) showCrashLogsDialog = false },
-            onShare = {
-                scope.launch {
-                    isExportingCrashLogs = true
-                    val exportFile = withContext(Dispatchers.IO) {
-                        try {
-                            CrashLogRepository.writeExportFileToCache(context)
-                        } catch (_: Throwable) {
-                            null
-                        }
-                    }
-                    isExportingCrashLogs = false
-                    if (exportFile == null) {
-                        snackbarHostState.showSnackbar(crashLogsExportErrorMsg)
-                        return@launch
-                    }
-                    try {
-                        val uri = FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            exportFile
-                        )
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, exportFile.name)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        showCrashLogsDialog = false
-                        context.startActivity(Intent.createChooser(shareIntent, crashLogsShareChooserTitle))
-                    } catch (_: Throwable) {
-                        snackbarHostState.showSnackbar(crashLogsExportErrorMsg)
-                    }
-                }
-            },
-            onSaveFile = {
-                saveCrashLogsLauncher.launch(CrashLogRepository.suggestedExportFileName())
-            },
-            onClear = {
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        CrashLogRepository.clearAllLogs(context)
-                    }
-                    refreshCrashLogState()
-                    showCrashLogsDialog = false
-                    snackbarHostState.showSnackbar(crashLogsClearedMsg)
-                }
-            }
-        )
-    }
-
-    RecoveryGateDialog(recoveryGate)
-}
-
-@Composable
-fun DnsSelectionDialog(
-    currentDns: String?,
-    errorRes: Int? = null,
-    isLoading: Boolean = false,
-    onDismiss: () -> Unit,
-    onApply: (String) -> Unit
-) {
-    val options = listOf(
-        "Cloudflare" to "family.cloudflare-dns.com",
-        "AdGuard DNS" to "family.adguard-dns.com",
-        "CleanBrowsing" to "adult-filter-dns.cleanbrowsing.org"
-    )
-    
-    var selectedOption by remember { 
-        mutableStateOf(
-            when {
-                options.any { it.second == currentDns } -> currentDns
-                currentDns != null -> "custom"
-                else -> null
-            }
-        )
-    }
-    var customHost by remember { mutableStateOf(if (selectedOption == "custom") currentDns ?: "" else "") }
-
-    val isCustomValid = remember(customHost) {
-        customHost.matches(Regex("^([a-z0-9]+(-[a-z0-9]+)*\\.)+[a-z]{2,}\$"))
-    }
-
-    AlertDialog(
-        onDismissRequest = { if (!isLoading) onDismiss() },
-        title = { Text(stringResource(R.string.dns_settings)) },
-        text = {
-            Column {
-                options.forEach { (name, host) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !isLoading) { selectedOption = host }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = selectedOption == host,
-                            onClick = { selectedOption = host },
-                            enabled = !isLoading
-                        )
-                        Column(Modifier.padding(start = 8.dp)) {
-                            Text(name, fontWeight = FontWeight.Bold)
-                            Text(host, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !isLoading) { selectedOption = "custom" }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(
-                        selected = selectedOption == "custom",
-                        onClick = { selectedOption = "custom" },
-                        enabled = !isLoading
-                    )
-                    Text(stringResource(R.string.custom), fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
-                }
-                if (selectedOption == "custom") {
-                    OutlinedTextField(
-                        value = customHost,
-                        onValueChange = { customHost = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        placeholder = { Text(stringResource(R.string.dns_host_hint)) },
-                        singleLine = true,
-                        enabled = !isLoading,
-                        isError = !isCustomValid && customHost.isNotEmpty(),
-                        supportingText = {
-                            if (!isCustomValid && customHost.isNotEmpty()) {
-                                Text(stringResource(R.string.invalid_dns_host))
-                            }
-                        }
-                    )
-                }
-                if (errorRes != null) {
-                    Text(
-                        text = stringResource(errorRes),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            val canApply = selectedOption != null && (selectedOption != "custom" || isCustomValid) && !isLoading
-            TextButton(
-                enabled = canApply,
-                onClick = { 
-                    val finalHost = when(selectedOption) {
-                        "custom" -> customHost
-                        else -> selectedOption
-                    }
-                    onApply(finalHost!!)
-                }
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Text(stringResource(R.string.apply))
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isLoading) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-@Composable
-private fun CrashLogsDialog(
-    crashCount: Int,
-    latestTimestamp: Long?,
-    hasAnyLogs: Boolean,
-    isExporting: Boolean,
-    onDismiss: () -> Unit,
-    onShare: () -> Unit,
-    onSaveFile: () -> Unit,
-    onClear: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.crash_logs_dialog_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (crashCount > 0) {
-                    Text(
-                        text = stringResource(R.string.crash_logs_count, crashCount),
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (latestTimestamp != null) {
-                        val formatted = remember(latestTimestamp) {
-                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-                                .format(Date(latestTimestamp))
-                        }
-                        Text(
-                            text = stringResource(R.string.crash_logs_last_recorded, formatted),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    Text(stringResource(R.string.crash_logs_empty))
-                }
-
-                Text(
-                    text = stringResource(R.string.crash_logs_privacy_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Button(
-                    onClick = onShare,
-                    enabled = !isExporting,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isExporting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text(stringResource(R.string.crash_logs_share))
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onSaveFile,
-                    enabled = !isExporting,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.crash_logs_save))
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss, enabled = !isExporting) {
-                Text(stringResource(R.string.close))
-            }
-        },
-        dismissButton = if (hasAnyLogs) {
-            {
-                TextButton(onClick = onClear, enabled = !isExporting) {
-                    Text(
-                        text = stringResource(R.string.crash_logs_clear),
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        } else null
-    )
 }

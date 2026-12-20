@@ -7,7 +7,20 @@ import org.junit.Test
 class NavigationViewModelTest {
 
     @Test
-    fun `a settings screen opened from Config leaves Config open below it`() {
+    fun `default root tab is Apps and Settings is the only other root`() {
+        val nav = NavigationViewModel()
+        assertEquals("apps", nav.selectedTab())
+        assertEquals(listOf("apps"), nav.openScreens())
+
+        nav.navigateTo("impulse_lock")
+        assertEquals(listOf("apps", "impulse_lock"), nav.openScreens())
+
+        nav.navigateTo("config")
+        assertEquals(listOf("config"), nav.openScreens())
+    }
+
+    @Test
+    fun `a settings screen opened from Settings leaves Settings open below it`() {
         val nav = NavigationViewModel()
         nav.navigateTo("config")
         nav.navigateTo("impulse_lock")

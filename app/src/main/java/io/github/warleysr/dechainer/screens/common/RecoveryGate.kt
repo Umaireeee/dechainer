@@ -127,15 +127,30 @@ class RecoveryGate(
         val performLoosening: () -> Unit = {
             if (LockPolicyEngine.requiresDelay(context)) {
                 if (actionType != null) {
-                    LockPolicyEngine.enqueueUnlockItem(
+                    val item = LockPolicyEngine.enqueueUnlockItem(
                         context = context,
                         actionType = actionType,
                         targetKey = targetKey.orEmpty(),
                         label = label ?: actionType,
                         payload = payload
                     )
+                    val remaining = LockPolicyEngine.getRemainingMs(context, item)
+                    PendingChange.showQueued(
+                        context.getString(
+                            R.string.unlock_queued_snackbar,
+                            label ?: actionType,
+                            formatDurationMsShort(remaining)
+                        )
+                    )
                 } else {
                     LockPolicyEngine.enqueueEphemeral(context, label ?: "Unlock") { action() }
+                    PendingChange.showQueued(
+                        context.getString(
+                            R.string.unlock_queued_snackbar,
+                            label ?: "Unlock",
+                            formatDurationMsShort(LockPolicyEngine.getGlobalDelayMs(context))
+                        )
+                    )
                 }
             } else {
                 if (actionType != null) {

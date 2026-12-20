@@ -14,14 +14,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.LockClock
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,36 +34,42 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.LockPolicyEngine.LockMode
 import io.github.warleysr.dechainer.screens.common.AUTO_RELOCK_PRESETS
 import io.github.warleysr.dechainer.screens.common.DurationPickerDialog
 import io.github.warleysr.dechainer.screens.common.GLOBAL_DELAY_PRESETS
+import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.formatDurationMsShort
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
+import io.github.warleysr.dechainer.ui.theme.DechainerCard
+import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
 import kotlinx.coroutines.delay
 
 private enum class DurationTarget { GLOBAL_DELAY, AUTO_RELOCK }
 
 @Composable
-fun LockPolicyScreen() {
+fun LockPolicyScreen(
+    navViewModel: NavigationViewModel = viewModel()
+) {
     val context = LocalContext.current
     val recoveryGate = rememberRecoveryGate()
+    val haptics = LocalHapticFeedback.current
 
     var lockMode by remember { mutableStateOf(LockPolicyEngine.getLockMode(context)) }
     var globalDelayMs by remember { mutableLongStateOf(LockPolicyEngine.getGlobalDelayMs(context)) }
     var autoRelockEnabled by remember { mutableStateOf(LockPolicyEngine.getAutoRelockEnabled(context)) }
     var autoRelockDurationMs by remember { mutableLongStateOf(LockPolicyEngine.getAutoRelockDurationMs(context)) }
-    var autoQuarantineEnabled by remember { mutableStateOf(LockPolicyEngine.isAutoQuarantineEnabled(context)) }
-    var pendingItems by remember { mutableStateOf(LockPolicyEngine.getPendingItems(context)) }
-    var tick by remember { mutableLongStateOf(0L) }
-
     var pendingMode by remember { mutableStateOf<LockMode?>(null) }
     var durationDialog by remember { mutableStateOf<DurationTarget?>(null) }
 
@@ -69,15 +78,17 @@ fun LockPolicyScreen() {
         globalDelayMs = LockPolicyEngine.getGlobalDelayMs(context)
         autoRelockEnabled = LockPolicyEngine.getAutoRelockEnabled(context)
         autoRelockDurationMs = LockPolicyEngine.getAutoRelockDurationMs(context)
-        autoQuarantineEnabled = LockPolicyEngine.isAutoQuarantineEnabled(context)
-        pendingItems = LockPolicyEngine.getPendingItems(context)
+    }
+
+    LifecycleResumeEffect(Unit) {
+        refresh()
+        onPauseOrDispose { }
     }
 
     LaunchedEffect(Unit) {
         while (true) {
             refresh()
-            tick++
-            delay(1000L)
+            delay(1_000L)
         }
     }
 
@@ -88,22 +99,19 @@ fun LockPolicyScreen() {
             pendingMode = newMode
             return
         }
-        val label = context.getString(R.string.lock_mode)
         val payload = LockPolicyEngine.payload(newMode.name, current.name)
         val loosening = current.isArmed && (!newMode.isArmed || newMode.strength < current.strength)
-        val action = {
-            if (newMode == LockMode.UNLOCKED) LockPolicyEngine.disarm(context)
-            else LockPolicyEngine.arm(context, newMode)
-            refresh()
-        }
         recoveryGate.change(
             loosening = loosening,
             actionType = LockPolicyEngine.ACTION_SET_LOCK_MODE,
             targetKey = "lock_mode",
-            label = label,
-            payload = payload,
-            action = action
-        )
+            label = context.getString(R.string.lock_mode),
+            payload = payload
+        ) {
+            if (newMode == LockMode.UNLOCKED) LockPolicyEngine.disarm(context)
+            else LockPolicyEngine.arm(context, newMode)
+            refresh()
+        }
     }
 
     fun requestGlobalDelayChange(newMs: Long) {
@@ -114,12 +122,11 @@ fun LockPolicyScreen() {
         val old = globalDelayMs
         if (clamped == old) return
         val payload = LockPolicyEngine.payload(clamped, old)
-        val label = context.getString(R.string.global_delay)
         recoveryGate.change(
             loosening = clamped < old,
             actionType = LockPolicyEngine.ACTION_SET_GLOBAL_DELAY,
             targetKey = "global_delay",
-            label = label,
+            label = context.getString(R.string.global_delay),
             payload = payload
         ) {
             LockPolicyEngine.setGlobalDelayMs(context, clamped)
@@ -161,44 +168,14 @@ fun LockPolicyScreen() {
         }
     }
 
-    fun requestAutoQuarantineToggle(enabled: Boolean) {
-        val payload = LockPolicyEngine.payload(enabled, autoQuarantineEnabled)
-        recoveryGate.change(
-            loosening = !enabled,
-            actionType = LockPolicyEngine.ACTION_SET_AUTO_QUARANTINE,
-            targetKey = "auto_quarantine",
-            label = context.getString(R.string.auto_quarantine_new_apps),
-            payload = payload
-        ) {
-            LockPolicyEngine.setAutoQuarantineEnabled(context, enabled)
-            refresh()
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = stringResource(R.string.lock_policy),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.current_mode, modeLabel(lockMode)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
+        DechainerCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
                     text = stringResource(R.string.lock_mode),
@@ -210,13 +187,19 @@ fun LockPolicyScreen() {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { requestModeChange(mode) }
-                            .padding(vertical = 8.dp),
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                requestModeChange(mode)
+                            }
+                            .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
                             selected = lockMode == mode,
-                            onClick = { requestModeChange(mode) }
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                requestModeChange(mode)
+                            }
                         )
                         Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -229,17 +212,25 @@ fun LockPolicyScreen() {
                         }
                     }
                 }
+                PendingUnlockInlineRow(
+                    actionType = LockPolicyEngine.ACTION_SET_LOCK_MODE,
+                    targetKey = "lock_mode"
+                )
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        DechainerCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 SettingsRow(
                     title = stringResource(R.string.global_delay),
                     subtitle = formatDurationMsShort(globalDelayMs),
                     onClick = { durationDialog = DurationTarget.GLOBAL_DELAY }
                 )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                PendingUnlockInlineRow(
+                    actionType = LockPolicyEngine.ACTION_SET_GLOBAL_DELAY,
+                    targetKey = "global_delay"
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -254,99 +245,90 @@ fun LockPolicyScreen() {
                     }
                     Switch(
                         checked = autoRelockEnabled,
-                        onCheckedChange = { requestAutoRelockToggle(it) }
+                        onCheckedChange = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            requestAutoRelockToggle(it)
+                        }
                     )
                 }
+                PendingUnlockInlineRow(
+                    actionType = LockPolicyEngine.ACTION_SET_AUTO_RELOCK,
+                    targetKey = "auto_relock"
+                )
                 if (autoRelockEnabled) {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
                     SettingsRow(
                         title = stringResource(R.string.auto_relock_duration),
                         subtitle = formatDurationMsShort(autoRelockDurationMs),
                         onClick = { durationDialog = DurationTarget.AUTO_RELOCK }
                     )
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            stringResource(R.string.auto_quarantine_new_apps),
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Text(
-                            stringResource(R.string.auto_quarantine_new_apps_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = autoQuarantineEnabled,
-                        onCheckedChange = { requestAutoQuarantineToggle(it) }
+                    PendingUnlockInlineRow(
+                        actionType = LockPolicyEngine.ACTION_SET_AUTO_RELOCK_DURATION,
+                        targetKey = "auto_relock_duration"
                     )
                 }
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = stringResource(R.string.delay_queue),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
+        PendingQueueCard()
+
+        DechainerCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        navViewModel.navigateTo("impulse_lock")
+                    }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.LockClock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
                 )
-                Spacer(Modifier.height(8.dp))
-                if (pendingItems.isEmpty()) {
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(R.string.delay_queue_empty),
+                        text = stringResource(R.string.impulse_lock),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = stringResource(R.string.impulse_lock_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                } else {
-                    pendingItems.forEach { item ->
-                        val remaining = LockPolicyEngine.getRemainingMs(context, item)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.label, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    text = if (item.isRelock) {
-                                        stringResource(R.string.auto_relock_pending, formatDurationMsShort(remaining))
-                                    } else {
-                                        stringResource(R.string.unlock_pending, formatDurationMsShort(remaining))
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (item.isRelock) {
-                                TextButton(
-                                    onClick = {
-                                        LockPolicyEngine.relockNow(context, item.id)
-                                        refresh()
-                                    }
-                                ) {
-                                    Text(stringResource(R.string.relock_now))
-                                }
-                            } else {
-                                TextButton(
-                                    onClick = {
-                                        LockPolicyEngine.cancelItem(context, item.id)
-                                        refresh()
-                                    }
-                                ) {
-                                    Text(stringResource(R.string.cancel))
-                                }
-                            }
-                        }
-                    }
                 }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                )
             }
+        }
+
+        Button(
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (lockMode.isArmed) {
+                    requestModeChange(LockMode.UNLOCKED)
+                } else {
+                    pendingMode = LockMode.DELAY_ONLY
+                }
+            },
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+        ) {
+            Text(
+                text = stringResource(
+                    if (lockMode.isArmed) R.string.disarm_lock_button else R.string.lock_arm_confirm_button
+                ),
+                style = MaterialTheme.typography.titleMedium
+            )
         }
     }
 
@@ -386,10 +368,15 @@ fun LockPolicyScreen() {
 
 @Composable
 private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val click = {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onClick()
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(onClick = click)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -401,7 +388,7 @@ private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
                 color = MaterialTheme.colorScheme.primary
             )
         }
-        OutlinedButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+        OutlinedButton(onClick = click, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             Text(stringResource(R.string.change))
         }
     }

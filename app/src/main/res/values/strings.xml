@@ -318,9 +318,9 @@
     <string name="go_to_settings">Go to Settings</string>
 
     <string name="forced_removal">Nuclear removal</string>
-    <string name="forced_removal_desc">Wait 72 hours to remove restrictions without the code (monotonic, cannot be shortened)</string>
+    <string name="forced_removal_desc">Wait 72 hours to remove restrictions without the code (cannot be shortened)</string>
     <string name="forced_removal_dialog_title">Start nuclear removal?</string>
-    <string name="forced_removal_dialog_text">If you have lost your recovery code, you can start a fixed 72-hour (3-day) timer tracked by the monotonic clock. After this period you can remove all restrictions and clear Device Owner. It cannot be shortened and can be cancelled at any time before it expires.</string>
+    <string name="forced_removal_dialog_text">If you have lost your recovery code, you can start a fixed 72-hour (3-day) timer tracked by a tamper-resistant timer. After this period you can remove all restrictions and clear Device Owner. It cannot be shortened and can be cancelled at any time before it expires.</string>
     <string name="forced_removal_confirm_checkbox">I confirm that I want to remove the restrictions</string>
     <string name="forced_removal_cancel_dialog_title">Cancel nuclear removal?</string>
     <string name="forced_removal_cancel_dialog_text">Are you sure you want to cancel the nuclear removal process? The timer will be reset.</string>
@@ -782,6 +782,7 @@
     <string name="track_background_media">Count background media</string>
     <string name="track_background_media_desc">Count active playback (background or PiP) toward limits and stop it when blocked</string>
     <string name="track_background_media_summary">Counts background media</string>
+    <string name="time_limit_count_background_audio">Also count background &amp; PiP audio</string>
     <string name="notification_access_required_title">Notification access required</string>
     <string name="notification_access_required_body">Android requires Notification Access to detect when media is playing in the background. Dechainer does not read or store your notifications.</string>
     <string name="open_notification_access">Open settings</string>
@@ -867,7 +868,7 @@
     <string name="session_warning_title">Session ending soon</string>
     <string name="session_warning_message">%1$s left in your %2$s session</string>
     <string name="lock_policy">Lock policy</string>
-    <string name="lock_policy_desc">Arm Cold Turkey-style lock, delay queue, auto-relock, and new-app quarantine</string>
+    <string name="lock_policy_desc">Control the lock mode, delay, auto-relock and pending unlocks</string>
     <string name="current_mode">Current mode: %1$s</string>
     <string name="lock_mode">Lock mode</string>
     <string name="lock_mode_unlocked">Unlocked</string>
@@ -885,9 +886,9 @@
     <string name="delay_queue">Delay queue</string>
     <string name="delay_queue_empty">No pending unlocks or auto-relocks.</string>
     <string name="auto_relock_pending">Auto-relock in %1$s</string>
-    <string name="unlock_pending">Unlocks in %1$s (monotonic)</string>
+    <string name="unlock_pending">Unlocks in %1$s</string>
     <string name="lock_arm_confirm_title">Arm the lock?</string>
-    <string name="lock_arm_confirm_intro">No protections are enabled automatically when you arm the lock. Review the recommended protections below; any that are OFF will stay OFF unless you enable them manually.</string>
+    <string name="lock_arm_confirm_intro">No protections are enabled automatically when you arm the lock. Green items are already on; gray items stay off unless you enable them manually.</string>
     <string name="lock_arm_off_protections_header">Recommended protections currently OFF:</string>
     <string name="lock_arm_all_protections_on">All recommended protections are currently ON.</string>
     <string name="lock_arm_confirm_button">Arm lock</string>
@@ -908,7 +909,7 @@
 
     <string name="watchdog_section_title">Dual watchdogs</string>
     <string name="watchdog_accessibility_title">Accessibility watchdog</string>
-    <string name="watchdog_accessibility_desc">Suspends controlled apps and locks installs if Accessibility is disabled or toggled off and on, with a mandatory monotonic cooldown.</string>
+    <string name="watchdog_accessibility_desc">Suspends controlled apps and locks installs if Accessibility is disabled or toggled off and on, with a mandatory cooldown.</string>
     <string name="watchdog_notification_title">Notification access watchdog</string>
     <string name="watchdog_notification_desc">Suspends media-tracked and controlled apps if Notification Access is revoked while Background Media Tracking is enabled.</string>
     <string name="watchdog_status_protected">Protected</string>
@@ -924,13 +925,13 @@
     <string name="browser_titanium_policies_desc">One-tap Chromium policy presets for Chrome, Brave, Edge, Vanadium and Titanium Browser.</string>
     <string name="browser_restrictions_manage">Allowed browsers &amp; blocked sites</string>
     <string name="browser_policy_lock_extensions">Lock extensions &amp; chrome:// pages</string>
-    <string name="browser_policy_lock_extensions_desc">Blocks chrome://extensions, chrome://flags, chrome://chrome-urls and all extensions.</string>
+    <string name="browser_policy_lock_extensions_desc">Blocks browser extensions and internal pages that allow changing protected settings.</string>
     <string name="browser_policy_disable_incognito">Disable Incognito</string>
-    <string name="browser_policy_disable_incognito_desc">Sets IncognitoModeAvailability=1.</string>
+    <string name="browser_policy_disable_incognito_desc">Turns off private browsing in supported browsers.</string>
     <string name="browser_policy_force_safesearch">Force SafeSearch</string>
-    <string name="browser_policy_force_safesearch_desc">Sets ForceGoogleSafeSearch=true.</string>
+    <string name="browser_policy_force_safesearch_desc">Keeps Google searches in safe mode.</string>
     <string name="browser_policy_disable_doh">Disable browser DoH</string>
-    <string name="browser_policy_disable_doh_desc">Sets DnsOverHttpsMode=off so system Private DNS cannot be bypassed.</string>
+    <string name="browser_policy_disable_doh_desc">Prevents browsers from bypassing the system Private DNS.</string>
     <string name="protect_app_from_uninstall">Protect App From Uninstall</string>
     <string name="protect_app_from_uninstall_desc">Prevent uninstalling this app from system settings while this protection is enabled.</string>
 
@@ -940,9 +941,43 @@
     <string name="pending_queue_section">Pending unlocks &amp; auto-relocks</string>
     <string name="remove_device_owner_standard">Remove Device Owner</string>
     <string name="remove_device_owner_standard_desc">Standard removal; obeys the Global Delay while the lock is armed.</string>
-    <string name="tab_protection">Protection</string>
     <string name="tab_apps">Apps</string>
-    <string name="tab_lock_settings">Lock &amp; Settings</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- Pass 2: two-tab Settings & inline pending unlocks -->
+    <string name="lock_and_delay_title">Lock &amp; Delay</string>
+    <string name="browser_protection_title">Browser Protection</string>
+    <string name="smart_private_dns">Smart Private DNS</string>
+    <string name="advanced_blocking_title">Advanced Blocking</string>
+    <string name="system_restrictions_title">System Restrictions</string>
+    <string name="device_owner_appearance_title">Device Owner &amp; Appearance</string>
+    <string name="settings_hero_title">Lock status</string>
+    <string name="settings_hero_pending">%1$d pending</string>
+    <string name="settings_hero_unlocked_subtitle">No delay or code required</string>
+    <string name="settings_lock_status_delay">Delay only • %1$s</string>
+    <string name="settings_browser_subtitle">%1$d of %2$d browser protections on</string>
+    <string name="settings_advanced_blocking_on">Accessibility on</string>
+    <string name="settings_advanced_blocking_off">Accessibility off — tap to enable</string>
+    <string name="settings_system_restrictions_subtitle">%1$d of %2$d anti-tamper protections on</string>
+    <string name="settings_device_owner_active">Device Owner active</string>
+    <string name="settings_device_owner_inactive">No Device Owner privileges</string>
+    <string name="unlock_inline_badge">Unlocks in %1$s • Cancel</string>
+    <string name="unlock_queued_snackbar">%1$s will unlock in %2$s</string>
+    <string name="disarm_lock_button">Disarm lock</string>
+    <string name="advanced_blocking_status_on">On</string>
+    <string name="advanced_blocking_status_off">Off</string>
+    <string name="advanced_blocking_tap_settings">Tap to open Android Accessibility settings</string>
+    <string name="advanced_blocking_tap_rules">Tap to manage blocked screens</string>
+    <string name="advanced_blocking_watchdog_section">Notification access watchdog</string>
+    <string name="system_restrictions_protection_title">App protection</string>
+    <string name="system_restrictions_core_title">Core anti-tamper</string>
+    <string name="system_restrictions_other_title">All other system restrictions</string>
+    <string name="prohibit_unknown_sources_globally">Prohibit unknown sources globally</string>
+    <string name="prohibit_date_time_changes">Prohibit date &amp; time changes</string>
+    <string name="prohibit_clone_profile">Prohibit clone profile</string>
+    <string name="open_app_info">Open Android App Info</string>
+    <string name="open_app_info_desc">Manage Autostart and battery settings</string>
+    <string name="suspension_reason_background_media">Background media limit</string>
 </resources>
 
 

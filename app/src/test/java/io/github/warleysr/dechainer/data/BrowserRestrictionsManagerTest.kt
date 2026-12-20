@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -189,6 +190,50 @@ class BrowserRestrictionsManagerTest {
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER),
             resolveInfo
         )
+    }
+
+    @Test
+    fun `applyRestrictions writes exact managed keys for Titanium and Chromium and never blocks chrome policy`() {
+        val titanium = BrowserRestrictionsManager.TITANIUM_BROWSER_PACKAGE
+        val chrome = "com.android.chrome"
+        registerBrowser(titanium)
+        registerBrowser(chrome)
+
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        shadowOf(dpm).setDeviceOwner(DeviceAdmin.component)
+
+        manager.applyRestrictions(installed = true)
+
+        listOf(titanium, chrome).forEach { pkg ->
+            val applied = dpm.getApplicationRestrictions(DeviceAdmin.component, pkg)
+            assertArrayEquals(
+                arrayOf("*"),
+                applied.getStringArray(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY)
+            )
+            val urls = applied.getStringArray(BrowserRestrictionsManager.URL_BLOCKLIST_KEY)
+            assertNotNull(urls)
+            assertEquals(
+                setOf(
+                    "chrome://extensions",
+                    "chrome://flags",
+                    "chrome://chrome-urls"
+                ),
+                urls!!.toSet()
+            )
+            assertFalse(urls.contains("chrome://policy"))
+
+            val incognito = when (val value = applied.get(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)) {
+                is String -> value
+                is Int -> value.toString()
+                else -> null
+            }
+            assertEquals("1", incognito)
+            assertTrue(applied.getBoolean(BrowserRestrictionsManager.FORCE_GOOGLE_SAFE_SEARCH_KEY, false))
+            assertEquals(
+                "off",
+                applied.getString(BrowserRestrictionsManager.DNS_OVER_HTTPS_MODE_KEY)
+            )
+        }
     }
 
     @Test
