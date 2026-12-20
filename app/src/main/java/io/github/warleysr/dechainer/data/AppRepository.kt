@@ -148,14 +148,15 @@ object AppRepository {
                 packageName,
                 SuspensionCoordinator.HoldReason.MANUAL
             )
-            updateCachedApp(packageName) { it.copy(isSuspended = applied) }
             if (applied && SuspensionCoordinator.HoldReason.MANUAL !in previousHolds) {
                 SuspensionLogRepository.log(context, packageName, SuspensionReason.MANUAL)
             }
         } else {
             SuspensionCoordinator.clearManualHolds(context, packageName)
-            updateCachedApp(packageName) { it.copy(isSuspended = false) }
         }
+        // Never optimistically flip cached suspension state: other holds/failures may keep it
+        // suspended, so drop the cache and let the next read verify real DPM state.
+        invalidateCache()
     }
 
     fun setManualSuspension(packageName: String, suspended: Boolean) {
@@ -189,12 +190,8 @@ object AppRepository {
 
     fun setUninstallBlocked(packageName: String, block: Boolean) {
         if (packageName != context.packageName && ProtectedPackages.isProtected(context, packageName)) return
-        val applied = DeviceOwnerRepository.setUninstallBlocked(packageName, block)
-        if (applied) {
-            updateCachedApp(packageName) { it.copy(isUninstallBlocked = block) }
-        } else {
-            invalidateCache()
-        }
+        DeviceOwnerRepository.setUninstallBlocked(packageName, block)
+        invalidateCache()
     }
 
     fun isUpdateBlocked(packageName: String): Boolean =
@@ -261,6 +258,7 @@ object AppRepository {
             restrictions
         }
         dpm.setApplicationRestrictions(adminName, packageName, finalBundle)
+        invalidateCache()
     }
 
     fun getAvailableRestrictions(packageName: String): List<RestrictionEntry> {

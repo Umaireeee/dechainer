@@ -216,6 +216,23 @@ object ScreenRuleMatcher {
     fun isLoosening(existing: ScreenBlockRule?, updated: ScreenBlockRule?): Boolean {
         if (existing == null) return false
         if (updated == null) return true
+        if (existing.mode != updated.mode) return true
+        if (existing.isLegacyClassOnly || updated.isLegacyClassOnly) {
+            if (existing.isLegacyClassOnly != updated.isLegacyClassOnly) return true
+            return existing.packageName != updated.packageName ||
+                existing.hierarchyPath != updated.hierarchyPath
+        }
+        if (existing.packageName != updated.packageName) return true
+
+        val oldPath = existing.hierarchyPath
+        val newPath = updated.hierarchyPath
+        if (newPath == oldPath) return false
+        // Matching is prefix-based, so a shorter prefix covers a superset (stricter). A longer,
+        // different or unrelated path no longer blocks everything the old rule matched (looser).
+        if (newPath.size > oldPath.size) return true
+        for (i in newPath.indices) {
+            if (newPath[i] != oldPath[i]) return true
+        }
         return false
     }
 }

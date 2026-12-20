@@ -37,7 +37,6 @@ fun AppManagementDialogs(
     var showTimeWindowsDialog by remember { mutableStateOf<AppItem?>(null) }
     var showNoRestrictionsDialog by remember { mutableStateOf<AppItem?>(null) }
     var showGroupPickerDialog by remember { mutableStateOf<AppItem?>(null) }
-    var showGroupsManagementDialog by remember { mutableStateOf(false) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var showEditGroupDialog by remember { mutableStateOf<AppGroup?>(null) }
     var showNotificationAccessDialog by remember { mutableStateOf(false) }
@@ -235,21 +234,6 @@ fun AppManagementDialogs(
             onCreateNew = {
                 showGroupPickerDialog = null
                 showCreateGroupDialog = true
-            }
-        )
-    }
-
-    if (showGroupsManagementDialog) {
-        GroupsManagementDialog(
-            groups = viewModel.groups,
-            onDismiss = { showGroupsManagementDialog = false },
-            onCreateGroup = {
-                showGroupsManagementDialog = false
-                showCreateGroupDialog = true
-            },
-            onSelectGroup = { group ->
-                showGroupsManagementDialog = false
-                showEditGroupDialog = group
             }
         )
     }

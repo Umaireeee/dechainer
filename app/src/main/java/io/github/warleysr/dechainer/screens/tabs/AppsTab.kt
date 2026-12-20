@@ -141,7 +141,7 @@ fun AppsScreen(
         LockPolicyEngine.refreshState(context)
         usageRefreshTick++
         DechainerAccessibilityService.syncBackgroundMedia()
-        if (viewModel.apps.isNotEmpty()) viewModel.loadApps()
+        viewModel.loadApps(forceRefresh = true)
         onPauseOrDispose { }
     }
     LaunchedEffect(Unit) {
@@ -185,7 +185,7 @@ fun AppsScreen(
         val ids = pendingItems.map { it.id }
         if (!ids.containsAll(previousPendingIds)) {
             viewModel.loadGroups()
-            viewModel.loadApps()
+            viewModel.loadApps(forceRefresh = true)
         }
         previousPendingIds = ids
     }
@@ -623,11 +623,34 @@ fun AppRow(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val group = remember(app.packageName, viewModel.groups) { viewModel.groupFor(app.packageName) }
-    val appUsedMinutes = remember(app.packageName, usageRefreshTick) {
-        if (app.timeLimit.isSet) viewModel.getAppUsage(app.packageName, inMinutes = true) else 0L
+    val appUsedMinutes by produceState(
+        0L,
+        app.packageName,
+        usageRefreshTick,
+        app.timeLimit
+    ) {
+        value = if (app.timeLimit.isSet) {
+            withContext(Dispatchers.IO) {
+                viewModel.getAppUsage(app.packageName, inMinutes = true)
+            }
+        } else {
+            0L
+        }
     }
-    val groupUsedMinutes = remember(group?.id, usageRefreshTick) {
-        if (group != null && group.timeLimit.isSet) viewModel.getGroupUsage(group.id, inMinutes = true) else 0L
+    val groupUsedMinutes by produceState(
+        0L,
+        group?.id,
+        usageRefreshTick,
+        group?.timeLimit
+    ) {
+        val currentGroup = group
+        value = if (currentGroup != null && currentGroup.timeLimit.isSet) {
+            withContext(Dispatchers.IO) {
+                viewModel.getGroupUsage(currentGroup.id, inMinutes = true)
+            }
+        } else {
+            0L
+        }
     }
     val quarantined = remember(app.packageName, viewModel.apps) {
         AutoQuarantineManager.isQuarantined(context, app.packageName)

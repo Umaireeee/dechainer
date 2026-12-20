@@ -41,6 +41,7 @@ import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.models.AppItem
+import io.github.warleysr.dechainer.screens.common.NoDeviceOwnerPrivileges
 import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
@@ -48,6 +49,7 @@ import io.github.warleysr.dechainer.screens.common.rememberDrawableBitmap
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.utils.westernDigits
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
+import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
 import org.json.JSONArray
 
 class ManagedRestrictionState(
@@ -183,16 +185,33 @@ private enum class RestrictionFilter {
 fun AppRestrictionsScreen(
     app: AppItem,
     viewModel: DeviceOwnerViewModel = viewModel(),
+    navViewModel: NavigationViewModel = viewModel(),
     onBack: () -> Unit
 ) {
-    val availableRestrictions = remember(app.packageName) {
-        viewModel.getAvailableRestrictions(app.packageName)
-            .filter { !it.key.equals("URLBlocklist", ignoreCase = true) }
-    }
+    val context = LocalContext.current
+    val recoveryGate = rememberRecoveryGate()
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
     var currentRestrictions by remember(app.packageName) {
         mutableStateOf(viewModel.getApplicationRestrictions(app.packageName))
     }
 
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshDeviceOwner()
+        if (viewModel.isDeviceOwner()) {
+            currentRestrictions = viewModel.getApplicationRestrictions(app.packageName)
+        }
+        onPauseOrDispose { }
+    }
+
+    if (!viewModel.isDeviceOwner()) {
+        NoDeviceOwnerPrivileges(navViewModel)
+        return
+    }
+
+    val availableRestrictions = remember(app.packageName) {
+        viewModel.getAvailableRestrictions(app.packageName)
+            .filter { !it.key.equals("URLBlocklist", ignoreCase = true) }
+    }
     val states = remember(availableRestrictions, currentRestrictions) {
         availableRestrictions.map { ManagedRestrictionState(it, currentRestrictions) }
     }
@@ -201,19 +220,12 @@ fun AppRestrictionsScreen(
     var selectedFilter by remember { mutableStateOf(RestrictionFilter.ALL) }
     var showResetDialog by remember { mutableStateOf(false) }
 
-    val context = LocalContext.current
-    val recoveryGate = rememberRecoveryGate()
-    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
-
-    LifecycleResumeEffect(Unit) {
-        viewModel.refreshDeviceOwner()
-        currentRestrictions = viewModel.getApplicationRestrictions(app.packageName)
-        onPauseOrDispose { }
-    }
     LaunchedEffect(pendingItems) {
-        val fresh = viewModel.getApplicationRestrictions(app.packageName)
-        if (LockPolicyEngine.serializeBundle(fresh) != LockPolicyEngine.serializeBundle(currentRestrictions)) {
-            currentRestrictions = fresh
+        if (viewModel.isDeviceOwner()) {
+            val fresh = viewModel.getApplicationRestrictions(app.packageName)
+            if (LockPolicyEngine.serializeBundle(fresh) != LockPolicyEngine.serializeBundle(currentRestrictions)) {
+                currentRestrictions = fresh
+            }
         }
     }
 

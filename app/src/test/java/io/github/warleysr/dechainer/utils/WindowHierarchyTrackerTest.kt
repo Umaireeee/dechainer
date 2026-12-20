@@ -134,4 +134,18 @@ class WindowHierarchyTrackerTest {
         assertTrue(ScreenRuleMatcher.isLoosening(total, null))
         assertFalse(ScreenRuleMatcher.isLoosening(total, total))
     }
+
+    @Test
+    fun `isLoosening detects narrowed paths and package or mode changes`() {
+        val wholeApp = ScreenBlockRule(packageName = "pkg", hierarchyPath = emptyList(), mode = ScreenBlockMode.TOTAL)
+        val activity = ScreenBlockRule(packageName = "pkg", hierarchyPath = listOf("A"), mode = ScreenBlockMode.TOTAL)
+        val dialog = ScreenBlockRule(packageName = "pkg", hierarchyPath = listOf("A", "B"), mode = ScreenBlockMode.TOTAL)
+        val otherPackage = ScreenBlockRule(packageName = "other", hierarchyPath = listOf("A"), mode = ScreenBlockMode.TOTAL)
+
+        assertTrue(ScreenRuleMatcher.isLoosening(wholeApp, activity))
+        assertTrue(ScreenRuleMatcher.isLoosening(activity, dialog))
+        assertFalse(ScreenRuleMatcher.isLoosening(dialog, activity))
+        assertFalse(ScreenRuleMatcher.isLoosening(activity, wholeApp))
+        assertTrue(ScreenRuleMatcher.isLoosening(activity, otherPackage))
+    }
 }

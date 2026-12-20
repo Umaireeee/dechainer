@@ -2,6 +2,7 @@ package io.github.warleysr.dechainer.data
 
 import android.content.Context
 import android.os.UserManager
+import timber.log.Timber
 
 object SystemRestrictions {
     val recommendedKeys = listOf(
@@ -111,4 +112,21 @@ object SystemRestrictions {
         val temp = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
         return Regex("\\p{InCombiningDiacriticalMarks}+").replace(temp, "").lowercase()
     }
+
+    /** Applies or clears a Device Owner user restriction, reporting OEM failures instead of hiding them. */
+    fun setDpmRestriction(key: String, enabled: Boolean): Result<Unit> =
+        runCatching {
+            val dpm = DeviceAdmin.policyManager
+            val admin = DeviceAdmin.component
+            if (enabled) {
+                dpm.addUserRestriction(admin, key)
+                if (key == UserManager.DISALLOW_CONFIG_DATE_TIME) {
+                    dpm.setAutoTimeEnabled(admin, true)
+                    dpm.setAutoTimeZoneEnabled(admin, true)
+                }
+            } else {
+                dpm.clearUserRestriction(admin, key)
+            }
+            Unit
+        }.onFailure { Timber.w(it, "Failed to update DPM restriction %s", key) }
 }

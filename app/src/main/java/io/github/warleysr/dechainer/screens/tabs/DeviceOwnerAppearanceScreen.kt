@@ -44,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -88,9 +89,18 @@ fun DeviceOwnerAppearanceScreen(
     val context = LocalContext.current
     val recoveryGate = rememberRecoveryGate()
     val haptics = LocalHapticFeedback.current
+    val lockState by LockPolicyEngine.lockState.collectAsState()
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
     LifecycleResumeEffect(Unit) {
         viewModel.refreshDeviceOwner()
+        LockPolicyEngine.refreshState(context)
         onPauseOrDispose { }
+    }
+    LaunchedEffect(Unit) {
+        LockPolicyEngine.refreshState(context)
+    }
+    LaunchedEffect(lockState, pendingItems) {
+        viewModel.refreshDeviceOwner()
     }
 
     val isOwner = viewModel.isDeviceOwner()

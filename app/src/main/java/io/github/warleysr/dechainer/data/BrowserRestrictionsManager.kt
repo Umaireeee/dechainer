@@ -12,6 +12,7 @@ import androidx.core.content.edit
 import org.json.JSONArray
 import android.content.pm.PackageManager
 import androidx.core.net.toUri
+import timber.log.Timber
 
 class BrowserRestrictionsManager(
     private val context: Context,
@@ -29,6 +30,10 @@ class BrowserRestrictionsManager(
         const val FORCE_GOOGLE_SAFE_SEARCH_KEY = "ForceGoogleSafeSearch"
         const val DNS_OVER_HTTPS_MODE_KEY = "DnsOverHttpsMode"
         const val DNS_OVER_HTTPS_MODE_OFF = "off"
+        const val BRAVE_VPN_DISABLED_KEY = "BraveVPNDisabled"
+        const val TOR_DISABLED_KEY = "TorDisabled"
+
+        private const val BRAVE_PACKAGE_PREFIX = "com.brave.browser"
 
         const val POLICY_LOCK_EXTENSIONS = "policy_lock_extensions"
         const val POLICY_DISABLE_INCOGNITO = "policy_disable_incognito"
@@ -81,6 +86,9 @@ class BrowserRestrictionsManager(
 
     fun isKnownChromiumBrowser(packageName: String): Boolean =
         packageName in CHROMIUM_BROWSER_PACKAGES
+
+    fun isBraveBrowser(packageName: String): Boolean =
+        packageName.startsWith(BRAVE_PACKAGE_PREFIX)
 
     private fun isGenericWebFilter(filter: IntentFilter?): Boolean {
         if (filter == null) return false
@@ -228,15 +236,15 @@ class BrowserRestrictionsManager(
             try {
                 AppRepository.setApplicationRestrictions(packageName, bundle, merge = true)
                 applied.add(packageName)
-            } catch (_: SecurityException) {
-                // App is not currently Device Owner; skip silently.
+            } catch (e: SecurityException) {
+                Timber.w(e, "Failed to apply incognito restriction to %s", packageName)
             }
         }
 
         return applied
     }
 
-    fun applyRestrictions(installed: Boolean = false) {
+    fun applyRestrictions() {
         val json = browserPrefs.getString("blocked_lists_json", null)
         val lockExtensions = isPolicyEnabled(POLICY_LOCK_EXTENSIONS)
         val disableIncognito = isPolicyEnabled(POLICY_DISABLE_INCOGNITO)
@@ -275,6 +283,8 @@ class BrowserRestrictionsManager(
             browserRestrictions.remove(INCOGNITO_MODE_AVAILABILITY_KEY)
             browserRestrictions.remove(FORCE_GOOGLE_SAFE_SEARCH_KEY)
             browserRestrictions.remove(DNS_OVER_HTTPS_MODE_KEY)
+            browserRestrictions.remove(BRAVE_VPN_DISABLED_KEY)
+            browserRestrictions.remove(TOR_DISABLED_KEY)
 
             if (urlBlocklist.isNotEmpty()) {
                 browserRestrictions.putStringArray(URL_BLOCKLIST_KEY, urlBlocklist.toTypedArray())
@@ -291,11 +301,15 @@ class BrowserRestrictionsManager(
             if (disableIncognito) {
                 putIncognitoDisabled(browserRestrictions, getIncognitoRestrictionEntry(packageName))
             }
+            if (isBraveBrowser(packageName)) {
+                browserRestrictions.putBoolean(BRAVE_VPN_DISABLED_KEY, true)
+                browserRestrictions.putBoolean(TOR_DISABLED_KEY, true)
+            }
 
             try {
                 AppRepository.setApplicationRestrictions(packageName, browserRestrictions, merge = false)
-            } catch (_: SecurityException) {
-                // App is not currently Device Owner; skip silently.
+            } catch (e: SecurityException) {
+                Timber.w(e, "Failed to apply browser restrictions to %s", packageName)
             }
         }
     }

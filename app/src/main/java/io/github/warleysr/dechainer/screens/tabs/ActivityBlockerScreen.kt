@@ -157,19 +157,6 @@ fun ActivityBlockerScreen(
                     ScreenBlockRuleCard(
                         rule = rule,
                         viewModel = viewModel,
-                        onEdit = {
-                            val appName = if (rule.isLegacyClassOnly) {
-                                context.getString(R.string.legacy_screen_rule)
-                            } else {
-                                viewModel.resolveAppName(rule.packageName)
-                            }
-                            editTarget = RuleEditTarget(
-                                packageName = rule.packageName,
-                                appName = appName,
-                                hierarchyPath = rule.hierarchyPath,
-                                existingRule = rule
-                            )
-                        },
                         onDelete = {
                             val oldRules = viewModel.rules
                             val newRules = oldRules.filterNot { it.id == rule.id }
@@ -384,7 +371,6 @@ fun ActivityBlockerScreen(
 private fun ScreenBlockRuleCard(
     rule: ScreenBlockRule,
     viewModel: ActivityBlockerViewModel,
-    onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val appName = if (rule.isLegacyClassOnly) {
@@ -395,9 +381,7 @@ private fun ScreenBlockRuleCard(
     val icon = rememberPackageIconBitmap(rule.packageName)
 
     DechainerCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onEdit)
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(
@@ -431,9 +415,6 @@ private fun ScreenBlockRuleCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(20.dp))

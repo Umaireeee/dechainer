@@ -46,35 +46,29 @@ class AppsViewModel : ViewModel() {
     }
 
     fun suspendApp(packageName: String, suspended: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                AppRepository.setAppSuspended(packageName, suspended)
-                loadApps()
-            } catch (e: Exception) {
-                e.printStackTrace()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { AppRepository.setAppSuspended(packageName, suspended) }
             }
+            loadApps(forceRefresh = true)
         }
     }
 
     fun setUninstallBlocked(packageName: String, block: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                AppRepository.setUninstallBlocked(packageName, block)
-                loadApps()
-            } catch (e: Exception) {
-                e.printStackTrace()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { AppRepository.setUninstallBlocked(packageName, block) }
             }
+            loadApps(forceRefresh = true)
         }
     }
 
     fun setUpdateBlocked(packageName: String, block: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                AppRepository.setUpdateBlocked(packageName, block)
-                loadApps()
-            } catch (e: Exception) {
-                e.printStackTrace()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { AppRepository.setUpdateBlocked(packageName, block) }
             }
+            loadApps(forceRefresh = true)
         }
     }
 

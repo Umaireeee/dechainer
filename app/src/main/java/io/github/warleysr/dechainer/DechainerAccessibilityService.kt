@@ -153,7 +153,7 @@ class DechainerAccessibilityService : AccessibilityService() {
             val manager = BrowserRestrictionsManager(applicationContext)
             if (manager.isBrowser(packageName)) {
                 if (manager.supportsRestrictions(packageName)) {
-                    manager.applyRestrictions(installed = true)
+                    manager.applyRestrictions()
                 } else {
                     suspendPackage(packageName, reason = SuspensionReason.UNSUPPORTED_BROWSER)
                 }

@@ -54,6 +54,7 @@ object BootCoordinator {
         LockPolicyEngine.rescheduleAlarm(app)
         SecurityManager.rescheduleImpulseBlockAlarm(app)
         SmartPrivateDnsEngine.startFromBackground(app)
+        BrowserRestrictionsManager(app).applyRestrictions()
         AccessibilityBootProtection.scrubShortcutTargets(app)
         TimeWindowEnforcer.reconcile(app)
         TimeWindowEnforcer.scheduleNextBoundary(app)

@@ -6,6 +6,7 @@ import android.os.UserManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,8 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +30,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +54,7 @@ import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -60,6 +65,8 @@ fun SystemRestrictionsScreen(
     val context = LocalContext.current
     val recoveryGate = rememberRecoveryGate()
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val dpm = remember { runCatching { DeviceAdmin.policyManager }.getOrNull() }
 
     var restrictions by remember { mutableStateOf(readRestrictions(dpm)) }
@@ -94,17 +101,10 @@ fun SystemRestrictionsScreen(
     }
 
     fun applyDpmRestriction(key: String, checked: Boolean) {
-        dpm?.let { manager ->
-            runCatching {
-                if (checked) {
-                    manager.addUserRestriction(DeviceAdmin.component, key)
-                    if (key == UserManager.DISALLOW_CONFIG_DATE_TIME) {
-                        manager.setAutoTimeEnabled(DeviceAdmin.component, true)
-                        manager.setAutoTimeZoneEnabled(DeviceAdmin.component, true)
-                    }
-                } else {
-                    manager.clearUserRestriction(DeviceAdmin.component, key)
-                }
+        val result = SystemRestrictions.setDpmRestriction(key, checked)
+        if (result.isFailure) {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.dpm_restriction_failed))
             }
         }
         refresh()
@@ -112,9 +112,18 @@ fun SystemRestrictionsScreen(
 
     fun applyDpmToggle(key: String, checked: Boolean, label: String) {
         if (checked) {
-            // Tightening applies immediately; no undo delay and live DPM state updated right away.
-            LockPolicyEngine.cancelItem(context, key)
-            applyDpmRestriction(key, true)
+            recoveryGate.change(
+                loosening = false,
+                actionType = LockPolicyEngine.ACTION_APPLY_DPM_RESTRICTIONS,
+                targetKey = key,
+                label = label,
+                payload = LockPolicyEngine.payload(
+                    org.json.JSONObject().put(key, true),
+                    org.json.JSONObject().put(key, false)
+                )
+            ) {
+                applyDpmRestriction(key, true)
+            }
             return
         }
         recoveryGate.change(
@@ -139,13 +148,14 @@ fun SystemRestrictionsScreen(
     }
     var otherExpanded by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
         DechainerCard(modifier = Modifier.fillMaxWidth()) {
             Column {
                 Text(
@@ -163,8 +173,16 @@ fun SystemRestrictionsScreen(
                     targetKey = "auto_quarantine",
                     onCheckedChange = { checked ->
                         if (checked) {
-                            LockPolicyEngine.setAutoQuarantineEnabled(context, true)
-                            refresh()
+                            recoveryGate.change(
+                                loosening = false,
+                                actionType = LockPolicyEngine.ACTION_SET_AUTO_QUARANTINE,
+                                targetKey = "auto_quarantine",
+                                label = context.getString(R.string.auto_quarantine_new_apps),
+                                payload = LockPolicyEngine.payload(true, false)
+                            ) {
+                                LockPolicyEngine.setAutoQuarantineEnabled(context, true)
+                                refresh()
+                            }
                         } else {
                             recoveryGate.change(
                                 loosening = true,
@@ -195,7 +213,15 @@ fun SystemRestrictionsScreen(
                             if (succeeded) refresh()
                         }
                         if (checked) {
-                            applyUninstallBlock()
+                            recoveryGate.change(
+                                loosening = false,
+                                actionType = LockPolicyEngine.ACTION_SET_UNINSTALL_BLOCKED,
+                                targetKey = context.packageName,
+                                label = context.getString(R.string.protect_app_from_uninstall),
+                                payload = LockPolicyEngine.payload(true, false)
+                            ) {
+                                applyUninstallBlock()
+                            }
                         } else {
                             recoveryGate.change(
                                 loosening = uninstallBlocked,
@@ -284,6 +310,11 @@ fun SystemRestrictionsScreen(
                 }
             }
         }
+        }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
     }
 
     RecoveryGateDialog(recoveryGate)

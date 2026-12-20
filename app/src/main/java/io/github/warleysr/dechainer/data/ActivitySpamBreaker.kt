@@ -12,6 +12,8 @@ import androidx.core.content.edit
 import io.github.warleysr.dechainer.DechainerDeviceAdminReceiver
 import io.github.warleysr.dechainer.models.SuspensionReason
 import io.github.warleysr.dechainer.notifications.ActivitySpamAlarmReceiver
+import org.json.JSONArray
+import org.json.JSONObject
 import timber.log.Timber
 import java.util.ArrayDeque
 
@@ -33,12 +35,13 @@ object ActivitySpamBreaker {
 
     internal const val PREFS_NAME = "activity_spam_breaker_prefs"
     private const val KEY_SUSPENDED_PACKAGES = "spam_suspended_packages"
+    private const val KEY_HITS_PREFIX = "blocked_activity_hits:"
 
     private const val TIMER_PREFIX = "spam_suspension:"
     private const val KEY_LAST_TRIGGER_PREFIX = "last_trigger_elapsed:"
     private const val KEY_LAST_TRIGGER_BOOT_PREFIX = "last_trigger_boot:"
 
-    private val hits = HashMap<String, ArrayDeque<Long>>()
+    private val hitsLock = Any()
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext
@@ -57,21 +60,50 @@ object ActivitySpamBreaker {
         if (packageName.isBlank() || ProtectedPackages.isProtected(context, packageName)) return
         if (isSuspended(context, packageName)) return
 
+        val app = context.applicationContext
         val now = SystemClock.elapsedRealtime()
-        val deque = synchronized(hits) {
-            hits.getOrPut(packageName) { ArrayDeque() }
-        }
-        synchronized(hits) {
+        val bootCount = MonotonicClockEngine.currentBootCount(app)
+        val prefs = prefs(app)
+        val key = KEY_HITS_PREFIX + packageName
+        var triggered = false
+
+        synchronized(hitsLock) {
+            val deque = ArrayDeque<Long>()
+            val stored = prefs.getString(key, null)
+            if (stored != null) {
+                runCatching {
+                    val obj = JSONObject(stored)
+                    if (obj.optInt("boot", -1) == bootCount) {
+                        val array = obj.optJSONArray("hits")
+                        if (array != null) {
+                            for (i in 0 until array.length()) {
+                                deque.addLast(array.optLong(i))
+                            }
+                        }
+                    }
+                }
+            }
             while (deque.isNotEmpty()) {
                 val earliest = deque.peekFirst() ?: break
                 if (now - earliest <= HIT_WINDOW_MS) break
                 deque.removeFirst()
             }
             deque.addLast(now)
-            if (deque.size < HIT_COUNT) return
-            deque.clear()
+            if (deque.size >= HIT_COUNT) {
+                deque.clear()
+                prefs.edit(commit = true) { remove(key) }
+                triggered = true
+            } else {
+                val encoded = JSONObject()
+                    .put("boot", bootCount)
+                    .put("hits", JSONArray(deque.toList()))
+                    .toString()
+                prefs.edit(commit = true) { putString(key, encoded) }
+            }
         }
-        triggerSuspension(context.applicationContext, packageName, now)
+        if (triggered) {
+            triggerSuspension(app, packageName, now)
+        }
     }
 
     private fun triggerSuspension(context: Context, packageName: String, nowElapsed: Long) {

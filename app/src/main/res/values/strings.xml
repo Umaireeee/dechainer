@@ -972,6 +972,7 @@
     <string name="system_restrictions_protection_title">App protection</string>
     <string name="system_restrictions_core_title">Core anti-tamper</string>
     <string name="system_restrictions_other_title">All other system restrictions</string>
+    <string name="dpm_restriction_failed">Could not change this restriction on this device</string>
     <string name="prohibit_unknown_sources_globally">Prohibit unknown sources globally</string>
     <string name="prohibit_date_time_changes">Prohibit date &amp; time changes</string>
     <string name="prohibit_clone_profile">Prohibit clone profile</string>

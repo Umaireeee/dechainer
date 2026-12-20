@@ -29,8 +29,11 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
+import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGate
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
@@ -56,12 +59,16 @@ fun BrowserRestrictionsScreen(
     var isCreatingNew by remember { mutableStateOf(false) }
     var showNoRestrictionsDialog by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val recoveryGate = rememberRecoveryGate()
     val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
 
     LifecycleResumeEffect(Unit) {
         deviceOwnerViewModel.refreshDeviceOwner()
         viewModel.refresh()
+        scope.launch(Dispatchers.IO) {
+            BrowserRestrictionsManager(context).applyRestrictions()
+        }
         onPauseOrDispose { }
     }
     LaunchedEffect(Unit) {
@@ -158,14 +165,38 @@ fun BrowserRestrictionsScreen(
                                             onCheckedChange = { checked ->
                                                 val wasSuspended = browser.isSuspended
                                                 val newSuspended = !checked
+                                                val quarantined = AutoQuarantineManager.isQuarantined(
+                                                    context,
+                                                    browser.packageName
+                                                )
+                                                val unsuspendingQuarantined = !newSuspended && quarantined
                                                 recoveryGate.change(
                                                     loosening = checked,
-                                                    actionType = LockPolicyEngine.ACTION_SET_APP_SUSPENDED,
+                                                    actionType = if (unsuspendingQuarantined) {
+                                                        LockPolicyEngine.ACTION_UNQUARANTINE_APP
+                                                    } else {
+                                                        LockPolicyEngine.ACTION_SET_APP_SUSPENDED
+                                                    },
                                                     targetKey = browser.packageName,
                                                     label = browser.name,
-                                                    payload = LockPolicyEngine.payload(newSuspended, wasSuspended)
+                                                    payload = if (unsuspendingQuarantined) {
+                                                        LockPolicyEngine.payload(true, false)
+                                                    } else {
+                                                        LockPolicyEngine.payload(newSuspended, wasSuspended)
+                                                    }
                                                 ) {
-                                                    viewModel.setBrowserSuspended(browser.packageName, newSuspended)
+                                                    if (unsuspendingQuarantined) {
+                                                        AutoQuarantineManager.approveAndUnsuspend(
+                                                            context,
+                                                            browser.packageName
+                                                        )
+                                                        viewModel.refresh()
+                                                    } else {
+                                                        viewModel.setBrowserSuspended(
+                                                            browser.packageName,
+                                                            newSuspended
+                                                        )
+                                                    }
                                                 }
                                             }
                                         )
@@ -173,6 +204,10 @@ fun BrowserRestrictionsScreen(
                                 )
                                 PendingUnlockInlineRow(
                                     actionType = LockPolicyEngine.ACTION_SET_APP_SUSPENDED,
+                                    targetKey = browser.packageName
+                                )
+                                PendingUnlockInlineRow(
+                                    actionType = LockPolicyEngine.ACTION_UNQUARANTINE_APP,
                                     targetKey = browser.packageName
                                 )
                             }

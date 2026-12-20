@@ -225,7 +225,7 @@ object LockPolicyEngine {
         publishConfig(context)
         if (enabled) {
             if (isArmed(context)) {
-                AutoQuarantineManager.onArmed(context)
+                AutoQuarantineManager.onArmed(context, approveInstalled = false)
             } else {
                 AutoQuarantineManager.ensureInitializedAsync(context)
             }
@@ -388,6 +388,22 @@ object LockPolicyEngine {
             val remaining = queue.filterNot { it.id == itemId || it.targetKey == itemId }
             saveQueue(context, remaining)
             ephemeralExecutors.remove(itemId)
+            rescheduleAlarm(context)
+        }
+    }
+
+    /** Cancels pending (non-relock) loosening entries matching both [actionType] and [targetKey]. */
+    fun cancelItem(context: Context, actionType: String, targetKey: String) {
+        synchronized(queueLock) {
+            val queue = loadQueue(context)
+            val remaining = queue.filterNot {
+                !it.isRelock && it.actionType == actionType && it.targetKey == targetKey
+            }
+            if (remaining.size == queue.size) return
+            queue
+                .filter { !it.isRelock && it.actionType == actionType && it.targetKey == targetKey }
+                .forEach { ephemeralExecutors.remove(it.id) }
+            saveQueue(context, remaining)
             rescheduleAlarm(context)
         }
     }

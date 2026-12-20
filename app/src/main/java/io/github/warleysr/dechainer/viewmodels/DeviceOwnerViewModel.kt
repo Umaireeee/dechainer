@@ -16,13 +16,17 @@ import io.github.warleysr.dechainer.data.DeviceOwnerTextManager
 import io.github.warleysr.dechainer.data.DeviceOwnerTexts
 import rikka.shizuku.Shizuku
 import rikka.shizuku.Shizuku.OnRequestPermissionResultListener
+import timber.log.Timber
 
 class DeviceOwnerViewModel : ViewModel() {
 
     private var shizukuPermission = mutableStateOf(
-        Shizuku.pingBinder() && DeviceOwnerRepository.checkShizukuPermission()
+        runCatching { Shizuku.pingBinder() && DeviceOwnerRepository.checkShizukuPermission() }
+            .getOrDefault(false)
     )
-    private var isDeviceOwner = mutableStateOf(DeviceOwnerRepository.isDeviceOwner())
+    private var isDeviceOwner = mutableStateOf(
+        runCatching { DeviceOwnerRepository.isDeviceOwner() }.getOrDefault(false)
+    )
 
     private val requestResultPermissionListener =
         OnRequestPermissionResultListener { requestCode: Int, grantResult: Int ->
@@ -42,8 +46,10 @@ class DeviceOwnerViewModel : ViewModel() {
     fun isDeviceOwner() = isDeviceOwner.value
 
     fun refreshDeviceOwner() {
-        isDeviceOwner.value = DeviceOwnerRepository.isDeviceOwner()
-        shizukuPermission.value = Shizuku.pingBinder() && DeviceOwnerRepository.checkShizukuPermission()
+        isDeviceOwner.value = runCatching { DeviceOwnerRepository.isDeviceOwner() }.getOrDefault(false)
+        shizukuPermission.value = runCatching {
+            Shizuku.pingBinder() && DeviceOwnerRepository.checkShizukuPermission()
+        }.getOrDefault(false)
     }
 
     fun isShizukuInstalled() = DeviceOwnerRepository.isShizukuInstalled()
@@ -59,8 +65,10 @@ class DeviceOwnerViewModel : ViewModel() {
         onComplete: ((String) -> Unit)? = null
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val output = DeviceOwnerRepository.processDeviceOwnerPrivileges(remove)
-            val granted = DeviceOwnerRepository.isDeviceOwner()
+            val output = runCatching {
+                DeviceOwnerRepository.processDeviceOwnerPrivileges(remove)
+            }.getOrDefault("")
+            val granted = runCatching { DeviceOwnerRepository.isDeviceOwner() }.getOrDefault(false)
             withContext(Dispatchers.Main) {
                 isDeviceOwner.value = granted
                 onComplete?.invoke(output)
@@ -68,9 +76,17 @@ class DeviceOwnerViewModel : ViewModel() {
         }
     }
 
-    fun setPrivateDNS(host: String): Int = DeviceOwnerRepository.setPrivateDNS(host)
+    fun setPrivateDNS(host: String): Int =
+        if (!isDeviceOwner()) -1
+        else runCatching { DeviceOwnerRepository.setPrivateDNS(host) }
+            .onFailure { Timber.w(it, "Failed to set private DNS") }
+            .getOrDefault(-1)
 
-    fun getPrivateDNS(): String? = DeviceOwnerRepository.getPrivateDNS()
+    fun getPrivateDNS(): String? =
+        if (!isDeviceOwner()) null
+        else runCatching { DeviceOwnerRepository.getPrivateDNS() }
+            .onFailure { Timber.w(it, "Failed to read private DNS") }
+            .getOrNull()
 
     fun getAllAccountsViaShizuku(): List<Pair<String, String>> = DeviceOwnerRepository.getAllAccountsViaShizuku()
 
@@ -81,16 +97,29 @@ class DeviceOwnerViewModel : ViewModel() {
 
     fun getExtraUsersInfo(): List<String> = DeviceOwnerRepository.getExtraUsersInfo()
 
-    fun changeAccessibilityPermission(grant: Boolean) = DeviceOwnerRepository.changeAccessibilityPermission(grant)
+    fun changeAccessibilityPermission(grant: Boolean) {
+        if (!isDeviceOwner()) return
+        runCatching { DeviceOwnerRepository.changeAccessibilityPermission(grant) }
+            .onFailure { Timber.w(it, "Failed to change accessibility permission") }
+    }
 
     fun getApplicationRestrictions(packageName: String): Bundle =
-        AppRepository.getApplicationRestrictions(packageName)
+        if (!isDeviceOwner()) Bundle()
+        else runCatching { AppRepository.getApplicationRestrictions(packageName) }
+            .onFailure { Timber.w(it, "Failed to read restrictions for %s", packageName) }
+            .getOrDefault(Bundle())
 
-    fun setApplicationRestrictions(packageName: String, restrictions: Bundle, merge: Boolean = false) =
-        AppRepository.setApplicationRestrictions(packageName, restrictions, merge)
+    fun setApplicationRestrictions(packageName: String, restrictions: Bundle, merge: Boolean = false) {
+        if (!isDeviceOwner()) return
+        runCatching { AppRepository.setApplicationRestrictions(packageName, restrictions, merge) }
+            .onFailure { Timber.w(it, "Failed to set restrictions for %s", packageName) }
+    }
 
     fun getAvailableRestrictions(packageName: String): List<RestrictionEntry> =
-        AppRepository.getAvailableRestrictions(packageName)
+        if (!isDeviceOwner()) emptyList()
+        else runCatching { AppRepository.getAvailableRestrictions(packageName) }
+            .onFailure { Timber.w(it, "Failed to read available restrictions for %s", packageName) }
+            .getOrDefault(emptyList())
 
     fun loadDeviceOwnerTexts(): DeviceOwnerTexts = DeviceOwnerTextManager.readAll()
 

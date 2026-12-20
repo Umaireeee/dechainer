@@ -111,7 +111,15 @@ fun PrivateDnsScreen() {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             errorRes = null
                             if (enabled) {
-                                SmartPrivateDnsEngine.setEnabled(context, true)
+                                recoveryGate.change(
+                                    loosening = false,
+                                    actionType = LockPolicyEngine.ACTION_DISABLE_SMART_DNS,
+                                    targetKey = SmartPrivateDnsEngine.SMART_DNS_TARGET_KEY,
+                                    label = context.getString(R.string.smart_private_dns),
+                                    payload = LockPolicyEngine.payload(false, true)
+                                ) {
+                                    SmartPrivateDnsEngine.setEnabled(context, true)
+                                }
                             } else {
                                 recoveryGate.change(
                                     loosening = true,

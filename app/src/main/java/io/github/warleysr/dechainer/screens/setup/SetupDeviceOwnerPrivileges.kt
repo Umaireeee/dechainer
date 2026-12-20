@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.LockPolicyEngine
+import io.github.warleysr.dechainer.screens.common.PendingUnlockInlineRow
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
@@ -24,12 +25,20 @@ fun SetupDeviceOwnerPrivileges(viewModel: DeviceOwnerViewModel = viewModel()) {
     var commandResult by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val recoveryGate = rememberRecoveryGate()
+    val pendingItems by LockPolicyEngine.pendingItems.collectAsState()
 
     LifecycleResumeEffect(Unit) {
         viewModel.refreshDeviceOwner()
+        LockPolicyEngine.refreshState(context)
         shizukuInstalled = viewModel.isShizukuInstalled()
         shizukuRunning = Shizuku.pingBinder()
         onPauseOrDispose { }
+    }
+    LaunchedEffect(Unit) {
+        LockPolicyEngine.refreshState(context)
+    }
+    LaunchedEffect(pendingItems) {
+        viewModel.refreshDeviceOwner()
     }
 
     DisposableEffect(Unit) {
@@ -168,10 +177,17 @@ private fun DeviceOwnerGrantContent(
 
 @Composable
 private fun DeviceOwnerRemoveContent(onRemoveAction: () -> Unit) {
-    SetupStepCard(
-        text = stringResource(R.string.remove_privileges_description),
-        buttonText = stringResource(R.string.remove_privileges),
-        buttonIcon = Icons.Outlined.DeleteForever,
-        onClick = onRemoveAction
-    )
+    val context = LocalContext.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        SetupStepCard(
+            text = stringResource(R.string.remove_privileges_description),
+            buttonText = stringResource(R.string.remove_privileges),
+            buttonIcon = Icons.Outlined.DeleteForever,
+            onClick = onRemoveAction
+        )
+        PendingUnlockInlineRow(
+            actionType = LockPolicyEngine.ACTION_REMOVE_DEVICE_OWNER,
+            targetKey = context.packageName
+        )
+    }
 }

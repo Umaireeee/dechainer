@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.warleysr.dechainer.security.SecurityManager
 import org.junit.After
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -49,7 +48,7 @@ class RecoveryGateTest {
     }
 
     @Test
-    fun `change does not execute tightening action immediately when session is not active`() {
+    fun `change executes tightening action immediately when session is not active`() {
         SecurityManager.endSession()
 
         var tighteningExecuted = false
@@ -57,7 +56,6 @@ class RecoveryGateTest {
             tighteningExecuted = true
         }
 
-        // Tightening without active session schedules a delayed change (5 seconds undo window)
-        assertFalse(tighteningExecuted)
+        assertTrue(tighteningExecuted)
     }
 }

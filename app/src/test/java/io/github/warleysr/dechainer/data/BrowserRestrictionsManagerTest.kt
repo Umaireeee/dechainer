@@ -165,7 +165,7 @@ class BrowserRestrictionsManagerTest {
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         shadowOf(dpm).setDeviceOwner(DeviceAdmin.component)
 
-        manager.applyRestrictions(installed = true)
+        manager.applyRestrictions()
 
         val applied = dpm.getApplicationRestrictions(DeviceAdmin.component, pkg)
         assertArrayEquals(
@@ -202,7 +202,7 @@ class BrowserRestrictionsManagerTest {
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         shadowOf(dpm).setDeviceOwner(DeviceAdmin.component)
 
-        manager.applyRestrictions(installed = true)
+        manager.applyRestrictions()
 
         listOf(titanium, chrome).forEach { pkg ->
             val applied = dpm.getApplicationRestrictions(DeviceAdmin.component, pkg)
@@ -231,6 +231,35 @@ class BrowserRestrictionsManagerTest {
                 applied.getString(BrowserRestrictionsManager.DNS_OVER_HTTPS_MODE_KEY)
             )
         }
+    }
+
+    @Test
+    fun `applyRestrictions writes Brave VPN and Tor disable policies only for Brave packages`() {
+        val brave = "com.brave.browser"
+        val chrome = "com.android.chrome"
+        registerBrowser(brave)
+        registerBrowser(chrome)
+
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        shadowOf(dpm).setDeviceOwner(DeviceAdmin.component)
+
+        manager.applyRestrictions()
+
+        val braveRestrictions = dpm.getApplicationRestrictions(DeviceAdmin.component, brave)
+        assertTrue(braveRestrictions.getBoolean(BrowserRestrictionsManager.BRAVE_VPN_DISABLED_KEY, false))
+        assertTrue(braveRestrictions.getBoolean(BrowserRestrictionsManager.TOR_DISABLED_KEY, false))
+        assertEquals(
+            true,
+            braveRestrictions.get(BrowserRestrictionsManager.BRAVE_VPN_DISABLED_KEY)
+        )
+        assertEquals(
+            true,
+            braveRestrictions.get(BrowserRestrictionsManager.TOR_DISABLED_KEY)
+        )
+
+        val chromeRestrictions = dpm.getApplicationRestrictions(DeviceAdmin.component, chrome)
+        assertFalse(chromeRestrictions.containsKey(BrowserRestrictionsManager.BRAVE_VPN_DISABLED_KEY))
+        assertFalse(chromeRestrictions.containsKey(BrowserRestrictionsManager.TOR_DISABLED_KEY))
     }
 
     @Test

@@ -70,7 +70,7 @@ class RecoveryGate(
         }
     }
 
-    /** Loosening needs a session/active lock; anything stricter is applied after an undo window instead. [onCancel] runs on dismissed dialog or Undo. */
+    /** Loosening needs a session/active lock; anything stricter is applied immediately. [onCancel] runs on dismissed dialog. */
     fun change(loosening: Boolean, onCancel: (() -> Unit)? = null, action: () -> Unit) {
         change(
             loosening, null, null, null, null, onCancel, action
@@ -79,7 +79,8 @@ class RecoveryGate(
 
     /**
      * Queue-aware variant. Loosening actions that require a delay are persisted as their own
-     * per-item queue entry; tightening still happens instantly (with the 5-second undo snackbar).
+     * per-item queue entry; tightening applies immediately and cancels any queued loosening for
+     * the same action/target.
      */
     fun change(
         loosening: Boolean,
@@ -91,19 +92,10 @@ class RecoveryGate(
         action: () -> Unit
     ) {
         if (!loosening) {
-            val armed = LockPolicyEngine.isArmed(context)
-            if (!armed && SecurityManager.isSessionActive()) {
-                action()
-            } else {
-                PendingChange.schedule(
-                    messageForSeconds = { seconds ->
-                        context.resources.getQuantityString(R.plurals.restriction_pending, seconds, seconds)
-                    },
-                    undoLabel = context.getString(R.string.undo),
-                    onUndo = onCancel,
-                    action = action
-                )
+            if (actionType != null && !targetKey.isNullOrEmpty()) {
+                LockPolicyEngine.cancelItem(context, actionType, targetKey)
             }
+            action()
             return
         }
 

@@ -51,7 +51,7 @@ fun ImpulseLockScreen(viewModel: ImpulseLockViewModel = viewModel()) {
         editUnlocked = SecurityManager.isImpulseEditingUnlocked(context)
     }
 
-    val sessionActive = editUnlocked || recoveryGate.isSessionActive || lockMode == LockMode.UNLOCKED
+    val sessionActive = editUnlocked || lockMode == LockMode.UNLOCKED
     val accessibilityActive = DechainerAccessibilityService.isRunning
 
     fun requestUnlockForEditing() {

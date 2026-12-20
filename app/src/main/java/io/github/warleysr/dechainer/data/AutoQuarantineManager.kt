@@ -79,12 +79,23 @@ object AutoQuarantineManager {
     }
 
     /** Called when the lock transitions from UNLOCKED to an armed mode. */
-    fun onArmed(context: Context) {
+    fun onArmed(context: Context, approveInstalled: Boolean = true) {
         if (!isEnabled(context)) return
         val app = context.applicationContext
         scope.launch {
             ensureInitialized(app)
+            if (approveInstalled) snapshotInstalledAsApproved(app)
             reconcileBlocking(app)
+        }
+    }
+
+    private fun snapshotInstalledAsApproved(context: Context) {
+        val installed = installedUserPackages(context)
+        if (installed.isEmpty()) return
+        val approved = getApprovedPackages(context)
+        val updated = approved + installed
+        if (updated != approved) {
+            prefs(context).edit(commit = true) { putStringSet(KEY_APPROVED_PACKAGES, updated) }
         }
     }
 
@@ -94,12 +105,8 @@ object AutoQuarantineManager {
      */
     fun quarantinePackage(context: Context, packageName: String): Boolean {
         if (ProtectedPackages.isProtected(context, packageName)) return false
-        val prefs = prefs(context)
         val alreadyQuarantined = getQuarantinedPackages(context)
         val isNew = packageName !in alreadyQuarantined
-        prefs.edit(commit = true) {
-            putStringSet(KEY_QUARANTINED_PACKAGES, alreadyQuarantined + packageName)
-        }
 
         val suspended = runCatching {
             val dpm = DeviceAdmin.policyManager
@@ -112,10 +119,14 @@ object AutoQuarantineManager {
             )
         }.onFailure { Timber.w(it, "Failed to quarantine %s", packageName) }.getOrDefault(false)
 
-        AppRepository.invalidateCache()
-        if (isNew && suspended) {
+        if (suspended && isNew) {
+            val prefs = prefs(context)
+            prefs.edit(commit = true) {
+                putStringSet(KEY_QUARANTINED_PACKAGES, getQuarantinedPackages(context) + packageName)
+            }
             SuspensionLogRepository.log(context, packageName, SuspensionReason.QUARANTINE)
         }
+        AppRepository.invalidateCache()
         return suspended
     }
 
@@ -156,7 +167,11 @@ object AutoQuarantineManager {
     fun onPackageAdded(context: Context, packageName: String, replacing: Boolean): Boolean {
         if (replacing) return false
         if (ProtectedPackages.isProtected(context, packageName)) return false
-        if (!isActive(context)) return false
+        if (!LockPolicyEngine.isArmed(context)) {
+            addApproved(context, packageName)
+            return false
+        }
+        if (!isEnabled(context)) return false
 
         ensureInitialized(context, excludePackage = packageName)
         if (isApproved(context, packageName)) return false

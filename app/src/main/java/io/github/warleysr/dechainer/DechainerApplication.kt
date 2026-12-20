@@ -16,6 +16,7 @@ import io.github.warleysr.dechainer.data.AccessibilityBootProtection
 import io.github.warleysr.dechainer.data.AppRepository
 import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.BootCoordinator
+import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
 import io.github.warleysr.dechainer.data.SmartPrivateDnsEngine
@@ -86,6 +87,9 @@ class DechainerApplication : Application() {
                             packageName,
                             replacing = false
                         )
+                    }
+                    applicationScope.launch {
+                        BrowserRestrictionsManager(this@DechainerApplication).applyRestrictions()
                     }
                 }
                 Intent.ACTION_PACKAGE_REMOVED -> {
@@ -208,6 +212,10 @@ class DechainerApplication : Application() {
 
         applicationScope.launch {
             SmartPrivateDnsEngine.startFromBackground(this@DechainerApplication)
+        }
+
+        applicationScope.launch {
+            BrowserRestrictionsManager(this@DechainerApplication).applyRestrictions()
         }
 
         // Single idempotent per-boot initialization shared with the boot receivers.
