@@ -592,29 +592,48 @@ object WatchdogManager {
             if (remaining > 0L) scheduleAlarm(app, watchdog, remaining)
         }
     }
+
+    internal fun resetForTest() {
+        tamperGate.cancelAll()
+    }
 }
 
 /** Coalesces rapid ContentObserver/OS callbacks (~150ms) into one tamper handling pass. */
 private class TamperGate {
-    private val handler = Handler(Looper.getMainLooper())
+    private class Pending(val handler: Handler, val runnable: Runnable)
+
     private val lock = Any()
-    private val pending = mutableMapOf<WatchdogManager.Watchdog, Runnable>()
+    private val pending = mutableMapOf<WatchdogManager.Watchdog, Pending>()
 
     fun schedule(delayMs: Long, watchdog: WatchdogManager.Watchdog, action: () -> Unit) {
         synchronized(lock) {
-            pending.remove(watchdog)?.let { handler.removeCallbacks(it) }
-            val runnable = Runnable {
-                synchronized(lock) { pending.remove(watchdog) }
-                action()
+            pending.remove(watchdog)?.let { previous ->
+                previous.handler.removeCallbacks(previous.runnable)
             }
-            pending[watchdog] = runnable
+            val handler = Handler(Looper.getMainLooper())
+            val runnable = object : Runnable {
+                override fun run() {
+                    synchronized(lock) {
+                        if (pending[watchdog]?.runnable === this) pending.remove(watchdog)
+                    }
+                    action()
+                }
+            }
+            pending[watchdog] = Pending(handler, runnable)
             handler.postDelayed(runnable, delayMs)
         }
     }
 
     fun cancel(watchdog: WatchdogManager.Watchdog) {
         synchronized(lock) {
-            pending.remove(watchdog)?.let { handler.removeCallbacks(it) }
+            pending.remove(watchdog)?.let { it.handler.removeCallbacks(it.runnable) }
+        }
+    }
+
+    fun cancelAll() {
+        synchronized(lock) {
+            pending.values.forEach { it.handler.removeCallbacks(it.runnable) }
+            pending.clear()
         }
     }
 }

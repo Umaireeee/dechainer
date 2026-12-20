@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
@@ -20,6 +21,14 @@ class MonotonicClockEngineTest {
     @Before
     fun setUp() {
         Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 1)
+        context.createDeviceProtectedStorageContext()
+            .getSharedPreferences(MonotonicClockEngine.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().clear().commit()
+    }
+
+    @After
+    fun tearDown() {
+        Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
         context.createDeviceProtectedStorageContext()
             .getSharedPreferences(MonotonicClockEngine.PREFS_NAME, Context.MODE_PRIVATE)
             .edit().clear().commit()

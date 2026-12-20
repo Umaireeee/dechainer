@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -76,6 +77,19 @@ class DechainerApplication : Application() {
 
     private val privateDnsSettingObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
+            Timber.d(
+                "PrivateDnsWatchdog: observer fired selfChange=%s uri=null",
+                selfChange
+            )
+            SmartPrivateDnsEngine.onPrivateDnsSettingsChanged(this@DechainerApplication)
+        }
+
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            Timber.d(
+                "PrivateDnsWatchdog: observer fired selfChange=%s uri=%s",
+                selfChange,
+                uri
+            )
             SmartPrivateDnsEngine.onPrivateDnsSettingsChanged(this@DechainerApplication)
         }
     }

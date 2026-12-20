@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.DechainerDeviceAdminReceiver
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Before
@@ -33,6 +34,7 @@ class WatchdogDebounceTest {
 
     @Before
     fun setUp() {
+        WatchdogManager.resetForTest()
         DechainerAccessibilityService.cancelServiceDisable()
         val dp = context.createDeviceProtectedStorageContext()
         listOf(
@@ -45,6 +47,7 @@ class WatchdogDebounceTest {
         }
         context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
             .edit().clear().commit()
+        Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
 
         shadowOf(dpm).setDeviceOwner(admin)
         shadowOf(dpm).setActiveAdmin(admin)
@@ -58,6 +61,11 @@ class WatchdogDebounceTest {
             ""
         )
         Settings.Secure.putInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+    }
+
+    @After
+    fun tearDown() {
+        WatchdogManager.resetForTest()
     }
 
     @Test
