@@ -74,6 +74,12 @@ class DechainerApplication : Application() {
         }
     }
 
+    private val privateDnsSettingObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            SmartPrivateDnsEngine.onPrivateDnsSettingsChanged(this@DechainerApplication)
+        }
+    }
+
     private val packageChangeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
@@ -130,6 +136,18 @@ class DechainerApplication : Application() {
                 Timber.e(e, "Failed to add hidden api exemptions")
             }
         }
+
+        contentResolver.registerContentObserver(
+            Settings.Global.getUriFor("private_dns_mode"),
+            false,
+            privateDnsSettingObserver
+        )
+        contentResolver.registerContentObserver(
+            Settings.Global.getUriFor("private_dns_specifier"),
+            false,
+            privateDnsSettingObserver
+        )
+        SmartPrivateDnsEngine.enforcePrivateDnsPolicy(this)
 
         // During Direct Boot (LOCKED_BOOT_COMPLETED), Credential Encrypted storage is unavailable.
         // Defer CE-backed initialization until the user unlocks the device.

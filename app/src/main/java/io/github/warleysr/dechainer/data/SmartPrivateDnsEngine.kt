@@ -12,6 +12,7 @@ import android.net.Network
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -499,12 +500,14 @@ class SocketReachabilityProbe(
     }
 }
 
-private class AndroidPrivateDnsSetter : PrivateDnsSetter {
+private class AndroidPrivateDnsSetter(private val context: Context) : PrivateDnsSetter {
     override fun setSpecifiedHost(host: String): Boolean = runCatching {
-        DeviceAdmin.policyManager.setGlobalPrivateDnsModeSpecifiedHost(
+        val applied = DeviceAdmin.policyManager.setGlobalPrivateDnsModeSpecifiedHost(
             DeviceAdmin.component,
             host
         ) == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR
+        if (applied) SmartPrivateDnsEngine.recordAppliedSafeHost(context, host)
+        applied
     }.getOrDefault(false)
 
     override fun setOpportunistic(): Boolean = runCatching {
@@ -526,13 +529,16 @@ data class SmartDnsUiState(
 
 object SmartPrivateDnsEngine {
     const val SMART_DNS_TARGET_KEY = "private_dns_smart"
-    private const val PREFS_NAME = "smart_private_dns_prefs"
-    private const val KEY_ENABLED = "enabled"
-    private const val KEY_ACTIVE_INDEX = "active_index"
-    private const val KEY_FALLBACK_ACTIVE = "fallback_active"
-    private const val KEY_MANUAL_PINNED_INDEX = "manual_pinned_index"
+    const val DEFAULT_SAFE_HOST = "family.adguard-dns.com"
+    internal const val PREFS_NAME = "smart_private_dns_prefs"
+    internal const val KEY_ENABLED = "enabled"
+    internal const val KEY_ACTIVE_INDEX = "active_index"
+    internal const val KEY_FALLBACK_ACTIVE = "fallback_active"
+    internal const val KEY_MANUAL_PINNED_INDEX = "manual_pinned_index"
+    internal const val PRIVATE_DNS_GUARD_PREFS_NAME = "private_dns_guard_prefs"
+    internal const val KEY_LAST_SAFE_HOST = "last_safe_host"
     private const val RECONNECT_PROBE_DELAY_MS = 3000L
-    private const val SETTINGS_REAPPLY_DEBOUNCE_MS = 150L
+    private const val WATCHDOG_DEBOUNCE_MS = 75L
     private const val PRIVATE_DNS_MODE_HOSTNAME = "hostname"
     private const val SETTING_PRIVATE_DNS_MODE = "private_dns_mode"
     private const val SETTING_PRIVATE_DNS_SPECIFIER = "private_dns_specifier"
@@ -551,7 +557,7 @@ object SmartPrivateDnsEngine {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var screenReceiver: BroadcastReceiver? = null
     private var settingsObserver: ContentObserver? = null
-    private var pendingSettingsReapply: Runnable? = null
+    private var pendingPolicyEnforce: Runnable? = null
 
     fun ensureStarted(context: Context) {
         synchronized(this) {
@@ -576,7 +582,7 @@ object SmartPrivateDnsEngine {
             val created = SmartPrivateDnsController(
                 probe = DirectDotProber(),
                 reachability = SocketReachabilityProbe(),
-                setter = AndroidPrivateDnsSetter(),
+                setter = AndroidPrivateDnsSetter(app),
                 initialEnabled = enabled,
                 initialActiveIndex = activeIndex,
                 initialFallbackActive = fallback,
@@ -636,6 +642,7 @@ object SmartPrivateDnsEngine {
             val ctrl = controller ?: return@withLock false
             val applied = ctrl.selectProvider(index)
             if (applied) {
+                SMART_DNS_PROVIDERS.getOrNull(index)?.let { recordAppliedSafeHost(app, it.host) }
                 persist(app, ctrl)
                 publish(ctrl)
             }
@@ -667,6 +674,10 @@ object SmartPrivateDnsEngine {
             _state.value = _state.value.copy(isChecking = true)
             try {
                 ctrl.check(trigger)
+                if (!ctrl.fallbackActive) {
+                    ctrl.activeIndex?.let { SMART_DNS_PROVIDERS.getOrNull(it)?.host }
+                        ?.let { recordAppliedSafeHost(app, it) }
+                }
                 persist(app, ctrl)
             } finally {
                 publish(ctrl, checking = false)
@@ -683,17 +694,121 @@ object SmartPrivateDnsEngine {
         }?.apply()
     }
 
+    private fun guardPrefs(context: Context): SharedPreferences =
+        context.applicationContext
+            .createDeviceProtectedStorageContext()
+            .getSharedPreferences(PRIVATE_DNS_GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun lastAppliedSafeHost(context: Context): String =
+        guardPrefs(context).getString(KEY_LAST_SAFE_HOST, null)
+            ?.takeIf { it.isNotBlank() } ?: DEFAULT_SAFE_HOST
+
+    internal fun recordAppliedSafeHost(context: Context, host: String) {
+        if (host.isBlank()) return
+        guardPrefs(context).edit().putString(KEY_LAST_SAFE_HOST, host).apply()
+    }
+
+    private fun smartDnsPrefs(context: Context): SharedPreferences? = runCatching {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }.getOrNull()
+
+    private fun isSmartDnsActive(context: Context): Boolean =
+        runCatching { smartDnsPrefs(context)?.getBoolean(KEY_ENABLED, false) == true }
+            .getOrDefault(false)
+
+    private fun isSmartDnsFallbackActive(context: Context): Boolean =
+        runCatching { smartDnsPrefs(context)?.getBoolean(KEY_FALLBACK_ACTIVE, false) == true }
+            .getOrDefault(false)
+
+    private fun isPrivateDnsConfigDisallowed(context: Context): Boolean {
+        val app = context.applicationContext
+        val fromUserManager = runCatching {
+            app.getSystemService(UserManager::class.java)
+                ?.hasUserRestriction(UserManager.DISALLOW_CONFIG_PRIVATE_DNS) == true
+        }.getOrDefault(false)
+        if (fromUserManager) return true
+        return runCatching {
+            DeviceAdmin.policyManager.getUserRestrictions(DeviceAdmin.component)
+                .getBoolean(UserManager.DISALLOW_CONFIG_PRIVATE_DNS, false)
+        }.getOrDefault(false)
+    }
+
+    /** Coalesces rapid Settings.Global callbacks into one instant snap-back pass. */
+    fun onPrivateDnsSettingsChanged(context: Context) {
+        val app = context.applicationContext
+        synchronized(this) {
+            pendingPolicyEnforce?.let { observerHandler.removeCallbacks(it) }
+            val runnable = Runnable {
+                synchronized(this) { pendingPolicyEnforce = null }
+                enforcePrivateDnsPolicy(app)
+            }
+            pendingPolicyEnforce = runnable
+            observerHandler.postDelayed(runnable, WATCHDOG_DEBOUNCE_MS)
+        }
+    }
+
+    /**
+     * Instantly restores the last safe private DNS host when Smart Private DNS is active (outside
+     * verified-online opportunistic fallback) or DISALLOW_CONFIG_PRIVATE_DNS is enforced.
+     * Does not run any network probe.
+     */
+    fun enforcePrivateDnsPolicy(context: Context): Boolean {
+        val app = context.applicationContext
+        val smartActive = isSmartDnsActive(app)
+        val fallbackActive = isSmartDnsFallbackActive(app)
+        val restrictionActive = isPrivateDnsConfigDisallowed(app)
+        if (!restrictionActive && (!smartActive || fallbackActive)) return false
+
+        val expectedHost = lastAppliedSafeHost(app)
+        val resolver = app.contentResolver
+        val mode = runCatching {
+            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_MODE)
+        }.getOrNull()
+        val specifier = runCatching {
+            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_SPECIFIER)
+        }.getOrNull()
+        if (mode == PRIVATE_DNS_MODE_HOSTNAME && specifier == expectedHost) return false
+
+        runCatching {
+            val result = DeviceAdmin.policyManager.setGlobalPrivateDnsModeSpecifiedHost(
+                DeviceAdmin.component,
+                expectedHost
+            )
+            if (result != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
+                Log.w("SmartPrivateDns", "Reapply specified host returned $result")
+            }
+        }.onFailure {
+            Log.w("SmartPrivateDns", "Failed to reapply private DNS host", it)
+        }
+
+        val modeAfter = runCatching {
+            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_MODE)
+        }.getOrNull()
+        val specifierAfter = runCatching {
+            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_SPECIFIER)
+        }.getOrNull()
+        if (modeAfter == PRIVATE_DNS_MODE_HOSTNAME && specifierAfter == expectedHost) return true
+
+        runCatching {
+            Settings.Global.putString(resolver, SETTING_PRIVATE_DNS_MODE, PRIVATE_DNS_MODE_HOSTNAME)
+            Settings.Global.putString(resolver, SETTING_PRIVATE_DNS_SPECIFIER, expectedHost)
+        }.onFailure {
+            Log.w("SmartPrivateDns", "Failed to force-write private DNS settings", it)
+        }
+        return true
+    }
+
     private fun ensureSettingsObserver(context: Context) {
         synchronized(this) {
             if (settingsObserver != null) return
             val app = context.applicationContext
             val observer = object : ContentObserver(observerHandler) {
                 override fun onChange(selfChange: Boolean) {
-                    scheduleSettingsReapply(app)
+                    onPrivateDnsSettingsChanged(app)
                 }
 
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
-                    scheduleSettingsReapply(app)
+                    onPrivateDnsSettingsChanged(app)
                 }
             }
             val resolver = app.contentResolver
@@ -721,47 +836,6 @@ object SmartPrivateDnsEngine {
             val observer = settingsObserver ?: return
             runCatching { context.applicationContext.contentResolver.unregisterContentObserver(observer) }
             settingsObserver = null
-            pendingSettingsReapply?.let { observerHandler.removeCallbacks(it) }
-            pendingSettingsReapply = null
-        }
-    }
-
-    private fun scheduleSettingsReapply(context: Context) {
-        val app = context.applicationContext
-        synchronized(this) {
-            pendingSettingsReapply?.let { observerHandler.removeCallbacks(it) }
-            val runnable = Runnable {
-                synchronized(this) { pendingSettingsReapply = null }
-                reapplyPrivateDnsIfTampered(app)
-            }
-            pendingSettingsReapply = runnable
-            observerHandler.postDelayed(runnable, SETTINGS_REAPPLY_DEBOUNCE_MS)
-        }
-    }
-
-    private fun reapplyPrivateDnsIfTampered(context: Context) {
-        val ctrl = controller ?: return
-        if (!ctrl.enabled || ctrl.fallbackActive) return
-        val index = ctrl.activeIndex ?: ctrl.manualPinnedIndex ?: 0
-        val provider = SMART_DNS_PROVIDERS.getOrNull(index) ?: return
-        val resolver = context.applicationContext.contentResolver
-        val mode = runCatching {
-            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_MODE)
-        }.getOrNull()
-        val specifier = runCatching {
-            Settings.Global.getString(resolver, SETTING_PRIVATE_DNS_SPECIFIER)
-        }.getOrNull()
-        if (mode == PRIVATE_DNS_MODE_HOSTNAME && specifier == provider.host) return
-        runCatching {
-            val result = DeviceAdmin.policyManager.setGlobalPrivateDnsModeSpecifiedHost(
-                DeviceAdmin.component,
-                provider.host
-            )
-            if (result != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
-                Log.w("SmartPrivateDns", "Reapply specified host returned $result")
-            }
-        }.onFailure {
-            Log.w("SmartPrivateDns", "Failed to reapply private DNS host", it)
         }
     }
 

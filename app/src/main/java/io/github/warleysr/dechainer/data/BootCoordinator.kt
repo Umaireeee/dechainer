@@ -35,6 +35,7 @@ object BootCoordinator {
         // LockPolicyEngine.onBootCompleted advances the monotonic timers and processes due items.
         LockPolicyEngine.onBootCompleted(app)
         WatchdogManager.onLockedBootCompleted(app)
+        SmartPrivateDnsEngine.enforcePrivateDnsPolicy(app)
         return true
     }
 
@@ -54,6 +55,7 @@ object BootCoordinator {
         LockPolicyEngine.rescheduleAlarm(app)
         SecurityManager.rescheduleImpulseBlockAlarm(app)
         SmartPrivateDnsEngine.startFromBackground(app)
+        SmartPrivateDnsEngine.enforcePrivateDnsPolicy(app)
         BrowserRestrictionsManager(app).applyRestrictions()
         AccessibilityBootProtection.scrubShortcutTargets(app)
         TimeWindowEnforcer.reconcile(app)

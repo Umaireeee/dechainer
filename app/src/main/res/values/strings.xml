@@ -933,7 +933,7 @@
     <string name="browser_policy_disable_doh">Disable browser DoH</string>
     <string name="browser_policy_disable_doh_desc">Prevents browsers from bypassing the system Private DNS.</string>
     <string name="protect_app_from_uninstall">Protect App From Uninstall</string>
-    <string name="protect_app_from_uninstall_desc">Prevent uninstalling this app from system settings while this protection is enabled.</string>
+    <string name="protect_app_from_uninstall_desc">Prevents uninstalling Déchaîner itself from system settings while enabled. Individual apps are protected from the Apps tab.</string>
 
     <string name="cold_turkey_lock_section">Cold Turkey lock</string>
     <string name="lock_status_armed">Armed</string>

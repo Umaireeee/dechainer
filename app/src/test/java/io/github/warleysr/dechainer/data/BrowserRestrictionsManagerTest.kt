@@ -216,11 +216,39 @@ class BrowserRestrictionsManagerTest {
                 setOf(
                     "chrome://extensions",
                     "chrome://flags",
-                    "chrome://chrome-urls"
+                    "chrome://chrome-urls",
+                    "chromewebstore.google.com",
+                    "chrome.google.com/webstore"
                 ),
                 urls!!.toSet()
             )
             assertFalse(urls.contains("chrome://policy"))
+
+            assertEquals(
+                1,
+                applied.getInt(BrowserRestrictionsManager.EXTENSION_DEVELOPER_MODE_SETTINGS_KEY, -1)
+            )
+            assertArrayEquals(
+                arrayOf("*"),
+                applied.getStringArray(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY)
+            )
+            assertArrayEquals(
+                arrayOf(
+                    "fkgkibajhfbepljeaefdnfnegdcjomkh;https://cdn.jsdelivr.net/gh/gorhill/uBlock@master/dist/chromium/update.xml",
+                    "khncfooichmfjbepaaaebmommgaepoid;https://clients2.google.com/service/update2/crx",
+                    "ojhbilcpmgdaaollkmdnhalkakdijonl;https://clients2.google.com/service/update2/crx"
+                ),
+                applied.getStringArray(BrowserRestrictionsManager.EXTENSION_INSTALL_FORCELIST_KEY)
+            )
+            assertArrayEquals(
+                arrayOf(
+                    "jlbggdgofbcndkkdimpeccablefilpkm",
+                    "fkgkibajhfbepljeaefdnfnegdcjomkh",
+                    "khncfooichmfjbepaaaebmommgaepoid",
+                    "ojhbilcpmgdaaollkmdnhalkakdijonl"
+                ),
+                applied.getStringArray(BrowserRestrictionsManager.EXTENSION_INSTALL_ALLOWLIST_KEY)
+            )
 
             val incognito = applied.get(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)
             assertTrue("Incognito restriction must be an Int", incognito is Int)
@@ -231,6 +259,62 @@ class BrowserRestrictionsManagerTest {
                 applied.getString(BrowserRestrictionsManager.DNS_OVER_HTTPS_MODE_KEY)
             )
         }
+    }
+
+    @Test
+    fun `turning extension lock off removes extension policies and extension URLs from URLBlocklist`() {
+        val chrome = "com.android.chrome"
+        registerBrowser(chrome)
+
+        context.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE).edit()
+            .putBoolean(BrowserRestrictionsManager.POLICY_LOCK_EXTENSIONS, false)
+            .putString("blocked_lists_json", """[{"id":"1","title":"list","sites":["example.com"]}]""")
+            .commit()
+
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        shadowOf(dpm).setDeviceOwner(DeviceAdmin.component)
+
+        manager.applyRestrictions()
+
+        val applied = dpm.getApplicationRestrictions(DeviceAdmin.component, chrome)
+        assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_INSTALL_FORCELIST_KEY))
+        assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_INSTALL_ALLOWLIST_KEY))
+        assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY))
+        assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_DEVELOPER_MODE_SETTINGS_KEY))
+
+        val urls = applied.getStringArray(BrowserRestrictionsManager.URL_BLOCKLIST_KEY)
+        assertNotNull(urls)
+        assertEquals(setOf("example.com"), urls!!.toSet())
+        assertFalse(urls.any { it.startsWith("chrome://") })
+        assertFalse(urls.contains("chromewebstore.google.com"))
+        assertFalse(urls.contains("chrome.google.com/webstore"))
+    }
+
+    @Test
+    fun `applyRestrictions preserves ForceYouTubeRestrict and other policy keys`() {
+        val chrome = "com.android.chrome"
+        registerBrowser(chrome)
+
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        shadowOf(dpm).setDeviceOwner(DeviceAdmin.component)
+        val seeded = android.os.Bundle().apply {
+            putInt(BrowserRestrictionsManager.FORCE_YOUTUBE_RESTRICT_KEY, 2)
+        }
+        dpm.setApplicationRestrictions(DeviceAdmin.component, chrome, seeded)
+
+        manager.applyRestrictions()
+
+        val applied = dpm.getApplicationRestrictions(DeviceAdmin.component, chrome)
+        assertEquals(
+            2,
+            applied.getInt(BrowserRestrictionsManager.FORCE_YOUTUBE_RESTRICT_KEY, -1)
+        )
+        assertTrue(applied.getBoolean(BrowserRestrictionsManager.FORCE_GOOGLE_SAFE_SEARCH_KEY, false))
+        assertEquals(
+            "off",
+            applied.getString(BrowserRestrictionsManager.DNS_OVER_HTTPS_MODE_KEY)
+        )
+        assertEquals(1, applied.getInt(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY, -1))
     }
 
     @Test

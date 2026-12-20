@@ -55,6 +55,7 @@ import io.github.warleysr.dechainer.data.TimeWindowEnforcer
 import io.github.warleysr.dechainer.data.WatchdogManager
 import io.github.warleysr.dechainer.models.SuspensionReason
 import io.github.warleysr.dechainer.data.ScreenBlockerRepository
+import io.github.warleysr.dechainer.data.SmartPrivateDnsEngine
 import io.github.warleysr.dechainer.data.UsageWarningSettings
 import io.github.warleysr.dechainer.models.AppGroup
 import io.github.warleysr.dechainer.models.ScreenBlockMode
@@ -650,6 +651,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         TimeWindowEnforcer.reconcile(applicationContext)
         TimeWindowEnforcer.scheduleNextBoundary(applicationContext)
         AccessibilityBootProtection.scrubShortcutTargets(applicationContext)
+        SmartPrivateDnsEngine.enforcePrivateDnsPolicy(applicationContext)
 
         contentResolver.registerContentObserver(
             Settings.Secure.getUriFor(Settings.Secure.ENABLED_INPUT_METHODS), false, inputMethodObserver

@@ -24,10 +24,15 @@ class BrowserRestrictionsManager(
 
     companion object {
         const val EXTENSION_INSTALL_BLOCKLIST_KEY = "ExtensionInstallBlocklist"
+        const val EXTENSION_INSTALL_FORCELIST_KEY = "ExtensionInstallForcelist"
+        const val EXTENSION_INSTALL_ALLOWLIST_KEY = "ExtensionInstallAllowlist"
+        const val EXTENSION_DEVELOPER_MODE_SETTINGS_KEY = "ExtensionDeveloperModeSettings"
+        const val EXTENSION_DEVELOPER_MODE_DISABLED = 1
         const val INCOGNITO_MODE_AVAILABILITY_KEY = "IncognitoModeAvailability"
         const val INCOGNITO_MODE_DISABLED = 1
         const val URL_BLOCKLIST_KEY = "URLBlocklist"
         const val FORCE_GOOGLE_SAFE_SEARCH_KEY = "ForceGoogleSafeSearch"
+        const val FORCE_YOUTUBE_RESTRICT_KEY = "ForceYouTubeRestrict"
         const val DNS_OVER_HTTPS_MODE_KEY = "DnsOverHttpsMode"
         const val DNS_OVER_HTTPS_MODE_OFF = "off"
         const val BRAVE_VPN_DISABLED_KEY = "BraveVPNDisabled"
@@ -59,7 +64,22 @@ class BrowserRestrictionsManager(
         val LOCKED_CHROME_URLS: List<String> = listOf(
             "chrome://extensions",
             "chrome://flags",
-            "chrome://chrome-urls"
+            "chrome://chrome-urls",
+            "chromewebstore.google.com",
+            "chrome.google.com/webstore"
+        )
+
+        val LOCKED_EXTENSION_FORCELIST: List<String> = listOf(
+            "fkgkibajhfbepljeaefdnfnegdcjomkh;https://cdn.jsdelivr.net/gh/gorhill/uBlock@master/dist/chromium/update.xml",
+            "khncfooichmfjbepaaaebmommgaepoid;https://clients2.google.com/service/update2/crx",
+            "ojhbilcpmgdaaollkmdnhalkakdijonl;https://clients2.google.com/service/update2/crx"
+        )
+
+        val LOCKED_EXTENSION_ALLOWLIST: List<String> = listOf(
+            "jlbggdgofbcndkkdimpeccablefilpkm",
+            "fkgkibajhfbepljeaefdnfnegdcjomkh",
+            "khncfooichmfjbepaaaebmommgaepoid",
+            "ojhbilcpmgdaaollkmdnhalkakdijonl"
         )
 
         val ALL_POLICY_KEYS: List<String> = listOf(
@@ -280,6 +300,9 @@ class BrowserRestrictionsManager(
             // Rebuild managed policy keys from scratch so turning a toggle off actually clears it.
             browserRestrictions.remove(URL_BLOCKLIST_KEY)
             browserRestrictions.remove(EXTENSION_INSTALL_BLOCKLIST_KEY)
+            browserRestrictions.remove(EXTENSION_INSTALL_FORCELIST_KEY)
+            browserRestrictions.remove(EXTENSION_INSTALL_ALLOWLIST_KEY)
+            browserRestrictions.remove(EXTENSION_DEVELOPER_MODE_SETTINGS_KEY)
             browserRestrictions.remove(INCOGNITO_MODE_AVAILABILITY_KEY)
             browserRestrictions.remove(FORCE_GOOGLE_SAFE_SEARCH_KEY)
             browserRestrictions.remove(DNS_OVER_HTTPS_MODE_KEY)
@@ -291,6 +314,18 @@ class BrowserRestrictionsManager(
             }
             if (lockExtensions) {
                 browserRestrictions.putStringArray(EXTENSION_INSTALL_BLOCKLIST_KEY, arrayOf("*"))
+                browserRestrictions.putStringArray(
+                    EXTENSION_INSTALL_FORCELIST_KEY,
+                    LOCKED_EXTENSION_FORCELIST.toTypedArray()
+                )
+                browserRestrictions.putStringArray(
+                    EXTENSION_INSTALL_ALLOWLIST_KEY,
+                    LOCKED_EXTENSION_ALLOWLIST.toTypedArray()
+                )
+                browserRestrictions.putInt(
+                    EXTENSION_DEVELOPER_MODE_SETTINGS_KEY,
+                    EXTENSION_DEVELOPER_MODE_DISABLED
+                )
             }
             if (forceSafeSearch) {
                 browserRestrictions.putBoolean(FORCE_GOOGLE_SAFE_SEARCH_KEY, true)

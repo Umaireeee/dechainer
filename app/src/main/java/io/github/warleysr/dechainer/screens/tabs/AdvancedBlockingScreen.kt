@@ -18,7 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Accessibility
-import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,9 +48,6 @@ import io.github.warleysr.dechainer.notifications.MediaSessionMonitorService
 import io.github.warleysr.dechainer.screens.common.countdownText
 import io.github.warleysr.dechainer.screens.common.rememberCountdownTicker
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
-import io.github.warleysr.dechainer.ui.theme.SettingsGroupDivider
-import io.github.warleysr.dechainer.ui.theme.SettingsGroupItem
-import io.github.warleysr.dechainer.ui.theme.SettingsItemTitle
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
 
 @Composable
@@ -170,33 +166,12 @@ fun AdvancedBlockingScreen(
 
         DechainerCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                if (accessibilityOn) {
-                    SettingsGroupItem(
-                        icon = Icons.Outlined.Block,
-                        headline = { SettingsItemTitle(stringResource(R.string.blocked_activities)) },
-                        supportingText = stringResource(R.string.blocked_activities_desc),
-                        trailingContent = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                            )
-                        },
-                        onClick = { navViewModel.navigateTo("activity_blocker") }
-                    )
-                    SettingsGroupDivider()
-                }
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = stringResource(R.string.advanced_blocking_watchdog_section),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
                     Text(
                         text = stringResource(R.string.watchdog_notification_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
+                        modifier = Modifier.padding(bottom = 12.dp)
                     )
                     val canOpenNotificationSettings =
                         !notificationEnabled || notificationPenalty > 0L
