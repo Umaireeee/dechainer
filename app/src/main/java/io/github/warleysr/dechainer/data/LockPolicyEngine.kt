@@ -68,15 +68,13 @@ object LockPolicyEngine {
     const val ACTION_SET_BROWSER_POLICY = "set_browser_policy"
     const val ACTION_SET_APP_RESTRICTIONS = "set_app_restrictions"
     const val ACTION_SET_ACCESSIBILITY = "set_accessibility"
-    const val ACTION_SET_PERSISTENT_NOTIFICATION = "set_persistent_notification"
-    const val ACTION_SET_BLOCK_TORRENTS = "set_block_torrents"
-    const val ACTION_SET_SHUFFLE_KEYBOARD = "set_shuffle_keyboard"
     const val ACTION_SET_PRIVATE_DNS = "set_private_dns"
     const val ACTION_SET_AUTO_RELOCK = "set_auto_relock"
     const val ACTION_SET_AUTO_RELOCK_DURATION = "set_auto_relock_duration"
     const val ACTION_SET_GLOBAL_DELAY = "set_global_delay"
     const val ACTION_SET_LOCK_MODE = "set_lock_mode"
     const val ACTION_SET_AUTO_QUARANTINE = "set_auto_quarantine"
+    const val ACTION_UNLOCK_IMPULSE_EDIT = "unlock_impulse_edit"
     const val ACTION_REMOVE_DEVICE_OWNER = "remove_device_owner"
     const val ACTION_EPHEMERAL = "ephemeral"
 
@@ -86,11 +84,12 @@ object LockPolicyEngine {
     enum class LockMode(val strength: Int) {
         UNLOCKED(0),
         CODE_ONLY(1),
-        DELAY_ONLY(2),
-        DELAY_AND_CODE(3);
+        DELAY_ONLY(2);
 
         val isArmed: Boolean get() = this != UNLOCKED
     }
+
+    private const val LEGACY_DELAY_AND_CODE = "DELAY_AND_CODE"
 
     data class PendingUnlockItem(
         val id: String,
@@ -120,20 +119,23 @@ object LockPolicyEngine {
 
     fun getLockMode(context: Context): LockMode {
         val stored = prefs(context).getString(KEY_LOCK_MODE, LockMode.UNLOCKED.name)
+        if (stored == LEGACY_DELAY_AND_CODE) {
+            prefs(context).edit(commit = true) { putString(KEY_LOCK_MODE, LockMode.DELAY_ONLY.name) }
+            return LockMode.DELAY_ONLY
+        }
         return runCatching { LockMode.valueOf(stored!!) }.getOrDefault(LockMode.UNLOCKED)
+    }
+
+    private fun parseStoredMode(name: String): LockMode? {
+        if (name == LEGACY_DELAY_AND_CODE) return LockMode.DELAY_ONLY
+        return runCatching { LockMode.valueOf(name) }.getOrNull()
     }
 
     fun isArmed(context: Context): Boolean = getLockMode(context).isArmed
 
-    fun requiresDelay(context: Context): Boolean {
-        val mode = getLockMode(context)
-        return mode == LockMode.DELAY_ONLY || mode == LockMode.DELAY_AND_CODE
-    }
+    fun requiresDelay(context: Context): Boolean = getLockMode(context) == LockMode.DELAY_ONLY
 
-    fun requiresCode(context: Context): Boolean {
-        val mode = getLockMode(context)
-        return mode == LockMode.CODE_ONLY || mode == LockMode.DELAY_AND_CODE
-    }
+    fun requiresCode(context: Context): Boolean = getLockMode(context) == LockMode.CODE_ONLY
 
     fun getGlobalDelayMs(context: Context): Long =
         prefs(context).getLong(KEY_GLOBAL_DELAY_MS, DEFAULT_GLOBAL_DELAY_MS)
@@ -179,6 +181,7 @@ object LockPolicyEngine {
     /** Arms the lock in [mode] without changing any restriction or toggle automatically. */
     fun arm(context: Context, mode: LockMode) {
         require(mode.isArmed) { "Use disarm() to leave the armed state" }
+        SecurityManager.setImpulseEditingUnlocked(context, false)
         prefs(context).edit(commit = true) { putString(KEY_LOCK_MODE, mode.name) }
         if (isAutoQuarantineEnabled(context)) {
             AutoQuarantineManager.onArmed(context)
@@ -198,6 +201,7 @@ object LockPolicyEngine {
     fun isAutoRelockEnabled(context: Context): Boolean = getAutoRelockEnabled(context)
 
     private fun applyDisarmInternal(context: Context) {
+        SecurityManager.setImpulseEditingUnlocked(context, false)
         prefs(context).edit(commit = true) { putString(KEY_LOCK_MODE, LockMode.UNLOCKED.name) }
     }
 
@@ -273,8 +277,21 @@ object LockPolicyEngine {
     }
 
     fun cancelItem(context: Context, itemId: String) {
-        val queue = loadQueue(context).filterNot { it.id == itemId || it.targetKey == itemId }
-        saveQueue(context, queue)
+        val queue = loadQueue(context)
+        if (queue.any { (it.id == itemId || it.targetKey == itemId) && it.isRelock }) return
+        val remaining = queue.filterNot { it.id == itemId || it.targetKey == itemId }
+        saveQueue(context, remaining)
+        ephemeralExecutors.remove(itemId)
+        rescheduleAlarm(context)
+    }
+
+    /** Applies an active auto-relock immediately instead of waiting for its countdown. */
+    fun relockNow(context: Context, itemId: String) {
+        val queue = loadQueue(context)
+        val item = queue.firstOrNull { it.id == itemId && it.isRelock } ?: return
+        runCatching { executeItem(context, item) }
+            .onFailure { Timber.e(it, "Failed to relock %s now", item.targetKey) }
+        saveQueue(context, queue.filterNot { it.id == itemId })
         ephemeralExecutors.remove(itemId)
         rescheduleAlarm(context)
     }
@@ -425,9 +442,6 @@ object LockPolicyEngine {
                 ACTION_SET_UNINSTALL_BLOCKED,
                 ACTION_SET_UPDATE_BLOCKED,
                 ACTION_SET_ACCESSIBILITY,
-                ACTION_SET_PERSISTENT_NOTIFICATION,
-                ACTION_SET_BLOCK_TORRENTS,
-                ACTION_SET_SHUFFLE_KEYBOARD,
                 ACTION_SET_AUTO_RELOCK,
                 ACTION_SET_AUTO_QUARANTINE,
                 ACTION_SET_BROWSER_POLICY -> (applyValue as? Boolean)?.let { !it }
@@ -627,7 +641,6 @@ object LockPolicyEngine {
 
     fun completeNuclearRemoval(context: Context) {
         cancelNuclearRemoval(context)
-        PermanentRestrictionsManager.clearAll(context)
         cancelAllQueueItems(context)
         clearDeviceOwner(context)
         applyDisarmInternal(context)
@@ -760,28 +773,16 @@ object LockPolicyEngine {
             ACTION_SET_ACCESSIBILITY -> {
                 val enabled = value as? Boolean ?: return
                 AccessibilityBootProtection.recordExpectedEnabled(context, enabled)
+                WatchdogManager.onAdvancedBlockingChanged(context, enabled)
                 if (enabled) {
                     DechainerAccessibilityService.cancelServiceDisable()
+                    AccessibilityKeepAliveService.start(context)
                     DeviceOwnerRepository.changeAccessibilityPermission(true)
                 } else {
                     AccessibilityKeepAliveService.stop(context)
                     DechainerAccessibilityService.prepareServiceDisable()
                     DeviceOwnerRepository.changeAccessibilityPermission(false)
                 }
-            }
-            ACTION_SET_PERSISTENT_NOTIFICATION -> {
-                val enabled = value as? Boolean ?: return
-                AccessibilityKeepAliveSettings.setEnabled(context, enabled)
-                if (enabled) AccessibilityKeepAliveService.start(context)
-                else AccessibilityKeepAliveService.stop(context)
-            }
-            ACTION_SET_BLOCK_TORRENTS -> {
-                val enabled = value as? Boolean ?: return
-                SecurityManager.setBlockTorrentsEnabled(context, enabled)
-            }
-            ACTION_SET_SHUFFLE_KEYBOARD -> {
-                val enabled = value as? Boolean ?: return
-                SecurityManager.setShuffleKeyboardEnabled(context, enabled)
             }
             ACTION_SET_PRIVATE_DNS -> {
                 val host = value as? String ?: targetKey
@@ -803,13 +804,16 @@ object LockPolicyEngine {
             }
             ACTION_SET_LOCK_MODE -> {
                 val modeName = value as? String ?: return
-                val mode = runCatching { LockMode.valueOf(modeName) }.getOrNull() ?: return
+                val mode = parseStoredMode(modeName) ?: return
                 if (mode == LockMode.UNLOCKED) applyDisarmInternal(context)
                 else arm(context, mode)
             }
             ACTION_SET_AUTO_QUARANTINE -> {
                 val enabled = value as? Boolean ?: return
                 setAutoQuarantineEnabled(context, enabled)
+            }
+            ACTION_UNLOCK_IMPULSE_EDIT -> {
+                SecurityManager.setImpulseEditingUnlocked(context, true)
             }
             ACTION_REMOVE_DEVICE_OWNER -> {
                 clearDeviceOwner(context)

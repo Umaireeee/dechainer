@@ -14,12 +14,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
-import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
+import io.github.warleysr.dechainer.data.LockPolicyEngine
+import io.github.warleysr.dechainer.data.LockPolicyEngine.LockMode
 import io.github.warleysr.dechainer.screens.common.AppPickerDialog
-import io.github.warleysr.dechainer.screens.common.PermanentRestrictionBanner
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.durationText
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
@@ -30,20 +31,41 @@ import io.github.warleysr.dechainer.viewmodels.ImpulseLockViewModel
 fun ImpulseLockScreen(viewModel: ImpulseLockViewModel = viewModel()) {
     var showAppSelectionDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val isPermanent = remember {
-        PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_IMPULSE_LOCK)
-    }
-    val recoveryGate = rememberRecoveryGate(PermanentRestrictionsManager.KEY_IMPULSE_LOCK)
+    var editUnlocked by remember { mutableStateOf(SecurityManager.isImpulseEditingUnlocked(context)) }
+    var lockMode by remember { mutableStateOf(LockPolicyEngine.getLockMode(context)) }
+    val recoveryGate = rememberRecoveryGate()
 
-    val sessionActive = recoveryGate.isSessionActive && !isPermanent
+    LifecycleResumeEffect(Unit) {
+        lockMode = LockPolicyEngine.getLockMode(context)
+        editUnlocked = SecurityManager.isImpulseEditingUnlocked(context)
+        onPauseOrDispose { }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            lockMode = LockPolicyEngine.getLockMode(context)
+            editUnlocked = SecurityManager.isImpulseEditingUnlocked(context)
+            kotlinx.coroutines.delay(1_000L)
+        }
+    }
+
+    val sessionActive = editUnlocked || recoveryGate.isSessionActive || lockMode == LockMode.UNLOCKED
     val accessibilityActive = DechainerAccessibilityService.isRunning
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        if (isPermanent) {
-            item {
-                PermanentRestrictionBanner()
-            }
+    fun requestUnlockForEditing() {
+        recoveryGate.change(
+            loosening = true,
+            actionType = LockPolicyEngine.ACTION_UNLOCK_IMPULSE_EDIT,
+            targetKey = "impulse_lock_edit",
+            label = context.getString(R.string.impulse_lock),
+            payload = null
+        ) {
+            SecurityManager.setImpulseEditingUnlocked(context, true)
+            editUnlocked = true
         }
+    }
+
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
             Text(
                 stringResource(R.string.impulse_lock_explanation),
@@ -53,12 +75,12 @@ fun ImpulseLockScreen(viewModel: ImpulseLockViewModel = viewModel()) {
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         }
 
-        if (!isPermanent && !sessionActive) {
+        if (!sessionActive) {
             item {
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.visual_blocking_locked)) },
                     leadingContent = { Icon(Icons.Outlined.Lock, null) },
-                    modifier = Modifier.clickable { recoveryGate.run {} }
+                    modifier = Modifier.clickable { requestUnlockForEditing() }
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             }

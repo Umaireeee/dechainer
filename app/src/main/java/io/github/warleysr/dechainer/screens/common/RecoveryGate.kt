@@ -19,7 +19,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.LockPolicyEngine
-import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.security.SecurityManager
 import kotlinx.coroutines.delay
 
@@ -30,14 +29,10 @@ import kotlinx.coroutines.delay
  * Replaces the `pendingAction`/`showRecoveryDialog` pair every settings screen used to hand-roll.
  */
 class RecoveryGate(
-    private val context: Context,
-    private val permanentKey: String? = null
+    private val context: Context
 ) {
     private var pendingAction by mutableStateOf<(() -> Unit)?>(null)
     private var pendingCancel: (() -> Unit)? = null
-
-    var isPermanentBlockedDialogVisible by mutableStateOf(false)
-        private set
 
     val isDialogVisible: Boolean get() = pendingAction != null
 
@@ -52,30 +47,8 @@ class RecoveryGate(
         }
     }
 
-    fun showPermanentBlockedDialog() {
-        isPermanentBlockedDialogVisible = true
-    }
-
-    fun dismissPermanentBlockedDialog() {
-        isPermanentBlockedDialogVisible = false
-    }
-
-    private fun checkBlocked(key: String?, onCancel: (() -> Unit)?): Boolean {
-        if (key != null && PermanentRestrictionsManager.isPermanent(context, key)) {
-            onCancel?.invoke()
-            isPermanentBlockedDialogVisible = true
-            return true
-        }
-        return false
-    }
-
     /** [onCancel] runs if the user dismisses the dialog instead of confirming — for rolling back optimistic UI updates. */
     fun run(onCancel: (() -> Unit)? = null, action: () -> Unit) {
-        runForFeature(permanentKey, onCancel, action)
-    }
-
-    fun runForFeature(featureKey: String?, onCancel: (() -> Unit)? = null, action: () -> Unit) {
-        if (checkBlocked(featureKey, onCancel)) return
         // While UNLOCKED every action is free: the user is still configuring the lock.
         if (!LockPolicyEngine.isArmed(context)) {
             action()
@@ -100,8 +73,8 @@ class RecoveryGate(
 
     /** Loosening needs a session/active lock; anything stricter is applied after an undo window instead. [onCancel] runs on dismissed dialog or Undo. */
     fun change(loosening: Boolean, onCancel: (() -> Unit)? = null, action: () -> Unit) {
-        changeForFeature(
-            permanentKey, loosening, null, null, null, null, onCancel, action
+        change(
+            loosening, null, null, null, null, onCancel, action
         )
     }
 
@@ -118,29 +91,6 @@ class RecoveryGate(
         onCancel: (() -> Unit)? = null,
         action: () -> Unit
     ) {
-        changeForFeature(
-            permanentKey, loosening, actionType, targetKey, label, payload, onCancel, action
-        )
-    }
-
-    fun changeForFeature(featureKey: String?, loosening: Boolean, onCancel: (() -> Unit)? = null, action: () -> Unit) {
-        changeForFeature(
-            featureKey, loosening, null, null, null, null, onCancel, action
-        )
-    }
-
-    fun changeForFeature(
-        featureKey: String?,
-        loosening: Boolean,
-        actionType: String?,
-        targetKey: String?,
-        label: String?,
-        payload: String?,
-        onCancel: (() -> Unit)? = null,
-        action: () -> Unit
-    ) {
-        if (loosening && checkBlocked(featureKey, onCancel)) return
-
         if (!loosening) {
             val armed = LockPolicyEngine.isArmed(context)
             if (!armed && SecurityManager.isSessionActive()) {
@@ -249,9 +199,9 @@ class RecoveryGate(
 
 
 @Composable
-fun rememberRecoveryGate(permanentKey: String? = null): RecoveryGate {
+fun rememberRecoveryGate(): RecoveryGate {
     val context = LocalContext.current
-    val gate = remember(permanentKey) { RecoveryGate(context, permanentKey) }
+    val gate = remember { RecoveryGate(context) }
 
     LaunchedEffect(gate, SecurityManager.sessionEndTime) {
         gate.updateSessionActive()
@@ -271,19 +221,6 @@ fun rememberRecoveryGate(permanentKey: String? = null): RecoveryGate {
 
 @Composable
 fun RecoveryGateDialog(gate: RecoveryGate) {
-    val context = LocalContext.current
-    if (gate.isPermanentBlockedDialogVisible) {
-        AlertDialog(
-            onDismissRequest = { gate.dismissPermanentBlockedDialog() },
-            title = { Text(stringResource(R.string.permanent_restrictions)) },
-            text = { Text(stringResource(R.string.permanent_banner_text)) },
-            confirmButton = {
-                TextButton(onClick = { gate.dismissPermanentBlockedDialog() }) {
-                    Text(stringResource(R.string.close))
-                }
-            }
-        )
-    }
     if (gate.isDialogVisible) {
         RecoveryConfirmDialog(
             onConfirm = { code -> gate.confirm(code) },

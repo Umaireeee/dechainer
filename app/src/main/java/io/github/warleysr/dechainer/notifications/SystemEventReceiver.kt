@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import io.github.warleysr.dechainer.DechainerAccessibilityService
-import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.MonotonicClockEngine
@@ -37,10 +36,14 @@ class SystemEventReceiver : BroadcastReceiver() {
     }
 
     private fun restartKeepAliveIfNeeded(context: Context) {
-        if (AccessibilityKeepAliveSettings.isEnabled(context) &&
-            DechainerAccessibilityService.isServiceEnabled(context)
-        ) {
+        val advancedBlockingOn =
+            DechainerAccessibilityService.isServiceEnabled(context) ||
+                DechainerAccessibilityService.isRunning
+        WatchdogManager.onAdvancedBlockingChanged(context, advancedBlockingOn)
+        if (advancedBlockingOn) {
             AccessibilityKeepAliveService.start(context)
+        } else {
+            AccessibilityKeepAliveService.stop(context)
         }
     }
 }

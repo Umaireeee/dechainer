@@ -29,8 +29,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
-import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
-import io.github.warleysr.dechainer.screens.common.PermanentRestrictionBanner
 import io.github.warleysr.dechainer.screens.common.RecoveryGate
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
@@ -54,10 +52,7 @@ fun BrowserRestrictionsScreen(
     var isCreatingNew by remember { mutableStateOf(false) }
     var showNoRestrictionsDialog by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
-    val isPermanent = remember {
-        PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS)
-    }
-    val recoveryGate = rememberRecoveryGate(PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS)
+    val recoveryGate = rememberRecoveryGate()
 
     Scaffold(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -68,11 +63,6 @@ fun BrowserRestrictionsScreen(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp)
         ) {
-            if (isPermanent) {
-                item {
-                    PermanentRestrictionBanner()
-                }
-            }
             item {
                 Text(
                     stringResource(R.string.allowed_browsers),

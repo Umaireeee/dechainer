@@ -13,15 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -38,15 +34,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.LockPolicyEngine.LockMode
+import io.github.warleysr.dechainer.screens.common.AUTO_RELOCK_PRESETS
+import io.github.warleysr.dechainer.screens.common.DurationPickerDialog
+import io.github.warleysr.dechainer.screens.common.GLOBAL_DELAY_PRESETS
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
+import io.github.warleysr.dechainer.screens.common.formatDurationMsShort
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
-import io.github.warleysr.dechainer.security.SecurityManager
-import io.github.warleysr.dechainer.utils.westernDigits
 import kotlinx.coroutines.delay
 
 private enum class DurationTarget { GLOBAL_DELAY, AUTO_RELOCK }
@@ -66,8 +63,6 @@ fun LockPolicyScreen() {
 
     var pendingMode by remember { mutableStateOf<LockMode?>(null) }
     var durationDialog by remember { mutableStateOf<DurationTarget?>(null) }
-
-    val hasRecoveryCode = remember { SecurityManager.getRecoveryCode(context) != null }
 
     fun refresh() {
         lockMode = LockPolicyEngine.getLockMode(context)
@@ -89,10 +84,7 @@ fun LockPolicyScreen() {
     fun requestModeChange(newMode: LockMode) {
         if (newMode == lockMode) return
         val current = lockMode
-        if (current == LockMode.UNLOCKED && newMode.isArmed) {
-            if ((newMode == LockMode.CODE_ONLY || newMode == LockMode.DELAY_AND_CODE) && !hasRecoveryCode) {
-                return
-            }
+        if ((current == LockMode.UNLOCKED && newMode.isArmed) || newMode == LockMode.CODE_ONLY) {
             pendingMode = newMode
             return
         }
@@ -203,14 +195,6 @@ fun LockPolicyScreen() {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
-                if (!hasRecoveryCode && lockMode != LockMode.CODE_ONLY && lockMode != LockMode.DELAY_AND_CODE) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.lock_recovery_code_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         }
 
@@ -223,19 +207,16 @@ fun LockPolicyScreen() {
                 )
                 Spacer(Modifier.height(4.dp))
                 LockMode.entries.forEach { mode ->
-                    val modeRequiresCode = mode == LockMode.CODE_ONLY || mode == LockMode.DELAY_AND_CODE
-                    val enabled = !modeRequiresCode || hasRecoveryCode || lockMode == mode
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = enabled) { requestModeChange(mode) }
+                            .clickable { requestModeChange(mode) }
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
                             selected = lockMode == mode,
-                            onClick = { requestModeChange(mode) },
-                            enabled = enabled
+                            onClick = { requestModeChange(mode) }
                         )
                         Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -255,7 +236,7 @@ fun LockPolicyScreen() {
             Column(modifier = Modifier.padding(16.dp)) {
                 SettingsRow(
                     title = stringResource(R.string.global_delay),
-                    subtitle = formatDurationMs(globalDelayMs),
+                    subtitle = formatDurationMsShort(globalDelayMs),
                     onClick = { durationDialog = DurationTarget.GLOBAL_DELAY }
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
@@ -280,7 +261,7 @@ fun LockPolicyScreen() {
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
                     SettingsRow(
                         title = stringResource(R.string.auto_relock_duration),
-                        subtitle = formatDurationMs(autoRelockDurationMs),
+                        subtitle = formatDurationMsShort(autoRelockDurationMs),
                         onClick = { durationDialog = DurationTarget.AUTO_RELOCK }
                     )
                 }
@@ -335,21 +316,32 @@ fun LockPolicyScreen() {
                                 Text(item.label, style = MaterialTheme.typography.bodyMedium)
                                 Text(
                                     text = if (item.isRelock) {
-                                        stringResource(R.string.auto_relock_pending, formatDurationMs(remaining))
+                                        stringResource(R.string.auto_relock_pending, formatDurationMsShort(remaining))
                                     } else {
-                                        stringResource(R.string.unlock_pending, formatDurationMs(remaining))
+                                        stringResource(R.string.unlock_pending, formatDurationMsShort(remaining))
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            TextButton(
-                                onClick = {
-                                    LockPolicyEngine.cancelItem(context, item.id)
-                                    refresh()
+                            if (item.isRelock) {
+                                TextButton(
+                                    onClick = {
+                                        LockPolicyEngine.relockNow(context, item.id)
+                                        refresh()
+                                    }
+                                ) {
+                                    Text(stringResource(R.string.relock_now))
                                 }
-                            ) {
-                                Text(stringResource(R.string.cancel))
+                            } else {
+                                TextButton(
+                                    onClick = {
+                                        LockPolicyEngine.cancelItem(context, item.id)
+                                        refresh()
+                                    }
+                                ) {
+                                    Text(stringResource(R.string.cancel))
+                                }
                             }
                         }
                     }
@@ -359,42 +351,32 @@ fun LockPolicyScreen() {
     }
 
     pendingMode?.let { targetMode ->
-        AlertDialog(
-            onDismissRequest = { pendingMode = null },
-            title = { Text(stringResource(R.string.lock_arm_confirm_title)) },
-            text = { ArmLockConfirmChecklist() },
-            confirmButton = {
-                Button(onClick = {
-                    pendingMode = null
-                    LockPolicyEngine.arm(context, targetMode)
-                    refresh()
-                }) {
-                    Text(stringResource(R.string.lock_arm_confirm_button))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingMode = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
+        ArmLockDialog(
+            targetMode = targetMode,
+            onDismiss = { pendingMode = null },
+            onConfirm = {
+                pendingMode = null
+                if (targetMode == LockMode.UNLOCKED) LockPolicyEngine.disarm(context)
+                else LockPolicyEngine.arm(context, targetMode)
+                refresh()
             }
         )
     }
 
     durationDialog?.let { target ->
-        DurationInputDialog(
+        val isGlobal = target == DurationTarget.GLOBAL_DELAY
+        DurationPickerDialog(
             title = stringResource(
-                if (target == DurationTarget.GLOBAL_DELAY) R.string.global_delay
-                else R.string.auto_relock_duration
+                if (isGlobal) R.string.global_delay else R.string.auto_relock_duration
             ),
-            initialMinutes = (if (target == DurationTarget.GLOBAL_DELAY) globalDelayMs else autoRelockDurationMs) / 60_000L,
-            minMinutes = if (target == DurationTarget.GLOBAL_DELAY) 5L else 15L,
-            maxMinutes = if (target == DurationTarget.GLOBAL_DELAY) 30L * 24 * 60 else 24L * 60,
+            initialMs = if (isGlobal) globalDelayMs else autoRelockDurationMs,
+            minMs = if (isGlobal) LockPolicyEngine.MIN_GLOBAL_DELAY_MS else LockPolicyEngine.MIN_AUTO_RELOCK_MS,
+            maxMs = if (isGlobal) LockPolicyEngine.MAX_GLOBAL_DELAY_MS else LockPolicyEngine.MAX_AUTO_RELOCK_MS,
+            presets = if (isGlobal) GLOBAL_DELAY_PRESETS else AUTO_RELOCK_PRESETS,
             onDismiss = { durationDialog = null },
-            onConfirm = { minutes ->
+            onConfirm = { ms ->
                 durationDialog = null
-                val ms = minutes * 60_000L
-                if (target == DurationTarget.GLOBAL_DELAY) requestGlobalDelayChange(ms)
-                else requestAutoRelockDuration(ms)
+                if (isGlobal) requestGlobalDelayChange(ms) else requestAutoRelockDuration(ms)
             }
         )
     }
@@ -426,72 +408,11 @@ private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DurationInputDialog(
-    title: String,
-    initialMinutes: Long,
-    minMinutes: Long,
-    maxMinutes: Long,
-    onDismiss: () -> Unit,
-    onConfirm: (Long) -> Unit
-) {
-    var text by remember { mutableStateOf(initialMinutes.toString()) }
-    val parsed = text.toLongOrNull()
-    val valid = parsed != null && parsed in minMinutes..maxMinutes
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                Text(
-                    stringResource(R.string.duration_minutes_range, minMinutes, maxMinutes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { input ->
-                        val digits = input.westernDigits().filter { it.isDigit() }
-                        text = digits
-                    },
-                    label = { Text(stringResource(R.string.duration_minutes)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    isError = text.isNotEmpty() && !valid
-                )
-                if (valid && parsed != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        formatDurationMs(parsed * 60_000L),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = valid,
-                onClick = { parsed?.let(onConfirm) }
-            ) {
-                Text(stringResource(R.string.confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-@Composable
 private fun modeLabel(mode: LockMode): String = stringResource(
     when (mode) {
         LockMode.UNLOCKED -> R.string.lock_mode_unlocked
         LockMode.DELAY_ONLY -> R.string.lock_mode_delay_only
         LockMode.CODE_ONLY -> R.string.lock_mode_code_only
-        LockMode.DELAY_AND_CODE -> R.string.lock_mode_delay_and_code
     }
 )
 
@@ -501,20 +422,5 @@ private fun modeDescription(mode: LockMode): String = stringResource(
         LockMode.UNLOCKED -> R.string.lock_mode_unlocked_desc
         LockMode.DELAY_ONLY -> R.string.lock_mode_delay_only_desc
         LockMode.CODE_ONLY -> R.string.lock_mode_code_only_desc
-        LockMode.DELAY_AND_CODE -> R.string.lock_mode_delay_and_code_desc
     }
 )
-
-private fun formatDurationMs(ms: Long): String {
-    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
-    val days = totalSeconds / 86_400
-    val hours = (totalSeconds % 86_400) / 3_600
-    val minutes = (totalSeconds % 3_600) / 60
-    val seconds = totalSeconds % 60
-    return buildList {
-        if (days > 0) add("${days}d")
-        if (hours > 0) add("${hours}h")
-        if (minutes > 0) add("${minutes}m")
-        if (days == 0L && hours == 0L && minutes == 0L) add("${seconds}s")
-    }.joinToString(" ")
-}

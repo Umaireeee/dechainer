@@ -36,7 +36,6 @@ class ManualSuspensionTest {
 
         // Untouched apps are never blocked from being suspended
         assertFalse(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.UNSUPPORTED_BROWSER))
-        assertFalse(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.TORRENT_APP))
         assertFalse(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.RATED_18_PLUS))
         assertFalse(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.VISUAL_BLOCKING))
         assertFalse(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.ACCESSIBILITY_DISABLED))
@@ -59,14 +58,12 @@ class ManualSuspensionTest {
 
         // Automatic installation blocks MUST be blocked
         assertTrue(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.UNSUPPORTED_BROWSER))
-        assertTrue(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.TORRENT_APP))
         assertTrue(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.RATED_18_PLUS))
 
         // Runtime safeguards MUST NOT be blocked (they still suspend even if manually unsuspended)
         assertFalse(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.VISUAL_BLOCKING))
         assertFalse(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.ACCESSIBILITY_DISABLED))
         assertFalse(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.IMPULSE_LOCK))
-        assertFalse(AppRepository.shouldBlockSuspension(pkg, SuspensionReason.FOCUS_MODE))
     }
 
     @Test

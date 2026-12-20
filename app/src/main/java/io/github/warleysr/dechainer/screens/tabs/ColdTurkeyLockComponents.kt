@@ -37,20 +37,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.DeviceAdmin
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.LockPolicyEngine.LockMode
 import io.github.warleysr.dechainer.data.SystemRestrictions
+import io.github.warleysr.dechainer.screens.common.AUTO_RELOCK_PRESETS
+import io.github.warleysr.dechainer.screens.common.DurationPickerDialog
+import io.github.warleysr.dechainer.screens.common.GLOBAL_DELAY_PRESETS
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.countdownText
+import io.github.warleysr.dechainer.screens.common.formatDurationMsShort
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.security.SecurityManager
 import io.github.warleysr.dechainer.ui.theme.DechainerCard
-import io.github.warleysr.dechainer.utils.westernDigits
 import kotlinx.coroutines.delay
 
 private enum class LockDurationTarget { GLOBAL_DELAY, AUTO_RELOCK }
@@ -69,8 +73,6 @@ fun ColdTurkeyLockCard(modifier: Modifier = Modifier) {
     var pendingMode by remember { mutableStateOf<LockMode?>(null) }
     var durationDialog by remember { mutableStateOf<LockDurationTarget?>(null) }
 
-    val hasRecoveryCode = remember { SecurityManager.getRecoveryCode(context) != null }
-
     fun refresh() {
         lockMode = LockPolicyEngine.getLockMode(context)
         globalDelayMs = LockPolicyEngine.getGlobalDelayMs(context)
@@ -86,10 +88,7 @@ fun ColdTurkeyLockCard(modifier: Modifier = Modifier) {
     fun requestModeChange(newMode: LockMode) {
         if (newMode == lockMode) return
         val current = lockMode
-        if (current == LockMode.UNLOCKED && newMode.isArmed) {
-            if ((newMode == LockMode.CODE_ONLY || newMode == LockMode.DELAY_AND_CODE) && !hasRecoveryCode) {
-                return
-            }
+        if ((current == LockMode.UNLOCKED && newMode.isArmed) || newMode == LockMode.CODE_ONLY) {
             pendingMode = newMode
             return
         }
@@ -197,16 +196,6 @@ fun ColdTurkeyLockCard(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary
             )
-            if (!hasRecoveryCode &&
-                lockMode != LockMode.CODE_ONLY &&
-                lockMode != LockMode.DELAY_AND_CODE
-            ) {
-                Text(
-                    text = stringResource(R.string.lock_recovery_code_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
 
             HorizontalDivider()
 
@@ -216,19 +205,16 @@ fun ColdTurkeyLockCard(modifier: Modifier = Modifier) {
                 fontWeight = FontWeight.Bold
             )
             LockMode.entries.forEach { mode ->
-                val modeRequiresCode = mode == LockMode.CODE_ONLY || mode == LockMode.DELAY_AND_CODE
-                val enabled = !modeRequiresCode || hasRecoveryCode || lockMode == mode
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = enabled) { requestModeChange(mode) }
+                        .clickable { requestModeChange(mode) }
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     RadioButton(
                         selected = lockMode == mode,
-                        onClick = { requestModeChange(mode) },
-                        enabled = enabled
+                        onClick = { requestModeChange(mode) }
                     )
                     Spacer(Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -246,7 +232,7 @@ fun ColdTurkeyLockCard(modifier: Modifier = Modifier) {
 
             PickerRow(
                 title = stringResource(R.string.global_delay),
-                subtitle = formatDurationLabel(globalDelayMs),
+                subtitle = formatDurationMsShort(globalDelayMs),
                 onClick = { durationDialog = LockDurationTarget.GLOBAL_DELAY }
             )
 
@@ -270,7 +256,7 @@ fun ColdTurkeyLockCard(modifier: Modifier = Modifier) {
             if (autoRelockEnabled) {
                 PickerRow(
                     title = stringResource(R.string.auto_relock_duration),
-                    subtitle = formatDurationLabel(autoRelockDurationMs),
+                    subtitle = formatDurationMsShort(autoRelockDurationMs),
                     onClick = { durationDialog = LockDurationTarget.AUTO_RELOCK }
                 )
             }
@@ -278,23 +264,14 @@ fun ColdTurkeyLockCard(modifier: Modifier = Modifier) {
     }
 
     pendingMode?.let { targetMode ->
-        AlertDialog(
-            onDismissRequest = { pendingMode = null },
-            title = { Text(stringResource(R.string.lock_arm_confirm_title)) },
-            text = { ArmLockConfirmChecklist() },
-            confirmButton = {
-                Button(onClick = {
-                    pendingMode = null
-                    LockPolicyEngine.arm(context, targetMode)
-                    refresh()
-                }) {
-                    Text(stringResource(R.string.lock_arm_confirm_button))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingMode = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
+        ArmLockDialog(
+            targetMode = targetMode,
+            onDismiss = { pendingMode = null },
+            onConfirm = {
+                pendingMode = null
+                if (targetMode == LockMode.UNLOCKED) LockPolicyEngine.disarm(context)
+                else LockPolicyEngine.arm(context, targetMode)
+                refresh()
             }
         )
     }
@@ -308,28 +285,7 @@ fun ColdTurkeyLockCard(modifier: Modifier = Modifier) {
             initialMs = if (isGlobal) globalDelayMs else autoRelockDurationMs,
             minMs = if (isGlobal) LockPolicyEngine.MIN_GLOBAL_DELAY_MS else LockPolicyEngine.MIN_AUTO_RELOCK_MS,
             maxMs = if (isGlobal) LockPolicyEngine.MAX_GLOBAL_DELAY_MS else LockPolicyEngine.MAX_AUTO_RELOCK_MS,
-            presets = if (isGlobal) listOf(
-                5L * 60_000,
-                15L * 60_000,
-                30L * 60_000,
-                60L * 60_000,
-                3L * 3_600_000,
-                6L * 3_600_000,
-                12L * 3_600_000,
-                24L * 3_600_000,
-                3L * 86_400_000,
-                7L * 86_400_000,
-                14L * 86_400_000,
-                30L * 86_400_000
-            ) else listOf(
-                15L * 60_000,
-                30L * 60_000,
-                60L * 60_000,
-                3L * 3_600_000,
-                6L * 3_600_000,
-                12L * 3_600_000,
-                24L * 3_600_000
-            ),
+            presets = if (isGlobal) GLOBAL_DELAY_PRESETS else AUTO_RELOCK_PRESETS,
             onDismiss = { durationDialog = null },
             onConfirm = { ms ->
                 durationDialog = null
@@ -339,6 +295,132 @@ fun ColdTurkeyLockCard(modifier: Modifier = Modifier) {
     }
 
     RecoveryGateDialog(recoveryGate)
+}
+
+@Composable
+fun ArmLockDialog(
+    targetMode: LockMode,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val context = LocalContext.current
+    val requiresCode = targetMode == LockMode.CODE_ONLY
+    val existingCode = remember(targetMode) { SecurityManager.getRecoveryCode(context) }
+    val generatedCode = remember(targetMode) {
+        if (requiresCode && existingCode == null) SecurityManager.generateRecoveryCode() else null
+    }
+    var codeInput by remember(targetMode) { mutableStateOf("") }
+    var wroteCode by remember(targetMode) { mutableStateOf(false) }
+    val codeMatches = existingCode != null && codeInput == existingCode
+    val canConfirm = when {
+        !requiresCode -> true
+        existingCode == null -> wroteCode
+        else -> codeMatches
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text(stringResource(R.string.lock_arm_confirm_title)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ArmLockConfirmChecklist()
+                if (requiresCode) {
+                    HorizontalDivider()
+                    if (generatedCode != null) {
+                        Text(
+                            text = stringResource(R.string.lock_arm_code_create_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = stringResource(R.string.lock_arm_code_create_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = generatedCode,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { wroteCode = !wroteCode }
+                        ) {
+                            Checkbox(checked = wroteCode, onCheckedChange = { wroteCode = it })
+                            Text(
+                                text = stringResource(R.string.lock_arm_code_written),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(start = 4.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = stringResource(R.string.lock_arm_code_enter),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        OutlinedTextField(
+                            value = codeInput,
+                            onValueChange = { input ->
+                                codeInput = input.uppercase().filter { it in 'A'..'Z' }.take(16)
+                            },
+                            label = { Text(stringResource(R.string.enter_recovery_code)) },
+                            placeholder = { Text(stringResource(R.string.recovery_code_hint)) },
+                            singleLine = true,
+                            isError = codeInput.length == 16 && !codeMatches,
+                            supportingText = {
+                                if (codeInput.length == 16 && !codeMatches) {
+                                    Text(stringResource(R.string.invalid_recovery_code))
+                                } else {
+                                    Text("${codeInput.length}/16")
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Characters,
+                                autoCorrectEnabled = false
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = canConfirm,
+                onClick = {
+                    if (generatedCode != null && existingCode == null) {
+                        SecurityManager.saveRecoveryCode(context, generatedCode)
+                    }
+                    onConfirm()
+                }
+            ) {
+                Text(stringResource(R.string.lock_arm_confirm_button))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+    )
 }
 
 @Composable
@@ -367,7 +449,6 @@ fun ArmLockConfirmChecklist() {
         }
     }
     Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
@@ -452,13 +533,24 @@ fun PendingQueueCard(modifier: Modifier = Modifier) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        TextButton(
-                            onClick = {
-                                LockPolicyEngine.cancelItem(context, item.id)
-                                items = LockPolicyEngine.getPendingItems(context)
+                        if (item.isRelock) {
+                            TextButton(
+                                onClick = {
+                                    LockPolicyEngine.relockNow(context, item.id)
+                                    items = LockPolicyEngine.getPendingItems(context)
+                                }
+                            ) {
+                                Text(stringResource(R.string.relock_now))
                             }
-                        ) {
-                            Text(stringResource(R.string.cancel))
+                        } else {
+                            TextButton(
+                                onClick = {
+                                    LockPolicyEngine.cancelItem(context, item.id)
+                                    items = LockPolicyEngine.getPendingItems(context)
+                                }
+                            ) {
+                                Text(stringResource(R.string.cancel))
+                            }
                         }
                     }
                 }
@@ -494,93 +586,11 @@ private fun PickerRow(title: String, subtitle: String, onClick: () -> Unit) {
 }
 
 @Composable
-fun DurationPickerDialog(
-    title: String,
-    initialMs: Long,
-    minMs: Long,
-    maxMs: Long,
-    presets: List<Long>,
-    onDismiss: () -> Unit,
-    onConfirm: (Long) -> Unit
-) {
-    var text by remember { mutableStateOf((initialMs / 60_000L).toString()) }
-    val parsedMinutes = text.toLongOrNull()
-    val valid = parsedMinutes != null &&
-        parsedMinutes * 60_000L in minMs..maxMs
-    val minMinutes = minMs / 60_000L
-    val maxMinutes = maxMs / 60_000L
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.duration_minutes_range, minMinutes, maxMinutes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { input ->
-                        text = input.westernDigits().filter { it.isDigit() }
-                    },
-                    label = { Text(stringResource(R.string.duration_minutes)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    isError = text.isNotEmpty() && !valid
-                )
-                presets.forEach { preset ->
-                    val presetMinutes = preset / 60_000L
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { text = presetMinutes.toString() }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = parsedMinutes == presetMinutes,
-                            onClick = { text = presetMinutes.toString() }
-                        )
-                        Text(formatDurationLabel(preset), modifier = Modifier.padding(start = 8.dp))
-                    }
-                }
-                if (valid && parsedMinutes != null) {
-                    Text(
-                        text = formatDurationLabel(parsedMinutes * 60_000L),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = valid,
-                onClick = { parsedMinutes?.let { onConfirm(it * 60_000L) } }
-            ) {
-                Text(stringResource(R.string.confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-@Composable
 private fun lockModeLabel(mode: LockMode): String = stringResource(
     when (mode) {
         LockMode.UNLOCKED -> R.string.lock_mode_unlocked
         LockMode.DELAY_ONLY -> R.string.lock_mode_delay_only
         LockMode.CODE_ONLY -> R.string.lock_mode_code_only
-        LockMode.DELAY_AND_CODE -> R.string.lock_mode_delay_and_code
     }
 )
 
@@ -590,20 +600,5 @@ private fun lockModeDescription(mode: LockMode): String = stringResource(
         LockMode.UNLOCKED -> R.string.lock_mode_unlocked_desc
         LockMode.DELAY_ONLY -> R.string.lock_mode_delay_only_desc
         LockMode.CODE_ONLY -> R.string.lock_mode_code_only_desc
-        LockMode.DELAY_AND_CODE -> R.string.lock_mode_delay_and_code_desc
     }
 )
-
-internal fun formatDurationLabel(ms: Long): String {
-    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
-    val days = totalSeconds / 86_400L
-    val hours = (totalSeconds % 86_400L) / 3_600L
-    val minutes = (totalSeconds % 3_600L) / 60L
-    val seconds = totalSeconds % 60L
-    return buildList {
-        if (days > 0) add("${days}d")
-        if (hours > 0) add("${hours}h")
-        if (minutes > 0) add("${minutes}m")
-        if (days == 0L && hours == 0L && minutes == 0L) add("${seconds}s")
-    }.joinToString(" ")
-}

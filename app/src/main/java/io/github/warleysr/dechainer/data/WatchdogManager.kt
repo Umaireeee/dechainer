@@ -63,6 +63,35 @@ object WatchdogManager {
             .createDeviceProtectedStorageContext()
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /**
+     * Advanced blocking is the Accessibility service. Both watchdogs only run while it is active;
+     * turning it off cleanly releases any held packages, timers and alarms.
+     */
+    fun isAdvancedBlockingOn(context: Context): Boolean {
+        val app = context.applicationContext
+        return DechainerAccessibilityService.isRunning ||
+            DechainerAccessibilityService.isEnabledInSettings(app) ||
+            AccessibilityBootProtection.isExpectedEnabled(app)
+    }
+
+    fun onAdvancedBlockingChanged(context: Context, enabled: Boolean) {
+        val app = context.applicationContext
+        if (!enabled) {
+            stopAll(app)
+            return
+        }
+        Watchdog.entries.forEach { watchdog ->
+            val remaining = getPenaltyRemainingMs(app, watchdog)
+            if (remaining > 0L) scheduleAlarm(app, watchdog, remaining)
+        }
+    }
+
+    fun stopAll(context: Context) {
+        val app = context.applicationContext
+        clearAccessibilityPenalty(app)
+        clearNotificationPenalty(app)
+    }
+
     private fun timerKey(watchdog: Watchdog): String = when (watchdog) {
         Watchdog.ACCESSIBILITY -> TIMER_ACCESSIBILITY_PENALTY
         Watchdog.NOTIFICATION -> TIMER_NOTIFICATION_PENALTY
@@ -361,6 +390,7 @@ object WatchdogManager {
 
     fun onAccessibilityServiceConnected(context: Context) {
         val app = context.applicationContext
+        if (!isAdvancedBlockingOn(app)) return
         val remaining = getPenaltyRemainingMs(app, Watchdog.ACCESSIBILITY)
         if (remaining > 0L) {
             val held = getSuspendedSet(app, Watchdog.ACCESSIBILITY)
@@ -382,6 +412,7 @@ object WatchdogManager {
     fun onAccessibilityServiceLost(context: Context) {
         val app = context.applicationContext
         if (DechainerAccessibilityService.disablingService) return
+        if (!isAdvancedBlockingOn(app)) return
         if (!AccessibilityBootProtection.isExpectedEnabled(app)) return
         val p = prefs(app)
         val now = MonotonicClockEngine.nowElapsedRealtime()
@@ -397,6 +428,10 @@ object WatchdogManager {
 
     fun onAccessibilitySettingChanged(context: Context) {
         val app = context.applicationContext
+        if (!isAdvancedBlockingOn(app)) {
+            stopAll(app)
+            return
+        }
         val p = prefs(app)
         val now = MonotonicClockEngine.nowElapsedRealtime()
         val boot = MonotonicClockEngine.currentBootCount(app)
@@ -495,6 +530,7 @@ object WatchdogManager {
 
     fun onNotificationAccessChanged(context: Context) {
         val app = context.applicationContext
+        if (!isAdvancedBlockingOn(app)) return
         val enabled = MediaSessionMonitorService.isEnabled(app)
         val tracking = hasAnyBackgroundMediaTracking(app)
         when {
@@ -506,6 +542,7 @@ object WatchdogManager {
 
     fun onNotificationAccessRevoked(context: Context) {
         val app = context.applicationContext
+        if (!isAdvancedBlockingOn(app)) return
         if (MediaSessionMonitorService.isEnabled(app)) return
         if (!hasAnyBackgroundMediaTracking(app)) {
             clearNotificationPenalty(app)
@@ -516,6 +553,7 @@ object WatchdogManager {
 
     fun onNotificationAccessRestored(context: Context) {
         val app = context.applicationContext
+        if (!isAdvancedBlockingOn(app)) return
         if (!MediaSessionMonitorService.isEnabled(app)) return
         releaseNotificationPenaltyIfDue(app)
     }
@@ -531,6 +569,10 @@ object WatchdogManager {
             else -> return
         }
         val app = context.applicationContext
+        if (!isAdvancedBlockingOn(app)) {
+            stopAll(app)
+            return
+        }
         val remaining = getPenaltyRemainingMs(app, watchdog)
         if (remaining > 0L) {
             scheduleAlarm(app, watchdog, remaining)
@@ -554,6 +596,10 @@ object WatchdogManager {
 
     fun onLockedBootCompleted(context: Context) {
         val app = context.applicationContext
+        if (!isAdvancedBlockingOn(app)) {
+            stopAll(app)
+            return
+        }
         Watchdog.ACCESSIBILITY.let { watchdog ->
             val remaining = getPenaltyRemainingMs(app, watchdog)
             if (remaining > 0L) scheduleAlarm(app, watchdog, remaining)

@@ -99,7 +99,7 @@ val glassOutlineVariantLight = Color(0x88FFFFFF)
 val glassSurfaceContainerLowestLight = Color(0x52FFFFFF)
 val glassSurfaceContainerLowLight = Color(0x66FFFFFF)
 val glassSurfaceContainerLight = Color(0xECF0F6FC)
-val glassSurfaceContainerHighLight = Color(0xF2F3F8FD)
+val glassSurfaceContainerHighLight = Color(0xFFF3F8FD)
 val glassSurfaceContainerHighestLight = Color(0x6CE4EFFA)
 
 val glassPrimaryDark = Color(0xFF8CC4FF)
@@ -125,7 +125,7 @@ val glassOutlineVariantDark = Color(0x44FFFFFF)
 val glassSurfaceContainerLowestDark = Color(0x520C1626)
 val glassSurfaceContainerLowDark = Color(0x66142338)
 val glassSurfaceContainerDark = Color(0xEC16253A)
-val glassSurfaceContainerHighDark = Color(0xF218283F)
+val glassSurfaceContainerHighDark = Color(0xFF18283F)
 val glassSurfaceContainerHighestDark = Color(0x6C1F3352)
 
 // --- Slate (Minimalist Neutral Graphite) ---

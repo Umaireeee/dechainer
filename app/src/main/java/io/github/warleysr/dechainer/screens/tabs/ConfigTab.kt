@@ -1,10 +1,7 @@
 package io.github.warleysr.dechainer.screens.tabs
 
-import android.Manifest
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -63,21 +60,14 @@ import io.github.warleysr.dechainer.ui.theme.SettingsSectionHeader
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
-import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.BatteryOptimization
 import io.github.warleysr.dechainer.data.LockPolicyEngine
 import io.github.warleysr.dechainer.data.CrashLogRepository
-import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
-import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
-import io.github.warleysr.dechainer.screens.common.PermanentBadge
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
-import io.github.warleysr.dechainer.screens.common.RecoveryGenerateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.security.SecurityManager
-import io.github.warleysr.dechainer.utils.LocaleUtils
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
 import io.github.warleysr.dechainer.viewmodels.NavigationViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -100,9 +90,6 @@ fun ConfigTab(
     var showDnsDialog by remember { mutableStateOf(false) }
     var dnsErrorRes by remember { mutableStateOf<Int?>(null) }
     var isApplyingDns by remember { mutableStateOf(false) }
-    var showLanguageDialog by remember { mutableStateOf(false) }
-    var showKeyboardDialog by remember { mutableStateOf(false) }
-    var showRecoveryDialog by remember { mutableStateOf(false) }
     val recoveryGate = rememberRecoveryGate()
     var showStartForcedRemovalDialog by remember { mutableStateOf(false) }
     var showCancelForcedRemovalDialog by remember { mutableStateOf(false) }
@@ -116,14 +103,11 @@ fun ConfigTab(
     val snackbarHostState = remember { SnackbarHostState() }
     val shizukuNotRunningMsg = stringResource(R.string.shizuku_not_running)
     val ownerPrivilegesFirstMsg = stringResource(R.string.get_owner_privileges_first)
-    val advancedBlockingRequiredMsg = stringResource(R.string.advanced_blocking_required)
     val crashLogsSavedMsg = stringResource(R.string.crash_logs_saved)
     val crashLogsExportErrorMsg = stringResource(R.string.crash_logs_export_error)
     val crashLogsClearedMsg = stringResource(R.string.crash_logs_cleared)
     val crashLogsShareChooserTitle = stringResource(R.string.crash_logs_share_chooser)
 
-    var shuffleKeyboard by remember { mutableStateOf(SecurityManager.isShuffleKeyboardEnabled(context)) }
-    var blockTorrents by remember { mutableStateOf(SecurityManager.isBlockTorrentsEnabled(context)) }
     var batteryExempt by remember { mutableStateOf(BatteryOptimization.isExempt(context)) }
     var crashLogCount by remember { mutableIntStateOf(CrashLogRepository.getCrashLogCount(context)) }
     var latestCrashTimestamp by remember { mutableStateOf(CrashLogRepository.getLatestCrashTimestamp(context)) }
@@ -154,29 +138,13 @@ fun ConfigTab(
             snackbarHostState.showSnackbar(if (ok) crashLogsSavedMsg else crashLogsExportErrorMsg)
         }
     }
-    var permanentKeys by remember { mutableStateOf(PermanentRestrictionsManager.getPermanentKeys(context)) }
     LifecycleResumeEffect(Unit) {
         batteryExempt = BatteryOptimization.isExempt(context)
         refreshCrashLogState()
-        PermanentRestrictionsManager.applyPendingImportWithDefaults(context)
-        permanentKeys = PermanentRestrictionsManager.getPermanentKeys(context)
         onPauseOrDispose { }
     }
 
-    val advancedBlocking = DechainerAccessibilityService.isRunning
-    var persistentNotification by remember {
-        mutableStateOf(AccessibilityKeepAliveSettings.isEnabled(context))
-    }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            AccessibilityKeepAliveService.start(context)
-        }
-    }
-
-    var forcedRemovalRemaining by remember { mutableLongStateOf(SecurityManager.getForcedRemovalRemainingTime(context)) }
+    var forcedRemovalRemaining by remember { mutableLongStateOf(io.github.warleysr.dechainer.security.SecurityManager.getForcedRemovalRemainingTime(context)) }
     LaunchedEffect(Unit) {
         while (true) {
             forcedRemovalRemaining = SecurityManager.getForcedRemovalRemainingTime(context)
@@ -210,12 +178,7 @@ fun ConfigTab(
                 val statusColor = if (owner) Color(0xFF1F8A4C) else MaterialTheme.colorScheme.error
                 SettingsGroupItem(
                     icon = Icons.Outlined.Adb,
-                    headline = {
-                        ConfigHeadline(
-                            ownerTitle,
-                            PermanentRestrictionsManager.KEY_REMOVE_DEVICE_OWNER in permanentKeys
-                        )
-                    },
+                    headline = { SettingsItemTitle(ownerTitle) },
                     supportingText = ownerDesc,
                     trailingContent = {
                         Surface(
@@ -234,116 +197,6 @@ fun ConfigTab(
                 )
             }
         }
-        val notifTitle = stringResource(R.string.persistent_notification)
-        val notifDesc = stringResource(R.string.persistent_notification_desc)
-        if (matches(notifTitle, notifDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Shield,
-                    headline = { SettingsItemTitle(notifTitle) },
-                    supportingText = notifDesc,
-                    trailingContent = {
-                        Switch(persistentNotification, onCheckedChange = { checked ->
-                            if (checked && !advancedBlocking) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(advancedBlockingRequiredMsg)
-                                }
-                                return@Switch
-                            }
-                            if (checked) {
-                                persistentNotification = true
-                                AccessibilityKeepAliveSettings.setEnabled(context, true)
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                                    PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                                AccessibilityKeepAliveService.start(context)
-                            } else {
-                                recoveryGate.change(
-                                    loosening = true,
-                                    actionType = LockPolicyEngine.ACTION_SET_PERSISTENT_NOTIFICATION,
-                                    targetKey = "persistent_notification",
-                                    label = context.getString(R.string.persistent_notification),
-                                    payload = LockPolicyEngine.payload(false, true)
-                                ) {
-                                    persistentNotification = false
-                                    AccessibilityKeepAliveSettings.setEnabled(context, false)
-                                    AccessibilityKeepAliveService.stop(context)
-                                }
-                            }
-                        })
-                    }
-                )
-            }
-        }
-        val permTitle = stringResource(R.string.permanent_restrictions)
-        val permDesc = stringResource(R.string.permanent_restrictions_desc)
-        if (matches(permTitle, permDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Lock,
-                    headline = { SettingsItemTitle(permTitle) },
-                    supportingText = permDesc,
-                    trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (permanentKeys.isNotEmpty()) {
-                                Badge(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                ) {
-                                    Text(permanentKeys.size.toString())
-                                }
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
-                            chevron()
-                        }
-                    },
-                    onClick = { navViewModel.navigateTo("permanent_restrictions") }
-                )
-            }
-        }
-    }
-
-    val contentNetworkItems = buildList<@Composable () -> Unit> {
-        val torrentTitle = stringResource(R.string.block_torrents)
-        val torrentDesc = stringResource(R.string.block_torrents_desc)
-        if (matches(torrentTitle, torrentDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.FileDownload,
-                    headline = {
-                        ConfigHeadline(
-                            torrentTitle,
-                            PermanentRestrictionsManager.KEY_BLOCK_TORRENTS in permanentKeys
-                        )
-                    },
-                    supportingText = torrentDesc,
-                    trailingContent = {
-                        Switch(blockTorrents, onCheckedChange = { checked ->
-                            if (checked && !advancedBlocking) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(advancedBlockingRequiredMsg)
-                                }
-                                return@Switch
-                            }
-                            recoveryGate.changeForFeature(
-                                PermanentRestrictionsManager.KEY_BLOCK_TORRENTS,
-                                loosening = !checked,
-                                actionType = LockPolicyEngine.ACTION_SET_BLOCK_TORRENTS,
-                                targetKey = "block_torrents",
-                                label = context.getString(R.string.block_torrents),
-                                payload = LockPolicyEngine.payload(checked, !checked)
-                            ) {
-                                blockTorrents = checked
-                                SecurityManager.setBlockTorrentsEnabled(context, checked)
-                            }
-                        })
-                    }
-                )
-            }
-        }
     }
 
     val wellbeingItems = buildList<@Composable () -> Unit> {
@@ -353,12 +206,7 @@ fun ConfigTab(
             add {
                 SettingsGroupItem(
                     icon = Icons.Outlined.LockClock,
-                    headline = {
-                        ConfigHeadline(
-                            impulseTitle,
-                            PermanentRestrictionsManager.KEY_IMPULSE_LOCK in permanentKeys
-                        )
-                    },
+                    headline = { SettingsItemTitle(impulseTitle) },
                     supportingText = impulseDesc,
                     trailingContent = chevron,
                     onClick = { navViewModel.navigateTo("impulse_lock") }
@@ -418,35 +266,6 @@ fun ConfigTab(
                 )
             }
         }
-        val langTitle = stringResource(R.string.language_settings)
-        val langDesc = stringResource(R.string.language_description)
-        if (matches(langTitle, langDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Language,
-                    headline = { SettingsItemTitle(langTitle) },
-                    supportingText = langDesc,
-                    trailingContent = chevron,
-                    onClick = { showLanguageDialog = true }
-                )
-            }
-        }
-        val kbTitle = stringResource(R.string.keyboard_type)
-        val kbLabel = if (shuffleKeyboard)
-            stringResource(R.string.keyboard_shuffle)
-        else
-            stringResource(R.string.keyboard_normal)
-        if (matches(kbTitle, kbLabel)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.Keyboard,
-                    headline = { SettingsItemTitle(kbTitle) },
-                    supportingText = kbLabel,
-                    trailingContent = chevron,
-                    onClick = { showKeyboardDialog = true }
-                )
-            }
-        }
         if (!batteryExempt) {
             val battTitle = stringResource(R.string.battery_optimization)
             val battDesc = stringResource(R.string.battery_optimization_desc)
@@ -465,38 +284,17 @@ fun ConfigTab(
     }
 
     val securityDiagnosticsItems = buildList<@Composable () -> Unit> {
-        val recTitle = stringResource(R.string.change_recovery_code)
-        val recDesc = stringResource(R.string.change_recovery_code_desc)
-        if (matches(recTitle, recDesc)) {
-            add {
-                SettingsGroupItem(
-                    icon = Icons.Outlined.VpnKey,
-                    headline = { SettingsItemTitle(recTitle) },
-                    supportingText = recDesc,
-                    trailingContent = chevron,
-                    onClick = {
-                        recoveryGate.run { showRecoveryDialog = true }
-                    }
-                )
-            }
-        }
         val removeOwnerTitle = stringResource(R.string.remove_device_owner_standard)
         val removeOwnerDesc = stringResource(R.string.remove_device_owner_standard_desc)
         if (viewModel.isDeviceOwner() && matches(removeOwnerTitle, removeOwnerDesc)) {
             add {
                 SettingsGroupItem(
                     icon = Icons.Outlined.Lock,
-                    headline = {
-                        ConfigHeadline(
-                            removeOwnerTitle,
-                            PermanentRestrictionsManager.KEY_REMOVE_DEVICE_OWNER in permanentKeys
-                        )
-                    },
+                    headline = { SettingsItemTitle(removeOwnerTitle) },
                     supportingText = removeOwnerDesc,
                     trailingContent = chevron,
                     onClick = {
-                        recoveryGate.changeForFeature(
-                            PermanentRestrictionsManager.KEY_REMOVE_DEVICE_OWNER,
+                        recoveryGate.change(
                             loosening = true,
                             actionType = LockPolicyEngine.ACTION_REMOVE_DEVICE_OWNER,
                             targetKey = context.packageName,
@@ -595,7 +393,6 @@ fun ConfigTab(
 
     val sections = listOf(
         Pair(stringResource(R.string.config_section_protection), protectionItems),
-        Pair(stringResource(R.string.config_section_content_network), contentNetworkItems),
         Pair(stringResource(R.string.config_section_wellbeing), wellbeingItems),
         Pair(stringResource(R.string.config_section_privacy), privacyItems),
         Pair(stringResource(R.string.config_section_preferences), preferencesItems),
@@ -797,8 +594,7 @@ fun ConfigTab(
             isLoading = isApplyingDns,
             onDismiss = { if (!isApplyingDns) showDnsDialog = false },
             onApply = { host ->
-                recoveryGate.changeForFeature(
-                    PermanentRestrictionsManager.KEY_DNS_SETTINGS,
+                recoveryGate.change(
                     loosening = true,
                     actionType = LockPolicyEngine.ACTION_SET_PRIVATE_DNS,
                     targetKey = "private_dns",
@@ -828,48 +624,6 @@ fun ConfigTab(
                         }
                     }
                 }
-            }
-        )
-    }
-
-    if (showLanguageDialog) {
-        LanguageSelectionDialog(
-            onDismiss = { showLanguageDialog = false },
-            onApply = { languageCode ->
-                LocaleUtils.setLocale(context, languageCode)
-                showLanguageDialog = false
-            }
-        )
-    }
-
-    if (showKeyboardDialog) {
-        KeyboardTypeDialog(
-            currentShuffle = shuffleKeyboard,
-            onDismiss = { showKeyboardDialog = false },
-            onApply = { isShuffle ->
-                val loosening = shuffleKeyboard && !isShuffle
-                recoveryGate.change(
-                    loosening = loosening,
-                    actionType = LockPolicyEngine.ACTION_SET_SHUFFLE_KEYBOARD,
-                    targetKey = "shuffle_keyboard",
-                    label = context.getString(R.string.keyboard_type),
-                    payload = LockPolicyEngine.payload(isShuffle, shuffleKeyboard)
-                ) {
-                    shuffleKeyboard = isShuffle
-                    SecurityManager.setShuffleKeyboardEnabled(context, isShuffle)
-                    showKeyboardDialog = false
-                }
-                if (!loosening) showKeyboardDialog = false
-            }
-        )
-    }
-
-    if (showRecoveryDialog) {
-        RecoveryGenerateDialog(
-            onDismiss = { showRecoveryDialog = false },
-            onConfirm = { code ->
-                SecurityManager.saveRecoveryCode(context, code)
-                showRecoveryDialog = false
             }
         )
     }
@@ -1057,121 +811,6 @@ fun DnsSelectionDialog(
 }
 
 @Composable
-fun LanguageSelectionDialog(
-    onDismiss: () -> Unit,
-    onApply: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val currentLocale = LocaleUtils.getLocale(context)
-    val options = listOf(
-        "en" to "English",
-        "pt" to "Português",
-        "es" to "Español",
-        "fr" to "Français",
-        "de" to "Deutsch",
-        "ar" to "العربية"
-    )
-    
-    var selectedOption by remember { 
-        mutableStateOf(options.firstOrNull { currentLocale.startsWith(it.first) }?.first ?: "en")
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.language_settings)) },
-        text = {
-            Column {
-                options.forEach { (code, name) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedOption = code }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = selectedOption == code, onClick = { selectedOption = code })
-                        Text(name, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onApply(selectedOption) }
-            ) {
-                Text(stringResource(R.string.apply))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-@Composable
-fun KeyboardTypeDialog(
-    currentShuffle: Boolean,
-    onDismiss: () -> Unit,
-    onApply: (Boolean) -> Unit
-) {
-    var selectedShuffle by remember { mutableStateOf(currentShuffle) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.keyboard_type)) },
-        text = {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selectedShuffle = false }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = !selectedShuffle, onClick = { selectedShuffle = false })
-                    Column(Modifier.padding(start = 8.dp)) {
-                        Text(stringResource(R.string.keyboard_normal), fontWeight = FontWeight.Bold)
-                        Text(
-                            stringResource(R.string.keyboard_normal_desc),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selectedShuffle = true }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = selectedShuffle, onClick = { selectedShuffle = true })
-                    Column(Modifier.padding(start = 8.dp)) {
-                        Text(stringResource(R.string.keyboard_shuffle), fontWeight = FontWeight.Bold)
-                        Text(
-                            stringResource(R.string.keyboard_shuffle_desc),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                onApply(selectedShuffle) }) {
-                Text(stringResource(R.string.apply))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-@Composable
 private fun CrashLogsDialog(
     crashCount: Int,
     latestTimestamp: Long?,
@@ -1256,20 +895,3 @@ private fun CrashLogsDialog(
         } else null
     )
 }
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ConfigHeadline(text: String, isPermanent: Boolean) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        itemVerticalAlignment = Alignment.CenterVertically
-    ) {
-        SettingsItemTitle(text)
-        if (isPermanent) {
-            PermanentBadge()
-        }
-    }
-}
-
-

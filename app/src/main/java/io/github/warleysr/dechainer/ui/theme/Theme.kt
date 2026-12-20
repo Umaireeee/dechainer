@@ -354,10 +354,13 @@ fun resolveColorScheme(
         AppThemePreset.TERRACOTTA -> if (darkTheme) terracottaDarkScheme else terracottaLightScheme
         AppThemePreset.DEFAULT -> if (darkTheme) defaultDarkScheme else defaultLightScheme
     }
+    val opaqueDialogs = base.copy(
+        surfaceContainerHigh = base.surfaceContainerHigh.copy(alpha = 1f)
+    )
     return if (darkTheme && pureBlack && preset != AppThemePreset.LIQUID_GLASS) {
-        base.withPureBlack()
+        opaqueDialogs.withPureBlack()
     } else {
-        base
+        opaqueDialogs
     }
 }
 

@@ -36,12 +36,10 @@ import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.DeviceAdmin
 import io.github.warleysr.dechainer.data.LockPolicyEngine
-import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.SystemRestrictions
 import io.github.warleysr.dechainer.data.WatchdogManager
 import io.github.warleysr.dechainer.notifications.MediaSessionMonitorService
 import io.github.warleysr.dechainer.screens.common.NoDeviceOwnerPrivileges
-import io.github.warleysr.dechainer.screens.common.PermanentBadge
 import io.github.warleysr.dechainer.screens.common.RecoveryGate
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.countdownText
@@ -225,8 +223,7 @@ fun RestrictionsTab(
             isLoading = isApplyingDns,
             onDismiss = { if (!isApplyingDns) showDnsDialog = false },
             onApply = { host ->
-                recoveryGate.changeForFeature(
-                    PermanentRestrictionsManager.KEY_DNS_SETTINGS,
+                recoveryGate.change(
                     loosening = true,
                     actionType = LockPolicyEngine.ACTION_SET_PRIVATE_DNS,
                     targetKey = "private_dns",
@@ -530,9 +527,6 @@ private fun RestrictionAccordion(
     var expanded by remember { mutableStateOf(defaultExpanded) }
     var searchQuery by remember { mutableStateOf("") }
     val context = LocalContext.current
-    val permanentDpcKeys = remember(keys) {
-        keys.filter { PermanentRestrictionsManager.isDpcPermanent(context, it) }.toSet()
-    }
 
     val labelMap = remember(keys) {
         keys.associateWith { key ->
@@ -570,10 +564,7 @@ private fun RestrictionAccordion(
                 Checkbox(
                     checked = isAllEnabled,
                     onCheckedChange = { checked ->
-                        viewModel.toggleAllDrafts(filteredKeys, checked, permanentDpcKeys)
-                        if (!checked && filteredKeys.any { it in permanentDpcKeys }) {
-                            recoveryGate.showPermanentBlockedDialog()
-                        }
+                        viewModel.toggleAllDrafts(filteredKeys, checked)
                     }
                 )
                 Text(
@@ -625,19 +616,13 @@ private fun RestrictionAccordion(
                     }
 
                     filteredKeys.forEach { key ->
-                        val isPermanent = key in permanentDpcKeys
                         RestrictionItem(
                             label = labelMap[key]?.let { stringResource(it) } ?: key,
                             value = key,
                             checked = viewModel.draftRestrictions[key] == true,
                             isApplied = viewModel.appliedRestrictions[key] == true,
-                            isPermanent = isPermanent,
                             onCheckedChange = { checked ->
-                                if (!checked && isPermanent) {
-                                    recoveryGate.showPermanentBlockedDialog()
-                                } else {
-                                    viewModel.toggleDraft(key, checked)
-                                }
+                                viewModel.toggleDraft(key, checked)
                             }
                         )
                     }
@@ -653,7 +638,6 @@ fun RestrictionItem(
     value: String,
     checked: Boolean,
     isApplied: Boolean,
-    isPermanent: Boolean = false,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -678,9 +662,7 @@ fun RestrictionItem(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        if (isPermanent) {
-            PermanentBadge(modifier = Modifier.padding(start = 8.dp))
-        } else if (isApplied) {
+        if (isApplied) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shape = MaterialTheme.shapes.extraSmall,

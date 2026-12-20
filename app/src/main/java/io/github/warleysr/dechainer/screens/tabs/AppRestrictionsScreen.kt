@@ -40,7 +40,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.BrowserRestrictionsManager
 import io.github.warleysr.dechainer.data.LockPolicyEngine
-import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.models.AppItem
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.isLooserRestrictions
@@ -201,12 +200,7 @@ fun AppRestrictionsScreen(
     var showResetDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
-    val permanentKey = remember(app.packageName) {
-        if (BrowserRestrictionsManager(context).supportsRestrictions(app.packageName))
-            PermanentRestrictionsManager.KEY_BROWSER_RESTRICTIONS
-        else null
-    }
-    val recoveryGate = rememberRecoveryGate(permanentKey)
+    val recoveryGate = rememberRecoveryGate()
 
     val activeCount = states.count { it.isManaged }
 

@@ -107,24 +107,14 @@ class SecurityManager {
             }
         }
 
-        fun isShuffleKeyboardEnabled(context: Context): Boolean {
+        fun isImpulseEditingUnlocked(context: Context): Boolean {
             val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            return prefs.getBoolean("shuffle_keyboard", false)
+            return prefs.getBoolean("impulse_edit_unlocked", false)
         }
 
-        fun setShuffleKeyboardEnabled(context: Context, enabled: Boolean) {
+        fun setImpulseEditingUnlocked(context: Context, unlocked: Boolean) {
             val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            prefs.edit { putBoolean("shuffle_keyboard", enabled) }
-        }
-
-        fun isBlockTorrentsEnabled(context: Context): Boolean {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            return prefs.getBoolean("block_torrents", false)
-        }
-
-        fun setBlockTorrentsEnabled(context: Context, enabled: Boolean) {
-            val prefs = context.getSharedPreferences("security_prefs", Context.MODE_PRIVATE)
-            prefs.edit { putBoolean("block_torrents", enabled) }
+            prefs.edit { putBoolean("impulse_edit_unlocked", unlocked) }
         }
 
         fun getImpulseAction(context: Context): ImpulseAction {

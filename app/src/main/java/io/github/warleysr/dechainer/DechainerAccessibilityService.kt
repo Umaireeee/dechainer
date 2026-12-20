@@ -37,7 +37,6 @@ import io.github.warleysr.dechainer.activities.OutsideTimeWindowActivity
 import io.github.warleysr.dechainer.activities.ReopeningLimitActivity
 import io.github.warleysr.dechainer.activities.TimeUpActivity
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
-import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.ActivitySpamBreaker
 import io.github.warleysr.dechainer.data.AppBackgroundMediaSettings
 import io.github.warleysr.dechainer.data.AppGroupRepository
@@ -149,9 +148,6 @@ class DechainerAccessibilityService : AccessibilityService() {
                 return
             }
 
-            val isTorrentApp = manager.isTorrentApp(packageName)
-            if (isTorrentApp && SecurityManager.isBlockTorrentsEnabled(applicationContext))
-                suspendPackage(packageName, reason = SuspensionReason.TORRENT_APP)
         }
     }
 
@@ -549,6 +545,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         )
 
         unboundHandled = false
+        WatchdogManager.onAdvancedBlockingChanged(applicationContext, true)
         WatchdogManager.onAccessibilityServiceConnected(applicationContext)
         ActivitySpamBreaker.reconcile(applicationContext)
         val blockedPackages = getControlledPackages()
@@ -565,9 +562,7 @@ class DechainerAccessibilityService : AccessibilityService() {
         // Catch installs that completed while the service/boot was down.
         AutoQuarantineManager.reconcile(applicationContext)
 
-        if (AccessibilityKeepAliveSettings.isEnabled(this)) {
-            AccessibilityKeepAliveService.start(this)
-        }
+        AccessibilityKeepAliveService.start(this)
 
         val packageFilter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -657,8 +652,9 @@ class DechainerAccessibilityService : AccessibilityService() {
         // An old instance can unbind after a newer one connected; only clear the reference to this one.
         if (instance?.get() === this) instance = null
 
+        AccessibilityKeepAliveService.stop(applicationContext)
         if (disablingService) {
-            AccessibilityKeepAliveService.stop(applicationContext)
+            WatchdogManager.onAdvancedBlockingChanged(applicationContext, false)
         }
 
         // Saved so a penalty applied while the service is off (or during Direct Boot) covers the same apps.

@@ -47,13 +47,9 @@ class RestrictionsViewModel : ViewModel() {
         draftRestrictions[key] = enabled
     }
 
-    fun toggleAllDrafts(keys: List<String>, enabled: Boolean, permanentKeys: Set<String> = emptySet()) {
+    fun toggleAllDrafts(keys: List<String>, enabled: Boolean) {
         keys.forEach { key ->
-            if (!enabled && key in permanentKeys) {
-                draftRestrictions[key] = true
-            } else {
-                draftRestrictions[key] = enabled
-            }
+            draftRestrictions[key] = enabled
         }
     }
 

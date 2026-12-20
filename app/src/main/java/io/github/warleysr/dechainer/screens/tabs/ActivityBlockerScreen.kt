@@ -33,12 +33,10 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.LockPolicyEngine
-import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
 import io.github.warleysr.dechainer.data.ScreenBlockerRepository
 import io.github.warleysr.dechainer.models.ScreenBlockMode
 import io.github.warleysr.dechainer.models.ScreenBlockRule
 import io.github.warleysr.dechainer.models.WindowHierarchyNode
-import io.github.warleysr.dechainer.screens.common.PermanentRestrictionBanner
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.utils.ScreenRuleMatcher
@@ -63,10 +61,7 @@ fun ActivityBlockerScreen(
     var searchQuery by remember { mutableStateOf("") }
 
     val context = LocalContext.current
-    val isPermanent = remember {
-        PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_BLOCKED_ACTIVITIES)
-    }
-    val recoveryGate = rememberRecoveryGate(PermanentRestrictionsManager.KEY_BLOCKED_ACTIVITIES)
+    val recoveryGate = rememberRecoveryGate()
 
     LifecycleResumeEffect(Unit) {
         viewModel.refresh()
@@ -96,12 +91,6 @@ fun ActivityBlockerScreen(
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
-            if (isPermanent) {
-                item {
-                    PermanentRestrictionBanner()
-                }
-            }
-
             // Active rules header
             item {
                 Row(

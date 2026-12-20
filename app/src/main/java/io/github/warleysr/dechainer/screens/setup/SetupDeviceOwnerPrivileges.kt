@@ -11,8 +11,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.warleysr.dechainer.R
 import io.github.warleysr.dechainer.data.LockPolicyEngine
-import io.github.warleysr.dechainer.data.PermanentRestrictionsManager
-import io.github.warleysr.dechainer.screens.common.PermanentRestrictionBanner
 import io.github.warleysr.dechainer.screens.common.RecoveryGateDialog
 import io.github.warleysr.dechainer.screens.common.rememberRecoveryGate
 import io.github.warleysr.dechainer.viewmodels.DeviceOwnerViewModel
@@ -25,10 +23,7 @@ fun SetupDeviceOwnerPrivileges(viewModel: DeviceOwnerViewModel = viewModel()) {
     var shizukuRunning by remember { mutableStateOf(Shizuku.pingBinder()) }
     var commandResult by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
-    val isPermanent = remember {
-        PermanentRestrictionsManager.isPermanent(context, PermanentRestrictionsManager.KEY_REMOVE_DEVICE_OWNER)
-    }
-    val recoveryGate = rememberRecoveryGate(PermanentRestrictionsManager.KEY_REMOVE_DEVICE_OWNER)
+    val recoveryGate = rememberRecoveryGate()
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -49,9 +44,6 @@ fun SetupDeviceOwnerPrivileges(viewModel: DeviceOwnerViewModel = viewModel()) {
     ) {
         when {
             viewModel.isDeviceOwner() -> {
-                if (isPermanent) {
-                    PermanentRestrictionBanner()
-                }
                 DeviceOwnerRemoveContent(
                     onRemoveAction = {
                         recoveryGate.change(

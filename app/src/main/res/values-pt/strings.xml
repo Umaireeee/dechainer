@@ -44,8 +44,6 @@
     <string name="not_granted">Não concedido</string>
     <string name="vpn_settings">VPN permitida</string>
     <string name="vpn_description">Selecione um aplicativo de VPN que terá permissão para ignorar a restrição</string>
-    <string name="language_settings">Idioma</string>
-    <string name="language_description">Selecione o idioma preferido para o app</string>
     <string name="shizuku_not_installed">Shizuku não está instalado. Ele é necessário para que o obter os privilégios de dono.</string>
     <string name="install_shizuku">Instalar Shizuku</string>
     <string name="shizuku_not_running">Shizuku não está sendo executado</string>
@@ -171,8 +169,6 @@
 
     <string name="browser_restrictions">Restrições de navegador</string>
     <string name="browser_restrictions_desc">Gerenciar permissões de navegadores e sites bloqueados</string>
-    <string name="block_torrents">Bloquear apps de Torrent</string>
-    <string name="block_torrents_desc">Bloqueia automaticamente novos apps de Torrent instalados</string>
     <string name="apk_update_button">Atualizar apps</string>
     <string name="apk_update_intro_title">Atualizar apps via APK</string>
     <string name="apk_update_intro_text">Escolha o arquivo APK de um app que já está instalado neste celular para atualizá-lo.\n\nSomente atualizações são permitidas: APKs de apps novos continuam bloqueados.</string>
@@ -201,11 +197,8 @@
     <string name="activity_blocker_description">Utiliza um serviço de acessibilidade para permitir bloqueios mais eficazes</string>
     <string name="advanced_blocking_required">Ative o bloqueio avançado primeiro!</string>
     <string name="blocked_activities">Telas bloqueadas</string>
-    <string name="blocked_activities_desc">Bloqueia janelas específicas ou palavras passivas na hierarquia de telas dos apps</string>
     <string name="screen_block_rules">Regras de bloqueio</string>
-    <string name="screen_block_rules_empty">Nenhuma regra configurada ainda. Expanda a hierarquia de um app abaixo e toque em qualquer janela para bloqueá-la totalmente ou por palavras passivas.</string>
     <string name="screen_hierarchies">Hierarquia de telas dos apps</string>
-    <string name="screen_hierarchies_hint">Toque em qualquer janela da hierarquia para configurar bloqueio total ou passivo por palavras</string>
     <string name="screen_hierarchies_empty">Nenhuma tela registrada ainda. Abra outros apps para salvar automaticamente a hierarquia de telas e janelas.</string>
     <string name="search_screens_hint">Buscar apps ou janelas…</string>
     <string name="entire_app_node">%1$s (app inteiro)</string>
@@ -214,10 +207,6 @@
     <string name="block_mode_total">Bloqueio total</string>
     <string name="block_mode_total_short">Total</string>
     <string name="block_mode_total_desc">Executa a ação Voltar automaticamente assim que esta janela aparecer.</string>
-    <string name="block_mode_passive">Bloqueio passivo por palavras</string>
-    <string name="block_mode_passive_short">%1$d palavras</string>
-    <string name="block_mode_passive_count">Palavras passivas (%1$d)</string>
-    <string name="block_mode_passive_desc">Bloqueia automaticamente quando alguma das palavras abaixo aparecer nesta janela.</string>
     <string name="remove_rule">Remover regra</string>
     <string name="legacy_screen_rule">Regra legada</string>
     <string name="clear_screen_history_title">Limpar histórico não utilizado?</string>
@@ -315,21 +304,11 @@
     <string name="see_more">Ver mais</string>
     <string name="see_less">Ver menos</string>
 
-    <string name="keyboard_type">Tipo de teclado</string>
-    <string name="keyboard_normal">Teclado Normal</string>
-    <string name="keyboard_normal_desc">Campo de texto padrão para inserir o código de recuperação</string>
-    <string name="keyboard_shuffle">Teclado Shuffle</string>
-    <string name="keyboard_shuffle_desc">Grade 4×4 que embaralha após cada toque para evitar memorização de posições</string>
-    <string name="change_recovery_code">Alterar código de recuperação</string>
-    <string name="change_recovery_code_desc">Gera um novo código de recuperação para substituir o atual</string>
-    <string name="shuffle_keyboard_backspace">⌫ Apagar último</string>
     <string name="search_restrictions">Buscar restrições…</string>
     <string name="list_title">Título da lista</string>
     <string name="sites_lines">Sites (um por linha)</string>
     <string name="active_blocking">Bloqueio ativo</string>
-    <string name="passive_blocking">Bloqueio passivo</string>
     <string name="active_blocking_tooltip">Bloqueia palavras enquanto você as digita nos apps selecionados.</string>
-    <string name="passive_blocking_tooltip">Bloqueia o app assim que uma palavra proibida aparecer na tela.</string>
     <string name="add_app">Adicionar app</string>
 
     <string name="accessibility_request_message">O serviço de acessibilidade foi desativado. Os aplicativos com restrições permanecerão bloqueados e novos aplicativos não podem ser instalados até ser ativado novamente.</string>
@@ -365,7 +344,6 @@
     <string name="impulse_confirm_message_with_apps">O Déchaîner ficará trancado e %2$d app(s) selecionado(s) ficarão suspensos por %1$s. Não há como desfazer antes do tempo acabar.</string>
     <string name="impulse_confirm_button">Trancar agora</string>
     <string name="tile_impulse_tap_again">Toque de novo p/ trancar</string>
-    <string name="tile_focus_tap_again_start">Toque de novo p/ iniciar</string>
     <string name="tile_tap_again_confirm">Toque de novo p/ confirmar</string>
     <string name="access_app">Acessar Déchaîner</string>
     <string name="access_app_subtitle">Requer autenticação</string>
@@ -509,9 +487,7 @@
     <string name="visual_blocking_group_explicit">Explícito</string>
     <string name="visual_blocking_group_suggestive">Sugestivo (coberto)</string>
     <string name="visual_blocking_group_body_parts">Outras partes do corpo (expostas)</string>
-    <string name="visual_blocking_group_body_parts_note">Não são sexuais por si só: para um critério pessoal mais rígido. Espere bloqueios de fotos comuns, como de praia ou esportes. Enquanto o bloqueio visual for uma restrição permanente, uma categoria ativada não pode ser desativada.</string>
     <string name="visual_blocking_confirm_body_part_title">Ativar %1$s?</string>
-    <string name="visual_blocking_confirm_body_part_message">Esta categoria pode detectar fotos comuns (como de praia ou esportes). Como o bloqueio visual é uma restrição permanente, depois de ativada não poderá ser desativada.</string>
     <string name="visual_blocking_custom_threshold">Limite próprio: %1$d%%</string>
     <string name="visual_blocking_threshold_use_global">Usar o global (%1$d%%)</string>
     <string name="visual_blocking_category_threshold_title">Limite: %1$s</string>
@@ -573,81 +549,14 @@
     <string name="color_filter_edit_windows">Editar</string>
 
     <!-- Modo foco -->
-    <string name="focus_mode">Modo foco</string>
-    <string name="focus_mode_desc">Timer pomodoro que suspende apps que distraem enquanto você foca</string>
-    <string name="focus_mode_explanation">Os apps selecionados ficam suspensos durante o foco e voltam nas pausas. Após alguns períodos de foco, vem uma pausa longa.</string>
-    <string name="focus_status_idle">Nenhuma sessão de foco em andamento</string>
-    <string name="focus_phase_focus_count">Foco %1$d/%2$d</string>
-    <string name="focus_phase_short_break">Pausa curta</string>
-    <string name="focus_phase_long_break">Pausa longa</string>
-    <string name="focus_phase_waiting">Pausa terminada</string>
-    <string name="focus_waiting_text">Inicie o próximo período de foco quando estiver pronto</string>
-    <string name="focus_focus_text">Mantenha o foco</string>
-    <string name="focus_break_text">Seus apps estão liberados até o fim da pausa</string>
-    <plurals name="focus_apps_suspended">
-        <item quantity="one">%1$d app suspenso até a pausa</item>
-        <item quantity="many">%1$d apps suspensos até a pausa</item>
-        <item quantity="other">%1$d apps suspensos até a pausa</item>
-    </plurals>
-    <string name="focus_cycle_progress">Períodos de foco concluídos: %1$d/%2$d</string>
-    <string name="focus_start">Iniciar foco</string>
-    <string name="focus_start_subtitle">%1$d min de foco, suspendendo os apps selecionados</string>
-    <string name="focus_skip_break">Pular pausa</string>
-    <string name="focus_pause">Pausar</string>
-    <string name="focus_resume">Retomar</string>
-    <string name="focus_phase_paused">%1$s · pausado</string>
-    <string name="focus_paused_text">Contagem pausada — retome para continuar</string>
-    <string name="focus_end_session">Encerrar sessão</string>
-    <string name="focus_end_requires_code">Encerrar exige o código de recuperação</string>
-    <string name="focus_hold_pause_hint">Pausar mantém os apps suspensos. Segure Pausar para liberá-los também</string>
-    <string name="focus_paused_blocked_text">Contagem pausada — os apps continuam suspensos</string>
-    <string name="focus_duration">Duração do foco</string>
-    <string name="focus_short_break_duration">Pausa curta</string>
-    <string name="focus_long_break_duration">Pausa longa</string>
-    <string name="focus_cycles">Períodos de foco antes da pausa longa</string>
-    <string name="focus_auto_start">Iniciar o próximo foco automaticamente</string>
-    <string name="focus_auto_start_desc">Desligado, a sessão espera por você depois de cada pausa</string>
-    <string name="focus_sound">Alerta sonoro</string>
-    <string name="focus_sound_desc">Toca um som quando um período de foco ou uma pausa termina</string>
-    <string name="focus_vibration">Alerta de vibração</string>
-    <string name="focus_vibration_desc">Vibra quando um período de foco ou uma pausa termina</string>
-    <string name="focus_apps_section">Apps a suspender durante o foco</string>
-    <string name="focus_requires_device_owner">Selecionar apps requer privilégios de proprietário do dispositivo — sem eles o modo foco funciona apenas como timer</string>
-    <string name="focus_channel_timer">Timer do modo foco</string>
     <string name="save">Salvar</string>
 
-    <string name="focus_groups_section">Grupos de apps a suspender durante o foco</string>
-    <string name="focus_groups_dialog_title">Selecionar grupos de apps</string>
     <string name="select_groups">Selecionar grupos</string>
-    <string name="focus_groups_selected">%1$d grupos selecionados</string>
     <string name="no_groups_selected">Nenhum grupo selecionado</string>
 
-    <string name="focus_restrictions_section">Restrições de sistema durante o foco</string>
-    <string name="focus_restrictions_selected">%1$d restrições selecionadas</string>
-    <string name="focus_no_restrictions">Nenhuma restrição selecionada</string>
-    <string name="focus_select_restrictions">Selecionar restrições</string>
-    <string name="focus_restrictions_dialog_title">Selecionar restrições de sistema</string>
-    <string name="focus_restrictions_explanation">As restrições selecionadas serão aplicadas via DPC durante o foco e restauradas ao estado original ao fim do período.</string>
 
-    <string name="focus_schedules_section">Períodos de foco agendados</string>
-    <string name="focus_add_schedule">Adicionar horário</string>
-    <string name="focus_edit_schedule">Editar horário</string>
-    <string name="focus_no_schedules">Nenhum horário de foco agendado</string>
-    <string name="focus_schedule_days_weekdays">Seg-Sex</string>
-    <string name="focus_schedule_days_weekend">Fim de semana</string>
-    <string name="focus_schedule_days_all">Todos os dias</string>
-    <string name="focus_schedule_dialog_title">Agendar período de foco</string>
-    <string name="focus_schedule_time">Horário</string>
-    <string name="focus_schedule_days">Dias da semana</string>
-    <string name="focus_schedule_select_days_warning">Selecione ao menos um dia</string>
-    <string name="focus_schedule_channel">Lembretes de foco agendado</string>
     <string name="delete">Excluir</string>
 
-    <string name="focus_reminder_title">Hora de focar!</string>
-    <string name="focus_reminder_desc">Seu horário de foco agendado chegou. Inicie o período de foco para manter a produtividade.</string>
-    <string name="focus_reminder_start">Iniciar</string>
-    <string name="focus_reminder_snooze">Me lembre em 5 min</string>
-    <string name="focus_reminder_cannot_start">Não posso iniciar agora</string>
     <plurals name="restriction_pending">
         <item quantity="one">A restrição será aplicada em %1$d segundo</item>
         <item quantity="other">A restrição será aplicada em %1$d segundos</item>
@@ -660,11 +569,9 @@
     <string name="clear_suspension_logs">Limpar logs</string>
     <string name="clear_suspension_logs_confirm">Tem certeza de que deseja limpar todos os registros de suspensão?</string>
     <string name="suspension_reason_browser_unsupported">Navegador não suporta restrições</string>
-    <string name="suspension_reason_torrent">Aplicativo de torrent / P2P</string>
     <string name="suspension_reason_18_plus">Classificação 18+ / Conteúdo explícito</string>
     <string name="suspension_reason_visual_blocking">Bloqueio visual (conteúdo impróprio)</string>
     <string name="suspension_reason_impulse">Bloqueio de impulsos ativo</string>
-    <string name="suspension_reason_focus">Modo foco ativo</string>
     <string name="suspension_reason_accessibility_disabled">Serviço de acessibilidade foi desativado</string>
     <string name="suspension_reason_manual">Suspensão manual</string>
     <string name="ensure_verify_apps">Forçar verificação de apps (Play Protect)</string>
@@ -692,34 +599,6 @@
     <string name="disallow_config_wifi_private">Desativar configuração de Wi-Fi privado</string>
     <string name="disallow_config_wifi_shared">Desativar configuração de Wi-Fi compartilhado</string>
     <string name="disallow_non_market_app_by_knox">Desativar apps fora da loja (Knox)</string>
-    <string name="tile_focus_phase_focus">Foco</string>
-    <string name="tile_focus_phase_break">Pausa</string>
-    <string name="tile_focus_paused">Pausado</string>
-    <string name="permanent_restrictions">Restrições permanentes</string>
-    <string name="permanent_restrictions_desc">Bloqueie restrições e opções para que não possam ser removidas nem com o código de recuperação</string>
-    <string name="permanent_badge">Permanente</string>
-    <string name="permanent_banner_text">Esta configuração está com restrição permanente ativa. Ela não pode ser afrouxada ou desativada, nem com o código de recuperação. Para editá-la, inicie o modo de edição de 48h em Configurações &gt; Restrições permanentes.</string>
-    <string name="permanent_blocked_snackbar">Bloqueado por restrição permanente. Inicie o modo de edição de 48h em Configurações &gt; Restrições permanentes.</string>
-    <string name="permanent_start_edit">Iniciar edição (48h)</string>
-    <string name="permanent_start_edit_desc">Inicia um prazo de 48h para liberar a remoção de restrições permanentes</string>
-    <string name="permanent_edit_waiting">Liberação em %1$s</string>
-    <string name="permanent_edit_unlocked">Modo de edição liberado</string>
-    <string name="permanent_edit_unlocked_desc">Você já pode desmarcar restrições permanentes. Trave novamente ao concluir.</string>
-    <string name="permanent_lock_again">Concluir e travar novamente</string>
-    <string name="permanent_cancel_edit">Cancelar timer de edição</string>
-    <string name="permanent_cancel_edit_text">Deseja cancelar o timer de 48 horas? As restrições permanentes continuarão bloqueadas.</string>
-    <string name="permanent_start_edit_dialog_title">Iniciar modo de edição de 48h?</string>
-    <string name="permanent_start_edit_dialog_text">Após 48 horas, você poderá desmarcar as restrições permanentes. Este prazo não pode ser acelerado alterando o relógio do celular.</string>
-    <string name="permanent_add_warning_title">Tornar restrição permanente?</string>
-    <string name="permanent_add_warning_text">ATENÇÃO: Você está prestes a tornar \"%1$s\" permanente.\n\n• Se estiver desativada, ela será ativada automaticamente.\n• Você NÃO poderá desativá-la ou afrouxá-la, nem mesmo com o código de recuperação.\n• A única forma de remover este bloqueio é iniciando um timer de edição de 48 horas (resistente à mudança de relógio).</string>
-    <string name="permanent_add_confirm_checkbox">Entendo que isso não poderá ser desfeito sem aguardar 48 horas</string>
-    <string name="permanent_section_app_features">Opções e recursos do app</string>
-    <string name="permanent_section_dpc_restrictions">Restrições de sistema / DPC</string>
-    <string name="permanent_remove_device_owner">Bloquear remoção de Device Owner</string>
-    <string name="permanent_remove_device_owner_desc">Impede remover os privilégios de Device Owner mesmo com o código</string>
-    <string name="permanent_requires_device_owner">Requer privilégios de Device Owner</string>
-    <string name="permanent_dpc_permanent_error">Esta restrição é permanente e não pode ser desativada</string>
-    <string name="permanent_do_removal_blocked">A remoção de Device Owner está bloqueada por uma restrição permanente. Inicie o modo de edição de 48h em Configurações &gt; Restrições permanentes para liberá-la.</string>
     <string name="app_update_check">Verificar atualizações</string>
     <string name="app_update_current_version">Versão atual: v%1$s</string>
     <string name="app_update_title">Atualização do Déchaîner</string>
@@ -878,11 +757,7 @@
     <string name="trusted_apps_trips_desc">Quantas vezes você pode sair dos apps confiáveis (para outro app ou com a tela bloqueada) durante uma pausa. A próxima saída encerra a pausa.</string>
     <string name="trusted_apps_cooldown">Intervalo entre pausas</string>
     <string name="trusted_apps_cooldown_desc">Quanto tempo esperar depois do fim de uma pausa para que outra possa começar.</string>
-    <string name="trusted_apps_permanent">Lista e limites dos apps confiáveis</string>
-    <string name="trusted_apps_permanent_desc">Impede adicionar apps confiáveis ou afrouxar os limites das pausas.</string>
 
-    <string name="persistent_notification">Notificação persistente</string>
-    <string name="persistent_notification_desc">Executa um serviço em primeiro plano para evitar que otimizações agressivas da fabricante encerrem o serviço de acessibilidade</string>
     <string name="keep_alive_channel_name">Serviço persistente</string>
     <string name="keep_alive_channel_desc">Mantém o serviço de acessibilidade em execução em segundo plano</string>
     <string name="keep_alive_notification_title">Bloqueio avançado ativo</string>
@@ -896,8 +771,6 @@
     <string name="open_notification_access">Abrir configurações</string>
 
     <string name="config_section_protection">Proteção principal</string>
-    <string name="config_section_content_network">Conteúdo e rede</string>
-    <string name="config_section_wellbeing">Foco e bem-estar</string>
     <string name="config_section_privacy">Apps e privacidade</string>
     <string name="config_section_preferences">Aparência e preferências</string>
     <string name="config_section_security_diagnostics">Segurança e diagnóstico</string>
@@ -941,7 +814,6 @@
     <string name="config_backup_share_chooser">Compartilhar configuração do Dechainer</string>
     <string name="config_backup_import_title">Importar configurações</string>
     <string name="config_backup_import_desc">Carregue um arquivo de configuração do Dechainer exportado anteriormente neste ou em outro aparelho.</string>
-    <string name="config_backup_import_security_note">Configurações iguais ou mais restritivas são aplicadas sem pedir o código de recuperação. Afrouxar restrições existentes exige sessão ativa. Restrições permanentes não podem ser enfraquecidas e alterações nelas só entram em vigor após 48 horas.</string>
     <string name="config_backup_import_action">Selecionar arquivo para importar</string>
     <string name="config_backup_import_invalid">Arquivo de configuração inválido</string>
     <string name="config_backup_import_unsupported_version">Versão do arquivo de configuração não suportada</string>
@@ -949,18 +821,6 @@
     <string name="config_backup_import_done_title">Resumo da importação</string>
     <string name="config_backup_import_applied_count">Aplicado imediatamente: %1$d grupo(s) de configurações.</string>
     <string name="config_backup_import_no_changes">Nenhuma alteração foi necessária; sua configuração atual já corresponde ao arquivo.</string>
-    <string name="config_backup_import_deferred_header">Agendado para 48 horas</string>
-    <string name="config_backup_import_deferred_desc">As restrições permanentes são diferentes das atuais e só entrarão em vigor após 48 horas:</string>
-    <string name="config_backup_import_skipped_header">Não aplicado de imediato</string>
-    <string name="config_backup_pending_title">Restrições permanentes pendentes (restam %1$s)</string>
-    <string name="config_backup_pending_desc">As restrições permanentes importadas entrarão em vigor automaticamente ao fim do período de 48 horas.</string>
-    <string name="config_backup_pending_to_add">A adicionar: %1$s</string>
-    <string name="config_backup_pending_to_remove">A remover: %1$s</string>
-    <string name="config_backup_pending_cancel_action">Cancelar alteração pendente</string>
-    <string name="config_backup_pending_cancel_title">Cancelar restrições permanentes pendentes?</string>
-    <string name="config_backup_pending_cancel_text">As alterações agendadas nas restrições permanentes serão descartadas e suas restrições permanentes atuais serão mantidas.</string>
-    <string name="config_backup_pending_canceled">Alteração pendente das restrições permanentes cancelada</string>
-    <string name="config_backup_pending_applied">As restrições permanentes agendadas foram aplicadas</string>
     <string name="config_backup_setting_blocked_apps">Apps bloqueados</string>
     <string name="config_backup_setting_suspended_apps">Apps suspensos</string>
     <string name="config_backup_setting_uninstall_blocked">Bloqueio de desinstalação</string>
@@ -970,9 +830,7 @@
     <string name="config_backup_setting_reopen_cooldown">Tempo de espera para reabrir apps</string>
     <string name="config_backup_setting_background_media">Mídia em segundo plano</string>
     <string name="config_backup_setting_app_groups">Grupos de apps</string>
-    <string name="config_backup_setting_focus_schedules">Agendamentos do modo foco</string>
     <string name="config_backup_reason_looser">Mais permissivo que a configuração atual</string>
-    <string name="config_backup_reason_permanent">Protegido por restrição permanente</string>
     <string name="config_backup_reason_device_owner">Requer privilégios de Device Owner</string>
     <string name="config_backup_reason_not_installed">App não instalado neste aparelho</string>
     <string name="config_backup_reason_failed">Não foi possível aplicar</string>

@@ -47,8 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.warleysr.dechainer.DechainerAccessibilityService
 import io.github.warleysr.dechainer.R
-import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.UsageWarningSettings
 import io.github.warleysr.dechainer.screens.common.PendingChange
 import io.github.warleysr.dechainer.screens.setup.SetupDeviceOwnerPrivileges
@@ -117,8 +117,10 @@ class MainActivity : ComponentActivity() {
                     val warningEnabled = warningPrefs.getBoolean(
                         UsageWarningSettings.KEY_ENABLED, UsageWarningSettings.DEFAULT_ENABLED
                     )
-                    val keepAliveEnabled = AccessibilityKeepAliveSettings.isEnabled(context)
-                    if (!warningEnabled && !keepAliveEnabled) return@LaunchedEffect
+                    val advancedBlockingOn =
+                        DechainerAccessibilityService.isEnabledInSettings(context) ||
+                            DechainerAccessibilityService.isRunning
+                    if (!warningEnabled && !advancedBlockingOn) return@LaunchedEffect
 
                     val granted = ContextCompat.checkSelfPermission(
                         context, Manifest.permission.POST_NOTIFICATIONS
@@ -264,7 +266,7 @@ class MainActivity : ComponentActivity() {
                         val selectedBaseTab = when (currentScreen) {
                             "restrictions" -> "restrictions"
                             "apps", "app_restrictions" -> "apps"
-                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "impulse_lock", "usage_warning", "suspension_logs", "permanent_restrictions", "appearance", "lock_policy" -> "config"
+                            "config", "setup_device_owner", "device_owner_texts", "activity_blocker", "browser_restrictions", "impulse_lock", "usage_warning", "suspension_logs", "appearance", "lock_policy" -> "config"
                             else -> "restrictions"
                         }
 
@@ -334,7 +336,6 @@ class MainActivity : ComponentActivity() {
                                     "impulse_lock" -> ImpulseLockScreen()
                                     "usage_warning" -> UsageWarningScreen()
                                     "suspension_logs" -> SuspensionLogsScreen()
-                                    "permanent_restrictions" -> PermanentRestrictionsScreen()
                                     "appearance" -> AppearanceScreen()
                                     "lock_policy" -> LockPolicyScreen()
                                     "app_restrictions" -> {
@@ -376,7 +377,6 @@ private fun resolveScreenTitle(currentScreen: String, navViewModel: NavigationVi
         "impulse_lock" -> stringResource(R.string.impulse_lock)
         "usage_warning" -> stringResource(R.string.usage_warning_settings)
         "suspension_logs" -> stringResource(R.string.suspension_logs)
-        "permanent_restrictions" -> stringResource(R.string.permanent_restrictions)
         "appearance" -> stringResource(R.string.appearance_settings)
         "lock_policy" -> stringResource(R.string.lock_policy)
         "app_restrictions" -> navViewModel.selectedAppForRestrictions?.let {

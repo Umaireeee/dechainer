@@ -13,12 +13,12 @@ import android.os.Looper
 import android.os.UserManager
 import android.provider.Settings
 import io.github.warleysr.dechainer.data.AccessibilityBootProtection
-import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import io.github.warleysr.dechainer.data.AppRepository
 import io.github.warleysr.dechainer.data.AutoQuarantineManager
 import io.github.warleysr.dechainer.data.CrashLogRepository
 import io.github.warleysr.dechainer.data.DeviceOwnerRepository
 import io.github.warleysr.dechainer.data.LockPolicyEngine
+import io.github.warleysr.dechainer.data.StartupMigrations
 import io.github.warleysr.dechainer.data.WatchdogManager
 import io.github.warleysr.dechainer.notifications.AccessibilityKeepAliveService
 import io.github.warleysr.dechainer.utils.LocaleUtils
@@ -119,6 +119,8 @@ class DechainerApplication : Application() {
 
         CrashLogRepository.install(this)
 
+        StartupMigrations.run(this)
+
         LocaleUtils.ensureWesternDigits(this)
 
         registerReceiver(packageChangeReceiver, IntentFilter().apply {
@@ -144,6 +146,10 @@ class DechainerApplication : Application() {
             false,
             notificationAccessObserver
         )
+        val advancedBlockingOn =
+            DechainerAccessibilityService.isServiceEnabled(this) ||
+                DechainerAccessibilityService.isRunning
+        WatchdogManager.onAdvancedBlockingChanged(this, advancedBlockingOn)
         WatchdogManager.onAccessibilitySettingChanged(this)
         WatchdogManager.onNotificationAccessChanged(this)
 
@@ -159,15 +165,14 @@ class DechainerApplication : Application() {
             DeviceOwnerRepository.restoreStuckUserSetupComplete()
         }
 
-        // Applies any imported permanent restrictions whose 48-hour waiting period has elapsed.
-        io.github.warleysr.dechainer.data.PermanentRestrictionsManager.applyPendingImportWithDefaults(this)
-
         // Re-arm exact wakeups for any pending queue items and catch up on quarantining.
         LockPolicyEngine.rescheduleAlarm(this)
         AutoQuarantineManager.reconcile(this)
 
-        if (AccessibilityKeepAliveSettings.isEnabled(this) && DechainerAccessibilityService.isServiceEnabled(this)) {
+        if (advancedBlockingOn) {
             AccessibilityKeepAliveService.start(this)
+        } else {
+            AccessibilityKeepAliveService.stop(this)
         }
     }
 }

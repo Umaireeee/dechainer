@@ -44,8 +44,6 @@
     <string name="not_granted">Not granted</string>
     <string name="vpn_settings">Allowed VPN</string>
     <string name="vpn_description">Select a VPN app that will be allowed to bypass the restriction</string>
-    <string name="language_settings">Language</string>
-    <string name="language_description">Select the preferred language for the app</string>
     <string name="shizuku_not_installed">Shizuku is not installed. It is required to obtain owner privileges.</string>
     <string name="install_shizuku">Install Shizuku</string>
     <string name="shizuku_not_running">Shizuku is not running</string>
@@ -171,8 +169,6 @@
 
     <string name="browser_restrictions">Browser restrictions</string>
     <string name="browser_restrictions_desc">Manage browser permissions and blocked sites</string>
-    <string name="block_torrents">Block Torrent apps</string>
-    <string name="block_torrents_desc">Automatically blocks newly installed Torrent apps</string>
     <string name="apk_update_button">Update apps</string>
     <string name="apk_update_intro_title">Update apps via APK</string>
     <string name="apk_update_intro_text">Pick the APK file of an app that is already installed on this phone to update it.\n\nOnly updates are allowed: APKs of new apps stay blocked.</string>
@@ -201,11 +197,11 @@
     <string name="activity_blocker_description">Uses an accessibility service to enable more effective blocking</string>
     <string name="advanced_blocking_required">Turn on advanced blocking first!</string>
     <string name="blocked_activities">Blocked screens</string>
-    <string name="blocked_activities_desc">Block specific windows or passive words inside app screen hierarchies</string>
+    <string name="blocked_activities_desc">Block specific windows inside app screen hierarchies</string>
     <string name="screen_block_rules">Blocking rules</string>
-    <string name="screen_block_rules_empty">No rules configured yet. Expand an app hierarchy below and tap any window to block it completely or by passive words.</string>
+    <string name="screen_block_rules_empty">No rules configured yet. Expand an app hierarchy below and tap any window to block it completely.</string>
     <string name="screen_hierarchies">App screen hierarchies</string>
-    <string name="screen_hierarchies_hint">Tap any window in the hierarchy to configure total or passive word blocking</string>
+    <string name="screen_hierarchies_hint">Tap any window in the hierarchy to block it completely</string>
     <string name="screen_hierarchies_empty">No screens recorded yet. Open other apps to automatically capture their screen and window hierarchy.</string>
     <string name="search_screens_hint">Search apps or windows…</string>
     <string name="entire_app_node">%1$s (entire app)</string>
@@ -214,10 +210,6 @@
     <string name="block_mode_total">Total block</string>
     <string name="block_mode_total_short">Total</string>
     <string name="block_mode_total_desc">Automatically presses Back as soon as this window appears.</string>
-    <string name="block_mode_passive">Passive word blocking</string>
-    <string name="block_mode_passive_short">%1$d words</string>
-    <string name="block_mode_passive_count">Passive words (%1$d)</string>
-    <string name="block_mode_passive_desc">Blocks automatically when any of the words below appear in this window.</string>
     <string name="remove_rule">Remove rule</string>
     <string name="legacy_screen_rule">Legacy class rule</string>
     <string name="clear_screen_history_title">Clear unused history?</string>
@@ -315,21 +307,11 @@
     <string name="see_more">See more</string>
     <string name="see_less">See less</string>
 
-    <string name="keyboard_type">Keyboard type</string>
-    <string name="keyboard_normal">Normal Keyboard</string>
-    <string name="keyboard_normal_desc">Standard text field for entering the recovery code</string>
-    <string name="keyboard_shuffle">Shuffle Keyboard</string>
-    <string name="keyboard_shuffle_desc">4×4 grid that reshuffles after every tap to prevent position memorisation</string>
-    <string name="change_recovery_code">Change recovery code</string>
-    <string name="change_recovery_code_desc">Generate a new recovery code to replace the current one</string>
-    <string name="shuffle_keyboard_backspace">⌫ Delete last</string>
     <string name="search_restrictions">Search restrictions…</string>
     <string name="list_title">List title</string>
     <string name="sites_lines">Sites (one per line)</string>
     <string name="active_blocking">Active blocking</string>
-    <string name="passive_blocking">Passive blocking</string>
     <string name="active_blocking_tooltip">Blocks words while you type them in selected apps.</string>
-    <string name="passive_blocking_tooltip">Blocks the app as soon as a forbidden word appears on the screen.</string>
     <string name="add_app">Add app</string>
 
     <string name="accessibility_request_message">The accessibility service was disabled. The apps with restrictions will remain blocked and new apps can\'t be installed until it\'s enabled again.</string>
@@ -365,7 +347,6 @@
     <string name="impulse_confirm_message_with_apps">Déchaîner will stay locked and %2$d selected app(s) will be suspended for %1$s. This cannot be undone early.</string>
     <string name="impulse_confirm_button">Lock now</string>
     <string name="tile_impulse_tap_again">Tap again to lock</string>
-    <string name="tile_focus_tap_again_start">Tap again to start</string>
     <string name="tile_tap_again_confirm">Tap again to confirm</string>
     <string name="access_app">Open Déchaîner</string>
     <string name="access_app_subtitle">Requires authentication</string>
@@ -472,6 +453,11 @@
     <string name="visual_blocking_rescan_desc">Videos and floating players often change without anything else on screen changing, so they\'d only be checked when you touch the screen. While one from a monitored app is visible, this scans it again every few seconds, which uses more battery. Off checks only when the screen content changes.</string>
     <string name="visual_blocking_rescan_off">Off</string>
     <string name="visual_blocking_locked">Unlock to edit</string>
+    <string name="lock_arm_code_create_title">Create recovery code</string>
+    <string name="lock_arm_code_create_desc">Code only mode requires a recovery code. Write it down before arming.</string>
+    <string name="lock_arm_code_enter">Enter your recovery code</string>
+    <string name="lock_arm_code_written">I wrote down the recovery code</string>
+    <string name="relock_now">Relock now</string>
     <string name="visual_blocking_suspend">Suspend app</string>
     <string name="visual_blocking_suspend_desc">Instead of only closing the app on every detection, suspend it for a while once it is blocked repeatedly</string>
     <string name="visual_blocking_suspend_count">Number of blocks</string>
@@ -515,9 +501,7 @@
     <string name="visual_blocking_group_explicit">Explicit</string>
     <string name="visual_blocking_group_suggestive">Suggestive (covered)</string>
     <string name="visual_blocking_group_body_parts">Other body parts (exposed)</string>
-    <string name="visual_blocking_group_body_parts_note">Not sexual on their own: for stricter personal standards. Expect blocks of ordinary photos, such as beach or sports. While visual blocking is a permanent restriction, an enabled category can\'t be turned off.</string>
     <string name="visual_blocking_confirm_body_part_title">Enable %1$s?</string>
-    <string name="visual_blocking_confirm_body_part_message">This category can match ordinary photos (such as beach or sports). Because visual blocking is a permanent restriction, once enabled it can\'t be turned off.</string>
     <string name="visual_blocking_custom_threshold">Custom threshold: %1$d%%</string>
     <string name="visual_blocking_threshold_use_global">Use global (%1$d%%)</string>
     <string name="visual_blocking_category_threshold_title">Threshold: %1$s</string>
@@ -578,81 +562,10 @@
     <string name="color_filter_window_active">%1$s (active now)</string>
     <string name="color_filter_edit_windows">Edit</string>
 
-    <!-- Focus mode -->
-    <string name="focus_mode">Focus mode</string>
-    <string name="focus_mode_desc">Pomodoro timer that suspends distracting apps while you focus</string>
-    <string name="focus_mode_explanation">The selected apps are suspended during focus and come back on breaks. After a few focus periods, you get a long break.</string>
-    <string name="focus_status_idle">No focus session running</string>
-    <string name="focus_phase_focus_count">Focus %1$d/%2$d</string>
-    <string name="focus_phase_short_break">Short break</string>
-    <string name="focus_phase_long_break">Long break</string>
-    <string name="focus_phase_waiting">Break over</string>
-    <string name="focus_waiting_text">Start the next focus period when you\'re ready</string>
-    <string name="focus_focus_text">Stay focused</string>
-    <string name="focus_break_text">Your apps are available until the break ends</string>
-    <plurals name="focus_apps_suspended">
-        <item quantity="one">%1$d app suspended until the break</item>
-        <item quantity="other">%1$d apps suspended until the break</item>
-    </plurals>
-    <string name="focus_cycle_progress">Focus periods completed: %1$d/%2$d</string>
-    <string name="focus_start">Start focus</string>
-    <string name="focus_start_subtitle">%1$d min of focus, suspending the selected apps</string>
-    <string name="focus_skip_break">Skip break</string>
-    <string name="focus_pause">Pause</string>
-    <string name="focus_resume">Resume</string>
-    <string name="focus_phase_paused">%1$s · paused</string>
-    <string name="focus_paused_text">Countdown paused — resume to continue</string>
-    <string name="focus_end_session">End session</string>
-    <string name="focus_end_requires_code">Ending requires the recovery code</string>
-    <string name="focus_hold_pause_hint">Pausing keeps the apps suspended. Hold Pause to release them too</string>
-    <string name="focus_paused_blocked_text">Countdown paused — the apps stay suspended</string>
-    <string name="focus_duration">Focus duration</string>
-    <string name="focus_short_break_duration">Short break</string>
-    <string name="focus_long_break_duration">Long break</string>
-    <string name="focus_cycles">Focus periods before a long break</string>
-    <string name="focus_auto_start">Start next focus automatically</string>
-    <string name="focus_auto_start_desc">When off, the session waits for you after each break</string>
-    <string name="focus_sound">Sound alert</string>
-    <string name="focus_sound_desc">Plays a sound when a focus period or a break ends</string>
-    <string name="focus_vibration">Vibration alert</string>
-    <string name="focus_vibration_desc">Vibrates when a focus period or a break ends</string>
-    <string name="focus_apps_section">Apps to suspend during focus</string>
-    <string name="focus_requires_device_owner">Selecting apps requires device owner privileges — without them focus mode works only as a timer</string>
-    <string name="focus_channel_timer">Focus mode timer</string>
     <string name="save">Save</string>
-
-    <string name="focus_groups_section">App groups to suspend during focus</string>
-    <string name="focus_groups_dialog_title">Select app groups</string>
     <string name="select_groups">Select groups</string>
-    <string name="focus_groups_selected">%1$d groups selected</string>
     <string name="no_groups_selected">No groups selected</string>
-
-    <string name="focus_restrictions_section">System restrictions during focus</string>
-    <string name="focus_restrictions_selected">%1$d restrictions selected</string>
-    <string name="focus_no_restrictions">No restrictions selected</string>
-    <string name="focus_select_restrictions">Select restrictions</string>
-    <string name="focus_restrictions_dialog_title">Select system restrictions</string>
-    <string name="focus_restrictions_explanation">The selected restrictions will be applied using DPC during focus and restored when the session ends.</string>
-
-    <string name="focus_schedules_section">Scheduled focus periods</string>
-    <string name="focus_add_schedule">Add schedule</string>
-    <string name="focus_edit_schedule">Edit schedule</string>
-    <string name="focus_no_schedules">No scheduled focus periods</string>
-    <string name="focus_schedule_days_weekdays">Mon-Fri</string>
-    <string name="focus_schedule_days_weekend">Weekend</string>
-    <string name="focus_schedule_days_all">Every day</string>
-    <string name="focus_schedule_dialog_title">Schedule focus period</string>
-    <string name="focus_schedule_time">Time</string>
-    <string name="focus_schedule_days">Days of week</string>
-    <string name="focus_schedule_select_days_warning">Select at least one day</string>
-    <string name="focus_schedule_channel">Scheduled focus reminders</string>
     <string name="delete">Delete</string>
-
-    <string name="focus_reminder_title">Time to focus!</string>
-    <string name="focus_reminder_desc">Your scheduled focus period has arrived. Start focus mode now to stay productive.</string>
-    <string name="focus_reminder_start">Start</string>
-    <string name="focus_reminder_snooze">Remind me in 5 min</string>
-    <string name="focus_reminder_cannot_start">I can\'t start now</string>
     <plurals name="restriction_pending">
         <item quantity="one">Restriction will be applied in %1$d second</item>
         <item quantity="other">Restriction will be applied in %1$d seconds</item>
@@ -665,11 +578,9 @@
     <string name="clear_suspension_logs">Clear logs</string>
     <string name="clear_suspension_logs_confirm">Are you sure you want to clear all suspension logs?</string>
     <string name="suspension_reason_browser_unsupported">Browser does not support restrictions</string>
-    <string name="suspension_reason_torrent">Torrent / P2P application</string>
     <string name="suspension_reason_18_plus">Rated 18+ / Explicit content</string>
     <string name="suspension_reason_visual_blocking">Visual blocking (NSFW content)</string>
     <string name="suspension_reason_impulse">Impulse lock active</string>
-    <string name="suspension_reason_focus">Focus mode active</string>
     <string name="suspension_reason_accessibility_disabled">Accessibility service was disabled</string>
     <string name="suspension_reason_manual">Manual suspension</string>
     <string name="suspension_reason_quarantine">New app quarantine</string>
@@ -698,34 +609,6 @@
     <string name="disallow_config_wifi_private">Disallow configuring private Wi-Fi</string>
     <string name="disallow_config_wifi_shared">Disallow configuring shared Wi-Fi</string>
     <string name="disallow_non_market_app_by_knox">Disallow non-market apps (Knox)</string>
-    <string name="tile_focus_phase_focus">Focus</string>
-    <string name="tile_focus_phase_break">Break</string>
-    <string name="tile_focus_paused">Paused</string>
-    <string name="permanent_restrictions">Permanent restrictions</string>
-    <string name="permanent_restrictions_desc">Lock restrictions and options so they cannot be removed even with the recovery code</string>
-    <string name="permanent_badge">Permanent</string>
-    <string name="permanent_banner_text">This setting has a permanent restriction active. It cannot be loosened or disabled, even with the recovery code. To edit it, start the 48-hour edit mode in Settings &gt; Permanent restrictions.</string>
-    <string name="permanent_blocked_snackbar">Blocked by permanent restriction. Start 48h edit mode in Settings &gt; Permanent restrictions.</string>
-    <string name="permanent_start_edit">Start editing (48h)</string>
-    <string name="permanent_start_edit_desc">Start a 48-hour timer to unlock removal of permanent restrictions</string>
-    <string name="permanent_edit_waiting">Edit unlock in %1$s</string>
-    <string name="permanent_edit_unlocked">Edit mode unlocked</string>
-    <string name="permanent_edit_unlocked_desc">You can now uncheck permanent restrictions. Lock again when finished.</string>
-    <string name="permanent_lock_again">Finish &amp; lock again</string>
-    <string name="permanent_cancel_edit">Cancel edit timer</string>
-    <string name="permanent_cancel_edit_text">Do you want to cancel the 48-hour edit timer? Permanent restrictions will remain locked.</string>
-    <string name="permanent_start_edit_dialog_title">Start 48-hour edit mode?</string>
-    <string name="permanent_start_edit_dialog_text">After 48 hours, you will be able to uncheck permanent restrictions. This timer cannot be fast-forwarded by changing the device clock.</string>
-    <string name="permanent_add_warning_title">Make restriction permanent?</string>
-    <string name="permanent_add_warning_text">WARNING: You are about to make \"%1$s\" permanent.\n\n• If it is currently disabled, it will be enabled automatically.\n• You will NOT be able to disable or loosen it, even with the recovery code.\n• The only way to remove this lock is by starting a 48-hour edit timer (resistant to clock changes).</string>
-    <string name="permanent_add_confirm_checkbox">I understand this cannot be undone without waiting 48 hours</string>
-    <string name="permanent_section_app_features">App features &amp; options</string>
-    <string name="permanent_section_dpc_restrictions">System / DPC restrictions</string>
-    <string name="permanent_remove_device_owner">Block removing Device Owner</string>
-    <string name="permanent_remove_device_owner_desc">Prevents removing Device Owner privileges even with the recovery code</string>
-    <string name="permanent_requires_device_owner">Requires Device Owner privileges</string>
-    <string name="permanent_dpc_permanent_error">This restriction is permanent and cannot be disabled</string>
-    <string name="permanent_do_removal_blocked">Device Owner removal is locked by a permanent restriction. Start the 48-hour edit mode in Settings &gt; Permanent restrictions to unlock it.</string>
     <string name="app_update_check">Check for updates</string>
     <string name="app_update_current_version">Current version: v%1$s</string>
     <string name="app_update_title">Déchaîner update</string>
@@ -890,11 +773,7 @@
     <string name="trusted_apps_trips_desc">How many times you can leave your trusted apps (another app or a locked screen) during one pause. The next time ends the pause.</string>
     <string name="trusted_apps_cooldown">Cooldown between pauses</string>
     <string name="trusted_apps_cooldown_desc">How long after a pause ends before another can start.</string>
-    <string name="trusted_apps_permanent">Trusted apps list and limits</string>
-    <string name="trusted_apps_permanent_desc">Prevents adding trusted apps or relaxing their pause limits.</string>
 
-    <string name="persistent_notification">Optional keep-alive foreground service</string>
-    <string name="persistent_notification_desc">Off by default. Opt in to run a foreground service if an OEM battery killer stops the accessibility service</string>
     <string name="keep_alive_channel_name">Persistent service</string>
     <string name="keep_alive_channel_desc">Maintains the accessibility service running in the background</string>
     <string name="keep_alive_notification_title">Advanced blocking active</string>
@@ -908,8 +787,7 @@
     <string name="open_notification_access">Open settings</string>
 
     <string name="config_section_protection">Core protection</string>
-    <string name="config_section_content_network">Content &amp; network</string>
-    <string name="config_section_wellbeing">Focus &amp; wellbeing</string>
+    <string name="config_section_wellbeing">Wellbeing</string>
     <string name="config_section_privacy">Apps &amp; privacy</string>
     <string name="config_section_preferences">Appearance &amp; preferences</string>
     <string name="config_section_security_diagnostics">Security &amp; diagnostics</string>
@@ -953,7 +831,7 @@
     <string name="config_backup_share_chooser">Share Dechainer configuration</string>
     <string name="config_backup_import_title">Import settings</string>
     <string name="config_backup_import_desc">Load a previously exported Dechainer configuration file from this or another device.</string>
-    <string name="config_backup_import_security_note">Equal or stricter settings are applied without a recovery code. Loosening existing restrictions requires an active recovery session. Permanent restrictions cannot be weakened and changes to them only take effect after 48 hours.</string>
+    <string name="config_backup_import_security_note">Equal or stricter settings are applied without a recovery code. Loosening existing restrictions requires an active recovery session.</string>
     <string name="config_backup_import_action">Select file to import</string>
     <string name="config_backup_import_invalid">Invalid configuration file</string>
     <string name="config_backup_import_unsupported_version">Unsupported configuration file version</string>
@@ -961,18 +839,6 @@
     <string name="config_backup_import_done_title">Import summary</string>
     <string name="config_backup_import_applied_count">Applied immediately: %1$d setting group(s).</string>
     <string name="config_backup_import_no_changes">No changes were needed; your current configuration already matches.</string>
-    <string name="config_backup_import_deferred_header">Scheduled for 48 hours</string>
-    <string name="config_backup_import_deferred_desc">Permanent restrictions differ from the current ones and will only take effect after 48 hours:</string>
-    <string name="config_backup_import_skipped_header">Not applied immediately</string>
-    <string name="config_backup_pending_title">Permanent restrictions pending (%1$s left)</string>
-    <string name="config_backup_pending_desc">Imported permanent restrictions will automatically take effect once the 48-hour waiting period finishes.</string>
-    <string name="config_backup_pending_to_add">To add: %1$s</string>
-    <string name="config_backup_pending_to_remove">To remove: %1$s</string>
-    <string name="config_backup_pending_cancel_action">Cancel pending change</string>
-    <string name="config_backup_pending_cancel_title">Cancel pending permanent restrictions?</string>
-    <string name="config_backup_pending_cancel_text">The scheduled permanent restriction changes from your import will be discarded and your current permanent restrictions will remain unchanged.</string>
-    <string name="config_backup_pending_canceled">Pending permanent restriction changes canceled</string>
-    <string name="config_backup_pending_applied">Scheduled permanent restrictions have been applied</string>
     <string name="config_backup_setting_blocked_apps">Blocked apps</string>
     <string name="config_backup_setting_suspended_apps">Suspended apps</string>
     <string name="config_backup_setting_uninstall_blocked">Uninstall protection</string>
@@ -982,9 +848,7 @@
     <string name="config_backup_setting_reopen_cooldown">App reopen cooldown</string>
     <string name="config_backup_setting_background_media">Background media tracking</string>
     <string name="config_backup_setting_app_groups">App groups</string>
-    <string name="config_backup_setting_focus_schedules">Focus schedules</string>
     <string name="config_backup_reason_looser">More permissive than current setting</string>
-    <string name="config_backup_reason_permanent">Protected by permanent restriction</string>
     <string name="config_backup_reason_device_owner">Requires Device Owner privileges</string>
     <string name="config_backup_reason_not_installed">App not installed on this device</string>
     <string name="config_backup_reason_failed">Could not be applied</string>
@@ -1012,9 +876,6 @@
     <string name="lock_mode_delay_only_desc">Loosening any setting enters the per-item delay queue.</string>
     <string name="lock_mode_code_only">Code only</string>
     <string name="lock_mode_code_only_desc">Loosening requires the recovery code, with no delay.</string>
-    <string name="lock_mode_delay_and_code">Delay and code</string>
-    <string name="lock_mode_delay_and_code_desc">Loosening requires the recovery code and the full monotonic delay.</string>
-    <string name="lock_recovery_code_hint">Set a recovery code in Config before arming modes that require the code.</string>
     <string name="global_delay">Global delay</string>
     <string name="auto_relock">Auto-relock</string>
     <string name="auto_relock_desc">After an unlock expires, automatically re-apply the restriction</string>
@@ -1031,8 +892,9 @@
     <string name="lock_arm_all_protections_on">All recommended protections are currently ON.</string>
     <string name="lock_arm_confirm_button">Arm lock</string>
     <string name="change">Change</string>
+    <string name="duration_days">Days</string>
+    <string name="duration_hours">Hours</string>
     <string name="duration_minutes">Minutes</string>
-    <string name="duration_minutes_range">Enter minutes (%1$d to %2$d)</string>
 
     <!-- Phase 3: activity blocker, dual watchdogs, Titanium policies, clean 3-tab UI -->
     <string name="activity_blocked_message">Blocked by Déchaîner</string>
@@ -1078,7 +940,6 @@
     <string name="pending_queue_section">Pending unlocks &amp; auto-relocks</string>
     <string name="remove_device_owner_standard">Remove Device Owner</string>
     <string name="remove_device_owner_standard_desc">Standard removal; obeys the Global Delay while the lock is armed.</string>
-    <string name="duration_custom_minutes">Custom minutes (%1$d–%2$d)</string>
     <string name="tab_protection">Protection</string>
     <string name="tab_apps">Apps</string>
     <string name="tab_lock_settings">Lock &amp; Settings</string>

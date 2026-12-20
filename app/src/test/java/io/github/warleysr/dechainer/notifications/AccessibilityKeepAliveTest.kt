@@ -8,7 +8,6 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import io.github.warleysr.dechainer.DechainerAccessibilityService
-import io.github.warleysr.dechainer.data.AccessibilityKeepAliveSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -26,24 +25,7 @@ class AccessibilityKeepAliveTest {
 
     @Before
     fun setUp() {
-        context.getSharedPreferences(AccessibilityKeepAliveSettings.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-    }
-
-    @Test
-    fun `keep alive setting is disabled by default`() {
-        assertFalse(AccessibilityKeepAliveSettings.isEnabled(context))
-    }
-
-    @Test
-    fun `keep alive setting can be enabled and disabled`() {
-        AccessibilityKeepAliveSettings.setEnabled(context, true)
-        assertTrue(AccessibilityKeepAliveSettings.isEnabled(context))
-
-        AccessibilityKeepAliveSettings.setEnabled(context, false)
-        assertFalse(AccessibilityKeepAliveSettings.isEnabled(context))
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, "")
     }
 
     @Test
