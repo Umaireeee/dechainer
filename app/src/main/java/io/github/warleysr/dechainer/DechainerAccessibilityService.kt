@@ -24,6 +24,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.getValue
@@ -119,6 +120,7 @@ class DechainerAccessibilityService : AccessibilityService() {
     private val activityClassCache = HashMap<String, Boolean>()
     private var lastBlockedActivityElapsedMs = 0L
     private var lastBlockedActivityPackage: String? = null
+    private var lastExtensionPopupBackElapsedMs = 0L
     private var unboundHandled = false
 
     private var usageWarningEnabled: Boolean = UsageWarningSettings.DEFAULT_ENABLED
@@ -646,6 +648,14 @@ class DechainerAccessibilityService : AccessibilityService() {
 
         private const val BLOCKED_ACTIVITY_DEBOUNCE_MS = 450L
         private const val SETTINGS_PACKAGE = "com.android.settings"
+        private const val EXTENSION_POPUP_DEBOUNCE_MS = 350L
+        private const val EXTENSION_POPUP_MAX_NODES = 60
+        private val EXTENSION_POPUP_MARKERS = listOf(
+            "Manage extensions",
+            "Discover more extensions",
+            "Allow extensions on",
+            "Pin to toolbar"
+        )
     }
 
     override fun onServiceConnected() {
@@ -828,6 +838,7 @@ class DechainerAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val isSwitch = if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            maybeDismissTitaniumExtensionPopup(event)
             onSettingsWindowTransition(event.packageName?.toString())
             isAppSwitchEvent(event)
         } else {
@@ -852,6 +863,52 @@ class DechainerAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> handleWindowStateChanged(event, isSwitch)
         }
+    }
+
+    private fun maybeDismissTitaniumExtensionPopup(event: AccessibilityEvent) {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (event.packageName?.toString() != BrowserRestrictionsManager.TITANIUM_BROWSER_PACKAGE) return
+        if (!BrowserRestrictionsManager(this).isPolicyEnabled(BrowserRestrictionsManager.POLICY_LOCK_EXTENSIONS)) return
+
+        val source = event.source ?: return
+        val texts = mutableListOf<String>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(source)
+        var obtained = 1
+        try {
+            while (queue.isNotEmpty() && obtained <= EXTENSION_POPUP_MAX_NODES) {
+                val node = queue.removeFirst()
+                try {
+                    node.text?.toString()?.let { texts.add(it) }
+                    node.contentDescription?.toString()?.let { texts.add(it) }
+                    for (i in 0 until node.childCount) {
+                        if (obtained >= EXTENSION_POPUP_MAX_NODES) break
+                        val child = node.getChild(i) ?: continue
+                        queue.add(child)
+                        obtained++
+                    }
+                } finally {
+                    node.recycle()
+                }
+            }
+        } finally {
+            while (queue.isNotEmpty()) {
+                runCatching { queue.removeFirst().recycle() }
+            }
+        }
+
+        val markerHits = EXTENSION_POPUP_MARKERS.count { marker ->
+            texts.any { it.contains(marker, ignoreCase = true) }
+        }
+        val keepBackPlay = texts.any { it.contains("KeepBackPlay version", ignoreCase = true) }
+        val extensionPopup = texts.any { it.contains("This site", ignoreCase = true) } &&
+            texts.any { it.contains("Global settings", ignoreCase = true) }
+        if (markerHits < 2 && !keepBackPlay && !extensionPopup) return
+
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastExtensionPopupBackElapsedMs < EXTENSION_POPUP_DEBOUNCE_MS) return
+        lastExtensionPopupBackElapsedMs = nowMs
+        performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
     private fun onSettingsWindowTransition(newPackage: String?) {
