@@ -67,15 +67,9 @@ class BrowserRestrictionsManager(
             "chrome://extensions",
             "chrome://flags",
             "chrome://chrome-urls",
+            "chrome-extension://jlbggdgofbcndkkdimpeccablefilpkm",
             "chromewebstore.google.com",
             "chrome.google.com/webstore"
-        )
-
-        val LOCKED_EXTENSION_ALLOWLIST: List<String> = listOf(
-            "jlbggdgofbcndkkdimpeccablefilpkm",
-            "fkgkibajhfbepljeaefdnfnegdcjomkh",
-            "khncfooichmfjbepaaaebmommgaepoid",
-            "ojhbilcpmgdaaollkmdnhalkakdijonl"
         )
 
         val ALL_POLICY_KEYS: List<String> = listOf(
@@ -261,6 +255,26 @@ class BrowserRestrictionsManager(
         return applied
     }
 
+    private fun parseUrlBlocklist(bundle: Bundle): Set<String> {
+        val result = mutableSetOf<String>()
+        when (val raw = bundle.get(URL_BLOCKLIST_KEY)) {
+            is String -> {
+                try {
+                    val array = JSONArray(raw)
+                    for (i in 0 until array.length()) {
+                        array.optString(i).takeIf { it.isNotEmpty() }?.let { result.add(it) }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            is Array<*> -> raw.filterIsInstance<String>().forEach { result.add(it) }
+            else -> {
+                bundle.getStringArray(URL_BLOCKLIST_KEY)?.forEach { result.add(it) }
+            }
+        }
+        return result
+    }
+
     fun applyRestrictions() {
         val json = browserPrefs.getString("blocked_lists_json", null)
         val lockExtensions = isPolicyEnabled(POLICY_LOCK_EXTENSIONS)
@@ -283,17 +297,18 @@ class BrowserRestrictionsManager(
             }
         }
 
-        val urlBlocklist = mutableSetOf<String>().apply {
-            addAll(blockedSites)
-            if (lockExtensions) addAll(LOCKED_CHROME_URLS)
-        }
-
         getPossibleBrowsers().forEach { info ->
             val packageName = info.activityInfo.packageName
             if (packageName !in CHROMIUM_BROWSER_PACKAGES && !supportsRestrictions(packageName)) return@forEach
 
             val current = runCatching { AppRepository.getApplicationRestrictions(packageName) }
                 .getOrDefault(Bundle())
+            val urlBlocklist = mutableSetOf<String>().apply {
+                addAll(parseUrlBlocklist(current))
+                removeAll(LOCKED_CHROME_URLS)
+                addAll(blockedSites)
+                if (lockExtensions) addAll(LOCKED_CHROME_URLS)
+            }
             val browserRestrictions = Bundle(current)
             // Rebuild managed policy keys from scratch so turning a toggle off actually clears it.
             browserRestrictions.remove(URL_BLOCKLIST_KEY)
@@ -309,14 +324,12 @@ class BrowserRestrictionsManager(
             browserRestrictions.remove(TOR_DISABLED_KEY)
 
             if (urlBlocklist.isNotEmpty()) {
-                browserRestrictions.putStringArray(URL_BLOCKLIST_KEY, urlBlocklist.toTypedArray())
+                browserRestrictions.putString(
+                    URL_BLOCKLIST_KEY,
+                    JSONArray(urlBlocklist.toList()).toString()
+                )
             }
             if (lockExtensions) {
-                browserRestrictions.putStringArray(EXTENSION_INSTALL_BLOCKLIST_KEY, arrayOf("*"))
-                browserRestrictions.putStringArray(
-                    EXTENSION_INSTALL_ALLOWLIST_KEY,
-                    LOCKED_EXTENSION_ALLOWLIST.toTypedArray()
-                )
                 browserRestrictions.putInt(
                     EXTENSION_DEVELOPER_MODE_SETTINGS_KEY,
                     EXTENSION_DEVELOPER_MODE_DISABLED

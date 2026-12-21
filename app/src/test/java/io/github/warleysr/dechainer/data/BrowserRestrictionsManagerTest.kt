@@ -8,7 +8,6 @@ import android.content.RestrictionEntry
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
 import androidx.test.core.app.ApplicationProvider
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -144,8 +143,15 @@ class BrowserRestrictionsManagerTest {
         assertFalse(manager.isBrowser(pkg))
     }
 
+    private fun parseBlocklist(bundle: android.os.Bundle): Set<String> {
+        val raw = bundle.getString(BrowserRestrictionsManager.URL_BLOCKLIST_KEY)
+        assertNotNull("URLBlocklist must be stored as a JSON string", raw)
+        val array = org.json.JSONArray(raw)
+        return (0 until array.length()).map { array.getString(it) }.toSet()
+    }
+
     @Test
-    fun `applyRestrictions pushes ExtensionInstallBlocklist wildcard even without blocked site lists`() {
+    fun `applyRestrictions enforces extension lock via JSON URLBlocklist without extension install policies`() {
         val shadowPm = shadowOf(context.packageManager)
         val pkg = "com.microsoft.emmx"
         val resolveInfo = ResolveInfo().apply {
@@ -168,9 +174,17 @@ class BrowserRestrictionsManagerTest {
         manager.applyRestrictions()
 
         val applied = dpm.getApplicationRestrictions(DeviceAdmin.component, pkg)
-        assertArrayEquals(
-            arrayOf("*"),
-            applied.getStringArray(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY)
+        assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY))
+        assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_INSTALL_ALLOWLIST_KEY))
+        assertFalse(applied.containsKey("ExtensionInstallForcelist"))
+        assertTrue(applied.getStringArray(BrowserRestrictionsManager.URL_BLOCKLIST_KEY) == null)
+        assertEquals(
+            BrowserRestrictionsManager.LOCKED_CHROME_URLS.toSet(),
+            parseBlocklist(applied)
+        )
+        assertEquals(
+            1,
+            applied.getInt(BrowserRestrictionsManager.EXTENSION_DEVELOPER_MODE_SETTINGS_KEY, -1)
         )
         assertTrue(applied.getBoolean("ForceGoogleSafeSearch", false))
     }
@@ -206,41 +220,26 @@ class BrowserRestrictionsManagerTest {
 
         listOf(titanium, chrome).forEach { pkg ->
             val applied = dpm.getApplicationRestrictions(DeviceAdmin.component, pkg)
-            assertArrayEquals(
-                arrayOf("*"),
-                applied.getStringArray(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY)
-            )
-            val urls = applied.getStringArray(BrowserRestrictionsManager.URL_BLOCKLIST_KEY)
-            assertNotNull(urls)
+            assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY))
+            assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_INSTALL_ALLOWLIST_KEY))
+            assertFalse(applied.containsKey("ExtensionInstallForcelist"))
+            val urls = parseBlocklist(applied)
             assertEquals(
                 setOf(
                     "chrome://extensions",
                     "chrome://flags",
                     "chrome://chrome-urls",
+                    "chrome-extension://jlbggdgofbcndkkdimpeccablefilpkm",
                     "chromewebstore.google.com",
                     "chrome.google.com/webstore"
                 ),
-                urls!!.toSet()
+                urls
             )
             assertFalse(urls.contains("chrome://policy"))
 
             assertEquals(
                 1,
                 applied.getInt(BrowserRestrictionsManager.EXTENSION_DEVELOPER_MODE_SETTINGS_KEY, -1)
-            )
-            assertArrayEquals(
-                arrayOf("*"),
-                applied.getStringArray(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY)
-            )
-            assertFalse(applied.containsKey("ExtensionInstallForcelist"))
-            assertArrayEquals(
-                arrayOf(
-                    "jlbggdgofbcndkkdimpeccablefilpkm",
-                    "fkgkibajhfbepljeaefdnfnegdcjomkh",
-                    "khncfooichmfjbepaaaebmommgaepoid",
-                    "ojhbilcpmgdaaollkmdnhalkakdijonl"
-                ),
-                applied.getStringArray(BrowserRestrictionsManager.EXTENSION_INSTALL_ALLOWLIST_KEY)
             )
 
             val incognito = applied.get(BrowserRestrictionsManager.INCOGNITO_MODE_AVAILABILITY_KEY)
@@ -255,7 +254,7 @@ class BrowserRestrictionsManagerTest {
     }
 
     @Test
-    fun `turning extension lock off removes extension policies and extension URLs from URLBlocklist`() {
+    fun `turning extension lock off removes extension policies and only extension URLs from URLBlocklist`() {
         val chrome = "com.android.chrome"
         registerBrowser(chrome)
 
@@ -267,6 +266,27 @@ class BrowserRestrictionsManagerTest {
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         shadowOf(dpm).setDeviceOwner(DeviceAdmin.component)
 
+        val seeded = android.os.Bundle().apply {
+            putString(
+                BrowserRestrictionsManager.URL_BLOCKLIST_KEY,
+                org.json.JSONArray(
+                    listOf(
+                        "chrome://extensions",
+                        "chrome-extension://jlbggdgofbcndkkdimpeccablefilpkm",
+                        "kept.example"
+                    )
+                ).toString()
+            )
+            putStringArray(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY, arrayOf("*"))
+            putStringArray(
+                BrowserRestrictionsManager.EXTENSION_INSTALL_ALLOWLIST_KEY,
+                arrayOf("jlbggdgofbcndkkdimpeccablefilpkm")
+            )
+            putString("ExtensionInstallForcelist", "jlbggdgofbcndkkdimpeccablefilpkm;https://clients2.google.com/service/update2/crx")
+            putInt(BrowserRestrictionsManager.EXTENSION_DEVELOPER_MODE_SETTINGS_KEY, 1)
+        }
+        dpm.setApplicationRestrictions(DeviceAdmin.component, chrome, seeded)
+
         manager.applyRestrictions()
 
         val applied = dpm.getApplicationRestrictions(DeviceAdmin.component, chrome)
@@ -275,12 +295,46 @@ class BrowserRestrictionsManagerTest {
         assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_INSTALL_BLOCKLIST_KEY))
         assertFalse(applied.containsKey(BrowserRestrictionsManager.EXTENSION_DEVELOPER_MODE_SETTINGS_KEY))
 
-        val urls = applied.getStringArray(BrowserRestrictionsManager.URL_BLOCKLIST_KEY)
-        assertNotNull(urls)
-        assertEquals(setOf("example.com"), urls!!.toSet())
+        val urls = parseBlocklist(applied)
+        assertEquals(setOf("example.com", "kept.example"), urls)
         assertFalse(urls.any { it.startsWith("chrome://") })
+        assertFalse(urls.contains("chrome-extension://jlbggdgofbcndkkdimpeccablefilpkm"))
         assertFalse(urls.contains("chromewebstore.google.com"))
         assertFalse(urls.contains("chrome.google.com/webstore"))
+    }
+
+    @Test
+    fun `applyRestrictions merges locked extension URLs with existing URLBlocklist and blocked sites`() {
+        val chrome = "com.android.chrome"
+        registerBrowser(chrome)
+
+        context.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE).edit()
+            .putString(
+                "blocked_lists_json",
+                """[{"id":"1","title":"list","sites":["example.com","shared.example"]}]"""
+            )
+            .commit()
+
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        shadowOf(dpm).setDeviceOwner(DeviceAdmin.component)
+
+        val seeded = android.os.Bundle().apply {
+            putString(
+                BrowserRestrictionsManager.URL_BLOCKLIST_KEY,
+                org.json.JSONArray(listOf("existing.example", "shared.example")).toString()
+            )
+        }
+        dpm.setApplicationRestrictions(DeviceAdmin.component, chrome, seeded)
+
+        manager.applyRestrictions()
+
+        val applied = dpm.getApplicationRestrictions(DeviceAdmin.component, chrome)
+        val urls = parseBlocklist(applied)
+        assertEquals(
+            setOf("example.com", "shared.example", "existing.example") +
+                BrowserRestrictionsManager.LOCKED_CHROME_URLS,
+            urls
+        )
     }
 
     @Test
